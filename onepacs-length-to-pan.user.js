@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.83.1
+// @version      3.84.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -37,13 +37,17 @@
 //
 // No image, patient or study data is stored or sent anywhere. (Only the optional PET
 // volume SUV, off by default, reads pixel values and the SUV header fields, in the
-// browser, to show one number. Plain-film Auto W/L and CLAHE read pixel values in the
+// browser, to show one number. Plain-film Auto W/L reads pixel values in the
 // browser to set the display only.) The only things
 // stored (in Tampermonkey's own storage) are CSS selectors/button text for toolbar
 // controls and these settings.
 
 (function () {
   'use strict';
+  // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
+  // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
+  // dormant; to bring it back, set this to true in a new release.
+  const CLAHE_ALLOWED = false;
 
   // ---------------------------------------------------------------------------
   // Defaults. Everything here can be overridden from the setup panel (Ctrl+Alt+Shift+P) or by
@@ -90,7 +94,7 @@
     wlPresetModalities: 'CT',   // 'CT', 'CT,MR' or '*' (any grayscale image)
     wlPresets: [{ n: 'Abdomen', ww: 400, wc: 40 }, { n: 'Bone', ww: 2000, wc: 500 }, { n: 'Lung', ww: 1500, wc: -600 }, { n: 'Brain', ww: 80, wc: 40 }, { n: 'Vascular', ww: 600, wc: 150 }, { n: 'Mediast.', ww: 350, wc: 50 }],
     // v3.45 Plain films: Auto W/L (histogram) and CLAHE display filter.
-    plainFilmModalities: 'XRAY',    // v3.74: any image that is not CT/MR/PET/NM/US (or 'CR,DX', ...). Ring Auto / CLAHE / Original + CLAHE
+    plainFilmModalities: 'XRAY',    // v3.74: any image that is not CT/MR/PET/NM/US (or 'CR,DX', ...). Ring Auto / Original
     plainFilmRing: true,
     autoWlKey: { key: 'y', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false },   // was E until v3.67: E is Ellipse in his OnePacs Prefs
     claheKey: { key: 'h', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false },
@@ -1418,7 +1422,7 @@
     activateWlSync();      // first, so it sees every press
     activateHalo();        // before the ring and chords, so a near-miss right click goes to the annotation
     activateRotate();      // v3.27: before chords, so a free-rotate drag never reaches OnePacs
-    activatePlainFilm();   // v3.45: Auto W/L and CLAHE keys
+    activatePlainFilm();   // v3.45: Auto W/L key (CLAHE disabled since v3.84)
     for (const t of ['mousedown', 'click']) window.addEventListener(t, select2LabelGuard, true);   // v3.81.1
     activateChords();
     activateZoomInvert();
@@ -1702,7 +1706,7 @@
   const sameVal = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
   // Keys the radiologist's OnePacs Preferences already use (plain key, no modifiers).
   const ONEPACS_KEYS = { escape: 'Default Toolset', '+': 'Toggle Toolset', '=': 'Toggle Toolset', x: 'Flip', v: 'Flip', '.': 'Rotate', ',': 'Rotate', r: 'Rotate 90° (seen Dec 2026)', e: 'Ellipse (set Dec 2026)', i: 'Invert', b: 'Scroll', n: 'Scroll', c: 'Cine', u: 'Reference lines', l: 'Link', o: 'Overlay', pageup: 'Previous Series', pagedown: 'Next Series', home: 'First image', end: 'Last image', arrowup: 'Pan', arrowdown: 'Pan', arrowleft: 'Pan', arrowright: 'Pan' };
-  const SCRIPT_KEYS = [['panelHotkey', 'this panel'], ['layoutHotkey', 'Split layout'], ['layout1Key', '1x2 layout'], ['layout4Key', '2x2 layout'], ['rotateKey', 'Free rotate'], ['autoWlKey', 'Auto W/L'], ['claheKey', 'CLAHE'], ['impressionKey', 'Prior impression'], ['cadKey', 'CAD on/off']];
+  const SCRIPT_KEYS = [['panelHotkey', 'this panel'], ['layoutHotkey', 'Split layout'], ['layout1Key', '1x2 layout'], ['layout4Key', '2x2 layout'], ['rotateKey', 'Free rotate'], ['autoWlKey', 'Auto W/L'], ['impressionKey', 'Prior impression'], ['cadKey', 'CAD on/off']];
   function keyClash(h, self) {
     if (!h || !h.key) return '';
     const k = h.key.toLowerCase(), plain = !h.ctrlKey && !h.altKey && !h.metaKey && !h.shiftKey;
@@ -1816,7 +1820,7 @@
       { k: 'keepPanesOnGrow', label: 'Keep my panes when the layout grows (1×2 → 2×2)', type: 'bool', help: 'Panes 1 and 2 keep their series, slice, zoom and W/L; only the new panes get OnePacs\u2019s choice.' },
       { k: 'rotateKey', label: 'Free rotate on / off', type: 'key', allowNone: true, self: 'rotateKey' },
       { k: 'autoWlKey', label: 'Auto W/L (pane under the mouse)', type: 'key', allowNone: true, self: 'autoWlKey' },
-      { k: 'claheKey', label: 'CLAHE on / off (plain films)', type: 'key', allowNone: true, self: 'claheKey' },
+      ...(CLAHE_ALLOWED ? [{ k: 'claheKey', label: 'CLAHE on / off (plain films)', type: 'key', allowNone: true, self: 'claheKey' }] : []),
       { k: 'impressionKey', label: 'Prior’s impression (pane under the mouse)', type: 'key', allowNone: true, self: 'impressionKey' },
       { k: 'cadKey', label: 'Mammogram CAD marks on / off', type: 'key', allowNone: true, self: 'cadKey' },
       { h: 'Page Up / Page Down' },
@@ -1835,16 +1839,16 @@
       { k: 'wlSync', label: 'Copy W/L to other panes while Link is on', type: 'bool', help: 'Same modality only.' },
       { k: 'wlSyncScope', label: 'Copy W/L to', type: 'select', opts: [['all', 'All panes, same modality'], ['priors', 'Only priors (other studies)']] },
       { k: 'wlSyncToast', label: 'Message after each W/L copy', type: 'bool' },
-      { h: 'Plain films: Auto W/L and CLAHE (display only)' },
+      { h: 'Plain films: Auto W/L (display only)' },
       { k: 'plainFilmModalities', label: 'Plain films are', type: 'select', opts: [['XRAY', 'Every X-ray (anything but CT, MR, PET, NM, US; incl. color/scanned)'], ['CR,DX', 'CR and DX'], ['CR,DX,MG', 'CR, DX and MG'], ['CR,DX,RF,XA', 'CR, DX, RF and XA'], ['*', 'Any grayscale image']] },
-      { k: 'plainFilmRing', label: 'Ring on a plain film: Auto / CLAHE / Original circle', type: 'bool' },
+      { k: 'plainFilmRing', label: 'Ring on a plain film: Auto / Original circle', type: 'bool' },
       { k: 'autoWlRemember', label: 'Remember Auto W/L for each image while scrolling', type: 'bool', help: 'Auto on one image covers its whole series: each image gets its own Auto as it shows, and keeps it (and any tweak) when you scroll back. Original undoes it for the series. This viewer window only.' },
       { k: 'autoWlOnOpen', label: 'Auto W/L every plain film when it opens', type: 'bool', help: 'Otherwise only when you ask (ring or key).', apply: () => { try { pfHook(); } catch (e) {} } },
       { k: 'autoWlLowPct', label: 'Auto W/L: pixels left black', type: 'num', min: 0, max: 5, step: 0.5, unit: '%' },
       { k: 'autoWlHighPct', label: 'Auto W/L: pixels left white', type: 'num', min: 0, max: 5, step: 0.5, unit: '%' },
-      { k: 'claheClip', label: 'CLAHE strength (clip limit)', type: 'num', min: 1, max: 6, step: 0.5, unit: '', apply: () => { try { if (PF.clahe) pfSetClahe(true); } catch (e) {} } },
-      { k: 'claheTiles', label: 'CLAHE regions across', type: 'num', min: 2, max: 16, step: 1, unit: '', apply: () => { try { if (PF.clahe) pfSetClahe(true); } catch (e) {} } },
-      { k: 'claheLabel', label: 'Show "CLAHE · display only" on the pane while on', type: 'bool', help: 'Small text in the pane’s bottom-right corner (drawn on the image, like an annotation).' },
+      ...(CLAHE_ALLOWED ? [{ k: 'claheClip', label: 'CLAHE strength (clip limit)', type: 'num', min: 1, max: 6, step: 0.5, unit: '', apply: () => { try { if (PF.clahe) pfSetClahe(true); } catch (e) {} } }] : []),
+      ...(CLAHE_ALLOWED ? [{ k: 'claheTiles', label: 'CLAHE regions across', type: 'num', min: 2, max: 16, step: 1, unit: '', apply: () => { try { if (PF.clahe) pfSetClahe(true); } catch (e) {} } }] : []),
+      ...(CLAHE_ALLOWED ? [{ k: 'claheLabel', label: 'Show "CLAHE · display only" on the pane while on', type: 'bool', help: 'Small text in the pane’s bottom-right corner (drawn on the image, like an annotation).' }] : []),
       { h: 'Mammograms: CAD marks (read from the study’s CAD SR)' },
       { k: 'cadOnOpen', label: 'CAD marks on when a mammogram opens', type: 'bool', help: 'Off by default: read the images first, then turn CAD on (key, toolbar chip or ring).' },
       { k: 'cadChip', label: '“◎ CAD” chip in the toolbar row', type: 'bool', apply: () => { try { cadChipRender(); } catch (e) {} }, help: 'Shows while a mammogram is on screen. Click: CAD on / off. Hover: the findings and their certainty.' },
@@ -1986,13 +1990,13 @@
       { t: 'Scrolling and annotations', d: 'Backwards scrolling and easier right-clicks on measurements.', ids: ['L:Flip scroll', 'annotationHaloPx'] },
     ] },
     { id: 'keys', icon: '⌨', name: 'Keyboard', desc: 'Keys this script adds, and the OnePacs keys it presses for you.', sections: [
-      { t: 'Keys this script adds', d: 'Click a box, then press the key you want.', ids: ['panelHotkey', 'layoutHotkey', 'layout1Key', 'layout4Key', 'rotateKey', 'autoWlKey', 'claheKey', 'impressionKey', 'cadKey'] },
+      { t: 'Keys this script adds', d: 'Click a box, then press the key you want.', ids: ['panelHotkey', 'layoutHotkey', 'layout1Key', 'layout4Key', 'rotateKey', 'autoWlKey', 'impressionKey', 'cadKey'] },
       { t: 'Page Up / Page Down and the wheel', d: 'Step through series, including on priors. The mouse wheel does the same on plain films.', ids: ['priorSeriesKeys', 'currentSeriesKeys', 'priorsFollow', 'wheelSeries', 'wheelSeriesMod'] },
       { t: 'OnePacs tool keys', d: 'Must match OnePacs Preferences: the script presses these to switch tools.', ids: ['L:Pan', 'L:Stack', 'L:Zoom', 'L:Mag', 'L:W/L', 'L:Length', 'L:Angle', 'L:Ellipse', 'L:Rectangle', 'L:Probe', 'L:Arrow', 'L:Keys switched off because they turned or flipped the image'] },
     ] },
     { id: 'display', icon: '◐', name: 'Image display', desc: 'How images and the text on them look. Display only: the images themselves never change.', sections: [
       { t: 'Brightness/contrast (W/L) across panes', d: 'Copy W/L between panes while OnePacs Link is on.', ids: ['wlSync', 'wlSyncScope', 'wlSyncToast'] },
-      { t: 'X-rays (plain films)', d: 'One-click Auto W/L and CLAHE contrast boost.', ids: ['plainFilmModalities', 'plainFilmRing', 'autoWlRemember', 'autoWlOnOpen', 'autoWlLowPct', 'autoWlHighPct', 'claheClip', 'claheTiles', 'claheLabel'] },
+      { t: 'X-rays (plain films)', d: 'One-click Auto W/L.', ids: ['plainFilmModalities', 'plainFilmRing', 'autoWlRemember', 'autoWlOnOpen', 'autoWlLowPct', 'autoWlHighPct'] },
       { t: 'Mammograms: CAD marks', d: 'Show or hide the marks from the study’s CAD report (key K, toolbar chip, ring).', ids: ['cadOnOpen', 'cadChip', 'cadRing', 'cadTomoNear', 'cadMatchView', 'cadModalities', 'cadKey', 'L:Copy the CAD check (mammograms)'] },
       { t: 'Mammograms: tomo loading and memory', d: 'Make tomosynthesis load faster and use less memory. Off until you switch them on.', ids: ['tomoNearOnly', 'tomoNearSlices', 'tomoAhead', 'tomoFreeHidden', 'tomoCacheMB', 'L:Copy the tomo memory check', 'L:Free images and measure (10 s test)'] },
       { t: 'Current vs prior frames', d: 'A colored frame round each image. It never covers the image.', ids: ['paneBorders', 'paneFramePx', 'paneFrameRadius'] },
@@ -2032,7 +2036,7 @@
     'L:Wheel + right drag': 'Hold the wheel + right button and drag',
     'L:Left + right drag': 'Hold the left + right buttons and drag',
     chordLeftHoldMs: 'Left + right with a drawing tool: wait for the second button',
-    plainFilmRing: 'On X-rays, show the Auto / CLAHE / Original circle under the ring',
+    plainFilmRing: 'On X-rays, show the Auto / Original circle under the ring',
     autoWlOnOpen: 'Auto brightness/contrast on every X-ray when it opens',
     claheClip: 'Contrast boost strength (CLAHE clip limit)',
     claheTiles: 'Contrast boost detail (CLAHE regions across)',
@@ -2043,7 +2047,7 @@
   const NAV_KW = { layout: 'pane panes grid 2x2 1x2 split monitor screen window', mouse: 'click button right-click ring menu tool measure length drag rotate scroll zoom wheel', keys: 'key keys shortcut hotkey keyboard page up down', display: 'brightness contrast wl w/l window level xray x-ray plain film clahe frame border age date overlay text tomo tomosynthesis dbt memory slow loading cache', colors: 'color colour', sw: 'priors pop-out popout series thumbnails list map', reports: 'report impression comparison prior', pet: 'pet suv suvmax sphere', adv: 'timing debug help performance slow check status' };
 
   // Everyday words → the words the settings use.
-  const SYN = { brightness: ['w/l', 'auto w/l'], contrast: ['w/l', 'clahe'], xray: ['plain film', 'x-ray'], 'x-ray': ['plain film'], colour: ['color'], screen: ['monitor'], monitors: ['monitor'], shortcut: ['key'], hotkey: ['key'], menu: ['ring'], priors: ['prior'], border: ['frame'], measure: ['length', 'measurement'], popout: ['series window'], 'pop-out': ['series window'], report: ['impression', 'reporting'] };
+  const SYN = { brightness: ['w/l', 'auto w/l'], contrast: ['w/l'], xray: ['plain film', 'x-ray'], 'x-ray': ['plain film'], colour: ['color'], screen: ['monitor'], monitors: ['monitor'], shortcut: ['key'], hotkey: ['key'], menu: ['ring'], priors: ['prior'], border: ['frame'], measure: ['length', 'measurement'], popout: ['series window'], 'pop-out': ['series window'], report: ['impression', 'reporting'] };
   const itemId = (it) => (it.k ? it.k : 'L:' + it.label);
   function navResolve() {
     const byId = new Map(); const order = [];
@@ -2801,7 +2805,7 @@
     if (!info) return [];
     if (cfg.plainFilmRing !== false && pfIsPlain(info)) return [   // v3.45
       { n: 'Auto', sub: 'histogram', run: (p) => pfAutoWl(p) },
-      { n: 'CLAHE', sub: PF.clahe ? 'on → off' : 'off → on', run: () => pfSetClahe(!PF.clahe), on: PF.clahe },
+      ...(CLAHE_ALLOWED ? [{ n: 'CLAHE', sub: PF.clahe ? 'on → off' : 'off → on', run: () => pfSetClahe(!PF.clahe), on: PF.clahe }] : []),
       { n: 'Original', sub: 'from image', run: (p) => pfOriginal(p) },
     ];
     if (info.color) return [];
@@ -6526,6 +6530,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   // the image and before it draws annotations. Pixel data, measurements and the
   // saved study are never changed. Off by default; on for this viewer window only.
   // ---------------------------------------------------------------------------
+  // CLAHE_ALLOWED (v3.84) is defined at the top of the script.
   const PF = { downAt: new WeakMap(), series: new Set(), hold: new WeakMap(), mem: new Map(), lastId: new WeakMap(), lastVoi: new WeakMap(), clahe: false, cache: new WeakMap(), full: null, autoSeen: new WeakMap(), hooked: false };
   const pfMods = () => String(cfg.plainFilmModalities || 'CR,DX').toUpperCase().split(/[^A-Z*]+/).filter(Boolean);
   const PF_NOT_XRAY = ['CT', 'MR', 'PT', 'NM', 'US', 'SR', 'PR', 'KO', 'SEG', 'RTSTRUCT', 'RTDOSE', 'RTPLAN', 'DOC'];
@@ -6638,7 +6643,8 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     } catch (e) { toast('Original W/L: ' + e.message, 2000); }
   }
   function pfSetClahe(on) {
-    PF.clahe = !!on;
+    PF.clahe = CLAHE_ALLOWED && !!on;
+    if (!CLAHE_ALLOWED) return;
     pfHook();
     for (const el of enabledEls()) { try { if (pfIsPlain(imageInfo(el))) cs().updateImage(el); } catch (e) {} }
     toast(PF.clahe ? 'CLAHE ON (plain films, display only; pixel values and measurements unchanged)' : 'CLAHE off', 1600);
@@ -6752,7 +6758,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       let seen = PF.autoSeen.get(el); if (!seen) PF.autoSeen.set(el, (seen = new Set()));
       if (!seen.has(img.imageId)) { seen.add(img.imageId); setTimeout(() => pfAutoWl(el, true), 0); }
     }
-    if (!PF.clahe) return;
+    if (!CLAHE_ALLOWED || !PF.clahe) return;
     const key = pfKey(img, vp);
     let c = PF.cache.get(el);
     if (!c || c.key !== key || !c.full) {
@@ -6802,7 +6808,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     if (keyIs(e, cfg.autoWlKey)) {
       block(e); if (e.repeat) return;
       const p = pfPaneForKey(); if (p) pfAutoWl(p);
-    } else if (keyIs(e, cfg.claheKey)) {
+    } else if (CLAHE_ALLOWED && keyIs(e, cfg.claheKey)) {
       block(e); if (e.repeat) return;
       pfSetClahe(!PF.clahe);
     }
@@ -9291,5 +9297,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.83.1 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.84.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
