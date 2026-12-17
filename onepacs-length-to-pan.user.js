@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.79.2
+// @version      3.79.3
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -533,7 +533,7 @@
   //   1) click the dropdown again, 2) a click on the page's root element.
   async function closeDropdown() {
     await sleep(16);
-    if (!paletteOpen()) return;
+    if (!paletteOpen() || document.querySelector('.modal.in, .modal.show, .select2-container--open')) return;   // v3.79.3: never click while a OnePacs dialog or dropdown is open
     const lbl = paletteSide() === 1 ? rightLabelEl() : leftLabelEl();
     if (lbl) { fireClick(clickableAncestor(lbl), 0); if (await waitFor(() => !paletteOpen(), 200)) { log('tool row closed (toggle)'); return; } }
     // (No Escape here: in OnePacs, Esc means "Default Toolset" and would reset his tools.)
@@ -652,10 +652,16 @@
   // automatically: the top-most, left-most element whose own text is a tool name.
   const TOOL_NAMES = /^(stack|stack scroll|scroll|zoom|mag|magnify|w\/l|levels|window|pan|length|arrow|angle|roi|probe|crosshairs|ellipse|rectangle|polygon|freehand|annotate|text)$/i;
   const ownText = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').replace(/[▾▴▼▲⏷⏶]/g, '').trim();
+  // v3.79.3: OnePacs's dialogs (Preferences > Toolsets uses select2 dropdowns that list
+  // the same tool names) are never the toolbar. Without this, the script took the
+  // Left / Middle dropdowns for the toolbar's tool labels and "closed" the open one with
+  // clicks, which drew a second, broken copy of the list on top.
+  const DIALOG_SEL = '.modal, .select2-container, .select2-dropdown, [role="dialog"], .x-window';
+  const inDialog = (el) => !!(el && el.closest && el.closest(DIALOG_SEL));
   function toolNameEls() {
     const out = [];
     for (const el of document.body.querySelectorAll('*')) {
-      if (el.closest('[data-pan-revert-ui]')) continue;
+      if (el.closest('[data-pan-revert-ui]') || inDialog(el)) continue;
       const t = ownText(el);
       if (t && t.length < 20 && TOOL_NAMES.test(t) && visible(el)) out.push(el);
     }
@@ -663,7 +669,7 @@
   }
   // The toolbar row shows the left button's tool, then the right button's ("Pan ▾", "Zoom ▾").
   let cachedRow = [];
-  const rowOk = (el) => el && el.isConnected && visible(el) && TOOL_NAMES.test(ownText(el));
+  const rowOk = (el) => el && el.isConnected && !inDialog(el) && visible(el) && TOOL_NAMES.test(ownText(el));
   function labelEls() {
     if (cachedRow.length === 2 && cachedRow.every(rowOk)) return cachedRow;
     const els = toolNameEls();
@@ -2644,6 +2650,8 @@
   // watcher hides the row as soon as it appears.
   let hideStyle = null, hideObs = null;
   const hidden = new Set();
+  // v3.79.3: drop a tool-row selector learned from a OnePacs dialog (select2 / modal).
+  try { const ps = cfg.paletteSel || {}; let bad = false; for (const k of Object.keys(ps)) if (/select2|modal|dialog/i.test(ps[k] || '')) { delete ps[k]; bad = true; } if (bad) save(); } catch (e) {}
   function rememberPalette(side) {
     const items = paletteItems().filter((e) => !labelEls().includes(e));
     if (items.length < 3) return;
@@ -2668,7 +2676,7 @@
           for (const m of list) {
             const nodes = m.type === 'childList' ? [...m.addedNodes] : [m.target];
             for (const n of nodes) {
-              if (n.nodeType !== 1 || n.closest('[data-pan-revert-ui]') || labelEls().some((l) => n.contains(l))) continue;
+              if (n.nodeType !== 1 || n.closest('[data-pan-revert-ui]') || inDialog(n) || labelEls().some((l) => n.contains(l))) continue;
               // A container of several tool names = the tool row. Never hide a single item.
               let count = 0;
               for (const e of n.querySelectorAll('*')) { const t = ownText(e); if (t && TOOL_NAMES.test(t) && ++count >= 3) break; }
@@ -7212,7 +7220,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   const SR_SOP = /^1\.2\.840\.10008\.5\.1\.4\.1\.1\.88\.(11|22|33|34|35|50|65|67|68|69|70|71|72|73|74|75|76)$/;
   const srIsSeries = (se) => /^SR$/i.test(String(se && se.modality || '')) || SR_SOP.test(String(((se && se.instances) || [])[0] && (se.instances[0].sopClassUid || se.instances[0].sopClassUID) || ''));
   const srOnlyStudy = (st) => { const l = st.seriesList || []; return l.length > 0 && l.every((se) => srIsSeries(se) || /^(KO|PR|DOC)$/i.test(String(se.modality || ''))) && l.some(srIsSeries); };
-  // v3.79.2 (Damion: wrong SR picked): text report SRs (Basic/Enhanced/Comprehensive) first;
+  // v3.79.2 (the owner: wrong SR picked): text report SRs (Basic/Enhanced/Comprehensive) first;
   // dose, CAD and other machine SRs are never used as the report.
   const SR_NOT_REPORT = /^1\.2\.840\.10008\.5\.1\.4\.1\.1\.88\.(50|65|67|68|69|70|71|72|73|74|75|76)$/;
   const srSop = (se) => String(((se && se.instances) || [])[0] && (se.instances[0].sopClassUid || se.instances[0].sopClassUID) || '');
@@ -8957,5 +8965,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.79.2 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.79.3 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
