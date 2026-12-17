@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.88.0
+// @version      3.89.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.88.0';
+  const SCRIPT_VERSION = '3.89.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -1630,19 +1630,51 @@
   // long each job takes (⚙ "Copy performance check").
   const PERF = { since: Date.now(), t: {} };
   function perfAdd(name, ms) { const r = PERF.t[name] || (PERF.t[name] = { n: 0, ms: 0, max: 0 }); r.n++; r.ms += ms; if (ms > r.max) r.max = ms; if (slowMonitor.api) slowMonitor.api.add(ms); }
-  function every(ms, name, fn, keepPace) {   // keepPace: not slowed by Light mode (v3.23.2)
-    let n = 0;
-    return setInterval(() => {
-      if (document.hidden) return;
-      if (cfg.lightMode && !keepPace && (++n % 3)) return;
-      const t0 = performance.now();
-      try { fn(); } catch (e) {}
-      perfAdd(name, performance.now() - t0);
-    }, ms);
+  // v3.89.0 speed pass: every viewer job runs on ONE shared clock (it was one browser timer per job,
+  // about 25 of them). Each job keeps its own interval; their first runs are spread out so they don't
+  // all land in the same moment, and one tick runs at most about 25 ms of jobs (the rest go on the
+  // next tick, 0.1 s later) so the viewer never stalls behind a pile-up. As before, nothing runs while
+  // the page is hidden, and Light mode makes jobs 3x slower. NEW: when nobody has touched the mouse,
+  // wheel or keyboard in this window for a minute, jobs run 4x less often; the first touch after that
+  // runs them all at once. Jobs passed keepPace (report hand-offs, window memory, new-study checks)
+  // and the series window's heartbeat (its clicks happen in the other window) keep their pace.
+  const JOBS = [];
+  const IDLE_MS = 60000, IDLE_SLOW = 4, TICK_MS = 100, TICK_BUDGET_MS = 25;
+  const IDLE_EXEMPT = new Set(['pop-out heartbeat']);
+  let jobClock = 0, jobSeq = 0, lastTouch = Date.now();
+  const isIdle = () => Date.now() - lastTouch > IDLE_MS;
+  function every(ms, name, fn, keepPace) {   // keepPace: not slowed by Light mode (v3.23.2) or while idle (v3.89.0)
+    const j = { id: ++jobSeq, ms, name, fn, keepPace: !!keepPace || IDLE_EXEMPT.has(name), due: performance.now() + ms + ((jobSeq * 137) % Math.min(ms, 700)) };
+    JOBS.push(j);
+    if (!jobClock) jobClock = setInterval(runJobs, TICK_MS);
+    return j.id;
   }
+  function stopEvery(id) { const i = JOBS.findIndex((j) => j.id === id); if (i >= 0) JOBS.splice(i, 1); }
+  function runJobs() {
+    if (document.hidden) return;
+    const now = performance.now(), idle = isIdle();
+    let spent = 0;
+    for (const j of JOBS.slice()) {
+      if (now < j.due || !JOBS.includes(j)) continue;
+      if (spent > TICK_BUDGET_MS) { j.due = now + TICK_MS; continue; }
+      const slow = j.keepPace ? 1 : (cfg.lightMode ? 3 : 1) * (idle ? IDLE_SLOW : 1);
+      j.due = now + j.ms * slow;
+      const t0 = performance.now();
+      try { j.fn(); } catch (e) {}
+      const d = performance.now() - t0;
+      spent += d;
+      perfAdd(j.name, d);
+    }
+  }
+  function touched() {
+    const wasIdle = isIdle();
+    lastTouch = Date.now();
+    if (wasIdle) { const now = performance.now(); for (const j of JOBS) if (j.due > now) j.due = now; }
+  }
+  for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel']) window.addEventListener(ev, touched, { capture: true, passive: true });
   function perfReport() {
     const mins = Math.max(0.1, (Date.now() - PERF.since) / 60000);
-    const L = ['v' + (scriptVersion() || '?') + ' performance, ' + mins.toFixed(1) + ' min, light mode ' + (cfg.lightMode ? 'ON' : 'off') + ', page ' + (document.hidden ? 'hidden' : 'visible'),
+    const L = ['v' + (scriptVersion() || '?') + ' performance, ' + mins.toFixed(1) + ' min, light mode ' + (cfg.lightMode ? 'ON' : 'off') + ', page ' + (document.hidden ? 'hidden' : 'visible') + ', ' + (isIdle() ? 'idle (jobs 4x slower)' : 'in use') + ', ' + JOBS.length + ' jobs on one clock',
       'DOM nodes: ' + document.getElementsByTagName('*').length + ', panes: ' + (() => { try { return bigPanes().length; } catch (e) { return '?'; } })() + ', pop-out: ' + (swDoc() ? 'open' : 'closed'),
       'watchers: list ' + (swObs ? 'on' : 'off') + ', right-click menu ' + (nativeWatch ? 'ON (should be off)' : 'off') + ', tool row ' + (hideObs ? 'ON' : 'off') + ', shifted overlays ' + shifted.size,
       'job: runs, avg ms, max ms, ms per minute'];
@@ -2835,7 +2867,7 @@
   // Re-apply everything the open viewer shows (after import or reset).
   function liveApplyAll(prevLayout) {
     try {
-      if (prevLayout && !cfg.customLayout) { clearInterval(layoutTimer); removeLayout(); }
+      if (prevLayout && !cfg.customLayout) { stopEvery(layoutTimer); removeLayout(); }
       else if (cfg.customLayout) { removeLayout(); startLayoutWatch(); }
     } catch (e) {}
     refreshPanes(); swRefresh(); swAside();
@@ -3832,7 +3864,7 @@
     if (!q && document.querySelector('[data-prv-tile]')) clearLayoutTags();   // not a 2x2 any more
   }
   function startLayoutWatch() {
-    clearInterval(layoutTimer);
+    stopEvery(layoutTimer);
     if (cfg.customLayout) { layoutTick(); layoutTimer = every(1000, 'custom layout', layoutTick); }
   }
 
@@ -3842,7 +3874,7 @@
       startLayoutWatch();
       toast(document.querySelector('[data-prv-tile]') ? 'Custom 2x2 layout ON' : 'Custom 2x2 layout ON\n(applies whenever the viewer shows a 2x2)', 2000);
     } else {
-      clearInterval(layoutTimer); removeLayout(); toast('Custom 2x2 layout OFF', 1500);
+      stopEvery(layoutTimer); removeLayout(); toast('Custom 2x2 layout OFF', 1500);
     }
   }
 
