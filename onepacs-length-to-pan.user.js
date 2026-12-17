@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.77.1
+// @version      3.78.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -209,6 +209,7 @@
     swColorCur: '#0a84ff',      // series window: current-study panes on the map, its thumbnail rings/badges
     swColorPrior: '#9b4dca',    // series window: prior panes on the map, their thumbnail rings/badges
     swColorCurStudy: '#30d158', // series window: CURRENT badge, brackets and outline of the current study     // v3.23.3: same-day time left of the list's date pill (soft mint; was white)
+    swThumbNum: 'images',       // v3.78: number in a thumbnail's corner: 'images' (image count), 'both' (count + series #) or 'series' (OnePacs's series #)
     swDateStyle: 'big',         // pop-out study dates: 'big' (larger orange/gray pill before the name) or 'pill' (pill after the name)
     priorsFollow: 'link',       // Page Up/Down on the current study also moves panes showing a prior: 'link' (only while Link is on), 'always', 'off'
     swRelevantOnly: false,      // study list: only priors of the same body region
@@ -1847,6 +1848,7 @@
       { k: 'swAlign', label: 'Align views (same series order in every study)', type: 'bool', apply: swRefresh },
       { k: 'swGroupOrder', label: 'Align views order', type: 'select', opts: Object.keys(SW_GROUP_ORDERS).map((k) => [k, SW_GROUP_ORDERS[k].map((g) => SW_GROUP_NAMES[g]).join(', ')]), apply: swRefresh, help: 'Paperwork (dose sheets, scanned documents, reports) is always last. Lung windows = CT series with a lung window or lung kernel. X-ray views (AP, LAT…) sit in \u201cMIPs and other\u201d. Your own drags in a study always win.' },
       { label: 'Learned view order', type: 'info', text: () => (cfg.swViewOrder ? 'Learned from your drags' : 'Default (AP, PA, LAT, OBL…)'), action: ['Forget', () => { cfg.swViewOrder = null; save(); swRefresh(); }] },
+      { k: 'swThumbNum', label: 'Number on each thumbnail', type: 'select', opts: [['images', 'Number of images'], ['both', 'Images and series number'], ['series', 'Series number (OnePacs)']], apply: swRefresh, help: 'Number of images helps pick the thicker slices (e.g. 150 images instead of the 600-image source). The series number is always in the thumbnail\u2019s tooltip.' },
       { k: 'swDateStyle', label: 'Study dates', type: 'select', opts: [['big', 'Big pill before the name'], ['pill', 'Pill after the name']], apply: swRefresh },
       { k: 'swListDate', label: 'Dates in the study list (left)', type: 'select', opts: [['soft', 'Softer amber text'], ['text', 'Bold orange text'], ['rect', 'Soft orange box, no outline'], ['pill', 'Orange pill (as before)']], apply: swRefresh, help: 'The cards on the right and the viewer panes keep the pill.' },
       { k: 'swPriorRows', label: 'Prior rows in the study list', type: 'select', opts: [['pane', 'Purple while shown in a viewer pane'], ['checked', 'Purple whenever ticked'], ['off', 'Blue when ticked (as before)']], apply: swRefresh },
@@ -1929,6 +1931,7 @@
       { t: 'The window', ids: ['L:Series window', 'swButton', 'swHideInViewer', 'swRaise', 'swDragToViewer'] },
       { t: 'Which studies are shown', ids: ['swMaxStudies', 'swRelevantOnly', 'swAutoPrior', 'swPriorRows', 'swOpenedLinked'] },
       { t: 'Order of the series', d: 'Line up the same views across studies.', ids: ['swAlign', 'swGroupOrder', 'L:Learned view order'] },
+      { t: 'Thumbnails', d: 'The number in each thumbnail\u2019s corner.', ids: ['swThumbNum'] },
       { t: 'Dates', ids: ['swDateStyle', 'swListDate', 'swDayBracket'] },
       { t: 'Pane map and sizes', ids: ['swShowSelected', 'swMapH', 'swAsideW'] },
     ] },
@@ -4349,6 +4352,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
 .th:hover .im{transform:translateY(-2px);box-shadow:0 0 0 .5px var(--line),0 8px 18px rgba(0,0,0,.45)}
 .th .im canvas,.th .im img{width:100%;height:100%;object-fit:contain;display:block}
 .th .im .c{position:absolute;right:5px;bottom:4px;font-size:10px;color:#fff;background:rgba(0,0,0,.55);border-radius:4px;padding:0 4px}
+.th .im .c.n{font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.7)}
 .th .im .dot{position:absolute;left:6px;top:6px;width:7px;height:7px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 2px rgba(0,0,0,.5)}
 .th .l{margin-top:5px;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e5e5ea}
 .th.dragging{opacity:.35}
@@ -4660,10 +4664,14 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
         if (!pic) { im.innerHTML = ''; pic = doc.createElement(isImg ? 'img' : 'canvas'); im.appendChild(pic); }
         if (isImg && pic.src !== x.thumb.src) pic.src = x.thumb.src;
         im.querySelector('.c')?.remove(); im.querySelector('.dot')?.remove();
-        if (x.count) im.appendChild(el(doc, 'div', 'c', esc(x.count)));
+        // v3.78: the corner shows the number of images (the radiologist picks thicker slices at a glance); series # stays in the tooltip.
+        const nImg = swImageCount(x), mode = cfg.swThumbNum || 'images';
+        const cTxt = mode === 'series' || !nImg ? (x.count ? (mode === 'series' ? x.count : 'S' + x.count) : '')
+          : mode === 'both' && x.count ? 'S' + x.count + ' \u00b7 ' + nImg + ' img' : nImg + ' img';
+        if (cTxt) { const c = el(doc, 'div', 'c' + (mode !== 'series' && nImg ? ' n' : ''), esc(cTxt)); im.appendChild(c); }
         if (x.shown) im.appendChild(el(doc, 'div', 'dot'));
         t.querySelector('.l').textContent = x.desc;
-        t.title = x.desc + '\nDrag onto a pane above, or click to load into the selected pane.';
+        t.title = x.desc + (x.count ? '\nSeries ' + x.count : '') + (nImg ? ' \u00b7 ' + nImg + ' image' + (nImg === 1 ? '' : 's') : '') + '\nDrag onto a pane above, or click to load into the selected pane.';
       });
     });
     swThumbs();
@@ -5287,6 +5295,51 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     const n = [Math.abs(b * f2 - c * e2), Math.abs(c * d - a * f2), Math.abs(a * e2 - b * d)];   // normal = row x col
     if (!(n[0] + n[1] + n[2])) return '';
     return n[2] >= n[0] && n[2] >= n[1] ? 'AX' : n[0] >= n[1] ? 'SAG' : 'COR';
+  }
+  // v3.78: number of images in a series (thumbnail corner). OHIF v1's display set has
+  // numImageFrames (frames for a multi-frame object), else its images list; OnePacs's
+  // own "frames" field is the last resort. Remembered per thumbnail entry.
+  const swCountMemo = new WeakMap();
+  function swDisplaySetOf(x) {
+    const B = pkg('Blaze');
+    if (B && B.getData && x.entry) for (const n of [x.entry, ...x.entry.querySelectorAll('*')]) {
+      let d = null; try { d = B.getData(n); } catch (e) {}
+      const set = d && ((d.thumbnail && d.thumbnail.stack) || d.stack || d.displaySet);
+      if (set) return set;
+    }
+    const ids = entryIds(x);
+    if (!ids.length) return null;
+    try {
+      const O = pkg('OHIF'); const S = O && O.viewer && O.viewer.Studies;
+      const all = S ? (S.all ? S.all() : S.find().fetch()) : [];
+      for (const st of all || []) for (const d of st.displaySets || []) if (ids.includes(String(d.displaySetInstanceUid)) || ids.includes(String(d.seriesInstanceUid))) return d;
+    } catch (e) {}
+    return null;
+  }
+  function swImageCount(x) {
+    if (!x || !x.entry) return 0;
+    const m = swCountMemo.get(x.entry);
+    if (m && Date.now() - m.t < 5000) return m.n;
+    let n = 0;
+    try {
+      const set = swDisplaySetOf(x);
+      if (set) {
+        n = Number(set.numImageFrames) || 0;
+        if (!n && set.images) n = Number(set.images.length) || 0;
+        if (!n && typeof set.getImageCount === 'function') n = Number(set.getImageCount()) || 0;
+        if (n === 1 && set.images && set.images[0]) {   // one multi-frame object: count its frames
+          const i0 = set.images[0]; let f = 0;
+          try { f = Number((typeof i0.getRawValue === 'function' && i0.getRawValue('x00280008')) || (i0._data || i0.data || i0).numberOfFrames || (i0._data || i0.data || i0).NumberOfFrames) || 0; } catch (e) {}
+          if (f > 1) n = f;
+        }
+      }
+      if (!n) {
+        const v = x.entry.querySelector('.item-frames .value, [class*="frames"] .value, [class*="image-count"], [class*="imageCount"]');
+        if (v && /^\d+$/.test((v.textContent || '').trim())) n = Number(v.textContent.trim());
+      }
+    } catch (e) {}
+    swCountMemo.set(x.entry, { t: Date.now(), n });
+    return n;
   }
   function swSeriesTags(x) {
     const t = { mod: '', type: '', iop: null };
@@ -8849,5 +8902,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.77.1 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.78.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
