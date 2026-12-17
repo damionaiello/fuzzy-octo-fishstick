@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.81.0
+// @version      3.81.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -659,6 +659,22 @@
   // clicks, which drew a second, broken copy of the list on top.
   const DIALOG_SEL = '.modal, .select2-container, .select2-dropdown, [role="dialog"], .x-window';
   const inDialog = (el) => !!(el && el.closest && el.closest(DIALOG_SEL));
+  // v3.81.1: OnePacs puts each Toolsets dropdown inside a <label>. A click on the select2 box
+  // then also "clicks" the hidden native <select> behind it (the label passes the click on),
+  // and in the viewer that opened Chrome's own picker: the narrow white list on top of the
+  // real one. Cancel only that pass-on (select2 opens on the press, so nothing else changes),
+  // and never let a press or click reach a select2-hidden native <select>.
+  const s2Hidden = (el) => !!(el && el.tagName === 'SELECT' && el.classList && el.classList.contains('select2-hidden-accessible'));
+  function select2LabelGuard(e) {
+    if (!e.isTrusted) return;
+    const t = e.target;
+    if (s2Hidden(t)) { e.preventDefault(); return; }
+    if (e.type !== 'click' || !t || !t.closest) return;
+    const box = t.closest('.select2-container');
+    if (!box || /^(INPUT|TEXTAREA)$/.test(t.tagName)) return;
+    const lab = box.closest('label');
+    if (lab && lab.querySelector('select.select2-hidden-accessible')) e.preventDefault();
+  }
   // v3.81.0: a full-page scan; when the toolbar labels can't be cached (layout change, only one
   // label showing) it ran every 400 ms and on every chord press. Now at most once per 1.5 s.
   let toolNameMemo = { t: 0, v: [] };
@@ -1401,6 +1417,7 @@
     activateHalo();        // before the ring and chords, so a near-miss right click goes to the annotation
     activateRotate();      // v3.27: before chords, so a free-rotate drag never reaches OnePacs
     activatePlainFilm();   // v3.45: Auto W/L and CLAHE keys
+    for (const t of ['mousedown', 'click']) window.addEventListener(t, select2LabelGuard, true);   // v3.81.1
     activateChords();
     activateZoomInvert();
     activateWheelSeries(); // v3.69: before flip scroll, so a series step never also scrolls
@@ -9133,5 +9150,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.81.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.81.1 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
