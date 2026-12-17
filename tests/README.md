@@ -1,0 +1,89 @@
+# Mock checks for the OnePacs helper script
+
+These run the userscript against stand-in viewer and reporting-window pages inside a headless
+Chrome and check its behavior. **Run them before every release.** A release goes to `main` only
+when the total line shows 0 fail.
+
+## Run
+
+```
+node tests/run-all.cjs
+```
+
+That tests the release file at the repository root. To test another copy, or one group only:
+
+```
+node tests/run-all.cjs path/to/onepacs-length-to-pan.user.js
+node tests/run-all.cjs path/to/onepacs-length-to-pan.user.js review
+node tests/run-all.cjs path/to/onepacs-length-to-pan.user.js cobb
+```
+
+It prints one line per suite and a total, and exits with 1 if anything failed. A full run takes
+about 6 minutes. After a failure, fix it and re-run only the suite that failed:
+
+```
+node tests/review/t4-viewer.cjs path/to/script            # review suites take the script as an argument
+SCRIPT=path/to/script node tests/cobb/t-keys.js          # cobb suites take it from SCRIPT
+```
+
+`t4-viewer.cjs` and `t7-geom-popout.cjs` also take a test-name prefix as a second argument
+(for example `T9`) to run a single group of checks.
+
+Needs: Node 18 or newer, and Playwright with its Chromium already on the machine
+(`require('playwright')` must resolve; it is not installed from here). The `cobb` group loads the
+real cornerstone and jQuery; the first run installs them into `tests/node_modules` with `npm ci`.
+The `cobb` suites also save a few screenshots of the mock viewer into a `shots/` folder where they
+are run from; it is ignored by git.
+
+## What is covered
+
+`review/` (115 checks): a hand-built fake viewer and a fake reporting window on the real host names.
+
+| Suite | Checks | Covers |
+|---|---|---|
+| `smoke.cjs` | 4 | The script loads without errors on the reporting window and on a bare viewer page |
+| `smoke-viewer.cjs` | 5 | Study list read, four panes found, the series window opens and draws |
+| `t1-compare.cjs` | 16 | Comparison toggle: a prior is ticked only in the report of the study being read, in each of two reports for one patient, once per study per report, and not again after it is unticked by hand |
+| `t2-report-settings.cjs` | 14 | Reporting window follows switches changed in the viewer; its place is saved only after a move by hand, and only in a popup |
+| `t4-viewer.cjs` | 33 | Key boxes, Reset, backup export and import with the one-time moves, W/L sync during a long drag, tool-key guard |
+| `t7-geom-popout.cjs` | 27 | Viewer size memory, series-window drags that lose their mouse release, pane colors when the side list is unreadable |
+| `t12-cleanup.cjs` | 16 | The settings panel opens by key, by event and from the Tampermonkey menu; all ten pages draw; an unknown site stays inactive until the user says "this page is the viewer"; saved pan steps and label still load; the removed old button list, step recorder and test hook are gone from the release file |
+
+`cobb/` (78 checks): a mock viewer with the real cornerstone, a copy of the viewer's hotkey manager and a fake preferences server.
+
+| Suite | Checks | Covers |
+|---|---|---|
+| `t-start.js` | 11 | The user's own OnePacs shortcut list is read at start; script keys follow it |
+| `t-keys.js` | 35 | Two-way shortcut sync: keys set twice, saving through the viewer's own store, rejected saves put back, keys OnePacs cannot use |
+| `t-cobb.js` | 23 | Cobb angle: drawing by drag and by clicks, chaining, moving ends, the angle shown, delete, Esc |
+| `t-rclick.js` | 7 | Right click near a Cobb line, its dashed lines or its number offers "Delete Cobb angle" |
+| `t-rclick2.js` | 2 | Right click while a line still follows the mouse drops that line instead of opening the ring |
+
+## What it is not
+
+- The pages are mocks built from the project notes. A pass shows the script's logic is right. It
+  does not show that the real OnePacs pages look the way the notes say, so a feature still needs a
+  look on a test study in the real viewer.
+- Not covered at all: the right-click ring itself, mouse chords, Length to default tool, PET SUV,
+  CAD marks, tomo loading, Auto W/L, the impression box, hanging on open, Page Up/Down stepping.
+  Add a suite when one of those is changed.
+
+## How the tests reach inside the script
+
+The release file has no test hook. `review/harness.cjs` adds one line to its own in-memory copy of
+the script, just before the final "loaded" log line, that hands the tests the script's internals by
+name (`withHook`). Nothing is written to disk, and the file under test is otherwise unmodified.
+`cobb/` uses only what the script already exposes on the page (`__panRevertCobb()` and the DOM).
+
+## Adding a check
+
+- `review/harness.cjs` serves the pages (`REPORT_HTML`, `VIEWER_HTML`) and stands in for
+  Tampermonkey's storage, menu and `GM_info` (which reports the script's own `@version`).
+  `review/viewer-prelude.js` builds the fake viewer: toolbar, side list, panes, a small cornerstone
+  and OHIF. A suite opens pages with `newContext(browser, { script, viewerPrelude })`, drives them,
+  and records results with `R.check(name, ok, detail)`. `ALT_HOST` is a site the script does not
+  know, for checks of the inactive state.
+- `cobb/harness.js` opens `cobb/viewer.html` at the real viewer address; `open({ user, cfg })`
+  takes a user's OnePacs shortcut list and saved settings. Results go through `check(name, ok)`.
+- Add the new suite's file name to the list in `run-all.cjs`.
+- Test data must be made up. No patient data, no real names: this repository is public.

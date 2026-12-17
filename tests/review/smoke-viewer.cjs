@@ -1,0 +1,30 @@
+// Smoke test of the richer viewer mock: study list read, panes found, pop-out opens and renders.
+const fs = require('fs');
+const { launch, newContext, sleep, results, HOST } = require('./harness.cjs');
+(async () => {
+  const script = process.argv[2];
+  const R = results();
+  const browser = await launch();
+  const { ctx } = await newContext(browser, { script, viewerPrelude: fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8') });
+  const logs = [];
+  const vp = await ctx.newPage();
+  vp.on('console', (m) => logs.push('viewer: ' + m.text()));
+  vp.on('pageerror', (e) => logs.push('viewer PAGEERROR: ' + e.message));
+  await vp.goto(HOST + '/viewer/view/123456789');
+  await sleep(3500);
+  R.check('no errors', (await vp.evaluate(() => window.__errors)).length === 0, await vp.evaluate(() => window.__errors));
+  const info = await vp.evaluate(() => { const T = window.__T; const st = T.swStudies() || []; return { active: T.active(), panes: T.swPanes().length, studies: st.map((s) => ({ key: s.key, cur: !!s.current, n: s.series.length, mod: s.mod, desc: s.desc })) }; });
+  R.check('4 panes found', info.panes === 4, info.panes);
+  R.check('3 studies read, first is current', info.studies.length === 3 && info.studies[0].cur && info.studies[0].n === 4, info.studies);
+  const [pop] = await Promise.all([ctx.waitForEvent('page'), vp.evaluate(() => window.__T.swOpen())]);
+  await sleep(2500);
+  const pinfo = await pop.evaluate(() => ({ rows: document.querySelectorAll('#list .study').length, thumbs: document.querySelectorAll('#strips .th').length, cells: document.querySelectorAll('#map .cell').length, title: document.title }));
+  R.check('pop-out lists 3 studies, shows the current study\'s 4 series, map has 4 cells', pinfo.rows === 3 && pinfo.thumbs === 4 && pinfo.cells === 4, pinfo);
+  R.check('no errors after pop-out', (await vp.evaluate(() => window.__errors)).length === 0, await vp.evaluate(() => window.__errors));
+  const shots = require('os').tmpdir();
+  await vp.screenshot({ path: shots + '/onepacs-mock-viewer.png' });
+  await pop.screenshot({ path: shots + '/onepacs-mock-popout.png' });
+  console.log(logs.filter((l) => /ERROR|error|failed/i.test(l)).slice(0, 10).join('\n'));
+  await browser.close();
+  process.exit(R.failed() ? 1 : 0);
+})();

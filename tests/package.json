@@ -1,0 +1,11 @@
+{
+  "name": "onepacs-helper-tests",
+  "private": true,
+  "description": "Libraries for the mock viewer used by tests/cobb. Playwright comes from the machine, not from here.",
+  "scripts": { "test": "node run-all.cjs" },
+  "dependencies": {
+    "cornerstone-core": "2.6.1",
+    "jquery": "4.1.0",
+    "jquery.hotkeys": "0.1.0"
+  }
+}

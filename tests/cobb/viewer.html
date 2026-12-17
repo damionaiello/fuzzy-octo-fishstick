@@ -1,0 +1,67 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Mock WebViewer (test)</title><style>
+html,body{margin:0;height:100%;background:#000;color:#ccc;font:13px system-ui;overflow:hidden}
+#bar{height:44px;background:#1b1b1b;border-bottom:1px solid #333;display:flex;align-items:center;gap:14px;padding:0 12px;box-sizing:border-box}
+#grid{display:grid;grid-template-columns:1fr 1fr;gap:2px;height:calc(100vh - 44px)}
+.vp{position:relative;background:#000;overflow:hidden;border:1px solid #333}
+</style></head><body>
+<div id="bar"><span>Mock WebViewer</span><span id="ran" style="color:#8c8"></span></div>
+<div id="grid"><div class="vp" id="p1"></div><div class="vp" id="p2"></div></div>
+<script src="/lib/jquery.js"></script><script src="/lib/jquery.hotkeys.js"></script><script src="/lib/cornerstone.js"></script>
+<script>
+(() => {
+  const Q = new URLSearchParams(location.search);
+  // ---- synthetic spine film ----------------------------------------------------
+  const W = 512, H = 768, TILT = [6, 20, 12, 0, -10, -16, -6, 8];
+  const plates = TILT.map((t, i) => { const cy = 70 + i * 88, cx = 256 + Math.sin(i * 0.9) * 28, r = t * Math.PI / 180, hx = 78 * Math.cos(r), hy = 78 * Math.sin(r); return { x1: cx - hx, y1: cy - hy, x2: cx + hx, y2: cy + hy, tilt: t }; });
+  window.__plates = plates;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  g.fillStyle = '#161616'; g.fillRect(0, 0, W, H);
+  for (const p of plates) { g.save(); g.translate((p.x1 + p.x2) / 2, (p.y1 + p.y2) / 2 + 30); g.rotate(p.tilt * Math.PI / 180); g.fillStyle = '#8a8a8a'; g.fillRect(-78, -30, 156, 60); g.fillStyle = '#d8d8d8'; g.fillRect(-78, -30, 156, 5); g.restore(); }
+  const rgba = g.getImageData(0, 0, W, H).data, px = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) px[i] = rgba[i * 4];
+  const mkImage = (imageId) => ({ imageId, minPixelValue: 0, maxPixelValue: 255, slope: 1, intercept: 0, windowCenter: 128, windowWidth: 255, getPixelData: () => px, rows: H, columns: W, height: H, width: W, color: false, columnPixelSpacing: 0.4, rowPixelSpacing: 0.4, sizeInBytes: px.length, invert: false });
+  cornerstone.registerImageLoader('mock', (imageId) => ({ promise: Promise.resolve(mkImage(imageId)) }));
+  for (const [id, img] of [['p1', 'mock://spine/1'], ['p2', 'mock://spine/2']]) { const el = document.getElementById(id); cornerstone.enable(el); cornerstone.loadImage(img).then((im) => cornerstone.displayImage(el, im)); }
+  addEventListener('resize', () => { for (const id of ['p1', 'p2']) try { cornerstone.resize(document.getElementById(id), true); } catch (e) {} });
+
+  // ---- OHIF v1 shortcut manager, as the real viewer has it (from the Dec 17 check) ----
+  const ran = window.__ran = [];
+  const DEF = { defaultTool: 'ESC', wwwc: 'W', pan: 'P', zoom: 'Z', stackScroll: 'S', length: 'M', angle: 'A', ellipticalRoi: '', rectangleRoi: '', magnify: '', dragProbe: '', annotate: '', invert: 'I', flipH: 'H', flipV: 'V', rotateL: 'L', rotateR: 'R',
+    toggleCinePlay: 'C', clearTools: 'Q', toggleToolset: 'T', toggleDownloadDialog: 'O', toggleScaleOverlay: 'SPACE', previousDisplaySet: 'PAGEUP', nextDisplaySet: 'PAGEDOWN', scrollFirstImage: 'HOME', scrollLastImage: 'END', panUp: 'UP', panDown: 'DOWN', panLeft: 'LEFT', panRight: 'RIGHT',
+    WLPresetDefault: '`', WLPreset0: '1', WLPreset1: '2', WLPreset2: '3' };
+  const NAMES = { defaultTool: 'Default Tool', wwwc: 'W/L', pan: 'Pan', zoom: 'Zoom', stackScroll: 'Stack Scroll', length: 'Length Measurement', angle: 'Angle Measurement', ellipticalRoi: 'Elliptical ROI', rectangleRoi: 'Rectangle ROI', magnify: 'Magnify', dragProbe: 'Probe', annotate: 'Annotate', invert: 'Invert', flipH: 'Flip Horizontally', flipV: 'Flip Vertically', rotateL: 'Rotate Left', rotateR: 'Rotate Right',
+    toggleCinePlay: 'Toggle CINE Play', clearTools: 'Clear Tools', toggleToolset: 'Toggle Toolset', toggleDownloadDialog: 'Download', toggleScaleOverlay: 'Toggle Scale Overlay', previousDisplaySet: 'Previous Series', nextDisplaySet: 'Next Series', scrollFirstImage: 'Scroll to First Image', scrollLastImage: 'Scroll to Last Image', panUp: 'Pan Up', panDown: 'Pan Down', panLeft: 'Pan Left', panRight: 'Pan Right',
+    WLPresetDefault: 'W/L Preset: Default', WLPreset0: 'W/L Preset: Soft Tissue', WLPreset1: 'W/L Preset: Lung', WLPreset2: 'W/L Preset: Liver' };
+  const enabled = { get: () => true };
+  const OHIF = window.OHIF = { context: { get: () => 'viewer' }, log: { warn() {} } };
+  OHIF.commands = { contexts: { viewer: {} }, run(id) { ran.push(id); document.getElementById('ran').textContent = 'OnePacs ran: ' + ran.slice(-6).join(', '); } };
+  for (const id of Object.keys(DEF)) OHIF.commands.contexts.viewer[id] = { name: NAMES[id], action() {} };
+  class Ctx {
+    constructor(name, defs, en) { this.name = name; this.definitions = Object.assign({}, defs); this.enabled = en; }
+    extend(t = {}) { this.definitions = Object.assign({}, t); Object.keys(t).forEach((n) => { const o = t[n]; this.unregister(n); if (o) this.register(n, o); this.definitions[n] = o; }); }
+    register(e, t) { if (!t) return; const o = 'keydown.hotkey.' + this.name + '.' + e; const r = (k) => $(document).bind(o, k, (ev) => { if (this.enabled.get()) { OHIF.commands.run(e); ev.preventDefault(); } }); if (t instanceof Array) t.forEach(r); else r(t); }
+    unregister(e) { const t = 'keydown.hotkey.' + this.name + '.' + e; if (this.definitions[e]) { $(document).unbind(t); delete this.definitions[e]; } }
+    initialize() { Object.keys(this.definitions).forEach((t) => this.register(t, this.definitions[t])); }
+    destroy() { $(document).unbind('keydown.hotkey.' + this.name); }
+  }
+  // "the server": one user's saved preferences
+  const server = window.__server = { hotKeys: Q.get('user') ? JSON.parse(Q.get('user')) : null, saves: 0, fail: false };
+  class Mgr {
+    constructor() { this.contexts = {}; this.defaults = {}; this.currentContextName = null; this.enabled = enabled; this.changeObserver = { changed() {} };
+      this.retrieveFunction = () => new Promise((res) => setTimeout(() => res(server.hotKeys ? JSON.parse(JSON.stringify(server.hotKeys)) : undefined), 250));
+      this.storeFunction = (key, defs) => new Promise((res, rej) => setTimeout(() => { if (server.fail) return rej(); server.hotKeys = JSON.parse(JSON.stringify(defs)); server.saves++; res(); this.switchToContext(OHIF.context.get()); }, 150)); }
+    store(e, t) { return new Promise((res, rej) => this.storeFunction.call(this, 'hotkeysDefinitions.' + e, t).then(res).catch(rej)); }
+    retrieve(e) { return new Promise((res, rej) => this.retrieveFunction(e).then(res).catch(rej)); }
+    getContext(e) { return this.contexts[e]; }
+    getCurrentContext() { return this.getContext(this.currentContextName); }
+    load(e) { return new Promise((n, o) => { const r = this.getContext(e); if (!r) return o(); this.retrieve(e).then((i) => { const a = i || this.defaults[e]; if (!a) return o(); r.destroy(); r.definitions = a; r.initialize(); this.changeObserver.changed(); n(a); }).catch(o); }); }
+    set(e, t, n = false) { const r = new Ctx(e, t, this.enabled), i = this.getCurrentContext(); if (i && i.name === e) { i.destroy(); r.initialize(); } this.contexts[e] = r; if (n) this.defaults[e] = t; }
+    switchToContext(e) { const t = this.getCurrentContext(); if (t) t.destroy(); const n = this.contexts[e]; if (n) { this.currentContextName = e; n.initialize(); this.load(e).catch(() => {}); } }
+  }
+  OHIF.hotkeys = new Mgr();
+  OHIF.hotkeys.set('viewer', DEF, true);
+  OHIF.hotkeys.switchToContext('viewer');
+  // what the Preferences dialog's Save does
+  window.__prefsSave = (changes) => { const defs = Object.assign({}, OHIF.hotkeys.getContext('viewer').definitions, changes); return OHIF.hotkeys.store('viewer', defs).then(() => OHIF.hotkeys.load('viewer')); };
+})();
+</script></body></html>

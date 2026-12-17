@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.87.1
+// @version      3.87.2
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -23,11 +23,12 @@
 //      left-button label on the toolbar, or, if that is not set up, by watching
 //      clicks on the "Length" tool and its hotkey).
 //   2. When a measurement is finished on an image (left drag released, or the second
-//      click of a click-click measurement), it waits a moment and then replays the
-//      steps that select Pan for the left button.
-//   3. The "Pan steps" are recorded once on the workstation from the setup panel:
-//      in the viewer press Ctrl+Alt+Shift+P (no code editing needed). The viewer opens
-//      as a Chrome popup window with no extension toolbar, so everything is in-page.
+//      click of a click-click measurement), it waits a moment and then puts the default
+//      tool back on the left button: with that tool's OnePacs shortcut (P for Pan), or
+//      by picking it from the left-button tool row.
+//   3. Everything is set in the in-page settings panel: in the viewer press
+//      Ctrl+Alt+Shift+P (no code editing needed). The viewer opens as a Chrome popup
+//      window with no extension toolbar, so everything is in-page.
 //
 // SAFETY: the viewer features only act on the viewer page (viewerPage below, default
 // coaxion.onepacs.com/viewer/view/*). In the reporting window (v3.86.0: this text was
@@ -504,7 +505,7 @@
     return bits.filter(Boolean).join(' | ');
   }
 
-  // The element worth recording: climb from the click target to the nearest
+  // The element worth clicking: climb from the click target to the nearest
   // clickable-looking ancestor (button, link, menu item, element with id/title).
   function clickableAncestor(el) {
     let cur = el;
@@ -716,12 +717,12 @@
   // A label must hold still for 1 s, and nothing is noted while the script or a chord is
   // switching tools, so temporary chord swaps never count.
   // (A quick pick right before Length is caught by notePaletteClick below.)
-  let lblSeen = '', lblSince = 0, lblBusy = false;
+  let lblSeen = '', lblSince = 0;
   function watchLeftLabel() {
-    if (replaying || radialBusy || (chord && !chord.done)) { lblBusy = true; lblSince = Date.now(); return; }
+    if (replaying || radialBusy || (chord && !chord.done)) { lblSince = Date.now(); return; }
     const t = (readLeftTool() || '').trim();
     if (t !== lblSeen) {
-      lblSeen = t; lblSince = Date.now(); lblBusy = false; return;
+      lblSeen = t; lblSince = Date.now(); return;
     }
     if (t && Date.now() - lblSince >= 600) noteLeftTool(t);
   }
@@ -851,7 +852,6 @@
     return el ? ownText(el) || labelOf(el) : null;
   }
   const readLeftTool = () => readTool(0);
-  const readLeftLabel = readLeftTool;
 
   function lengthIsActive() {
     const t = readLeftTool();
@@ -862,7 +862,7 @@
   // Fallback: watch for the Length tool being chosen with the left mouse button.
   const OTHER_TOOLS = /\b(pan|zoom|stack|scroll|level|window|angle|annotat|ellipse|rectangle|polygon|freehand|probe|magnif|crosshair|roi)\b/i;
   function trackToolChoice(e) {
-    if (cfg.leftLabelSelector || replaying || recording || picking) return;
+    if (cfg.leftLabelSelector || replaying) return;
     if (isViewport(e.target)) return;
     const txt = labelOf(clickableAncestor(e.target));
     if (!txt) return;
@@ -890,7 +890,7 @@
   let pendingSwitch = null;
 
   function onPointerDown(e) {
-    if (!cfg.enabled || cfg.lengthToPan === false || replaying || recording || picking) return;
+    if (!cfg.enabled || cfg.lengthToPan === false || replaying) return;
     if (e.button !== 0 || e.pointerType === 'touch') return;
     if (!isViewport(e.target)) { notePaletteClick(e); trackToolChoice(e); return; }
     const lenOn = lengthIsActive();
@@ -928,7 +928,7 @@
   }
 
   function onKeyDown(e) {
-    if (replaying || recording || picking) return;
+    if (replaying) return;
     if (!cfg.leftLabelSelector && cfg.lengthHotkeys.length) {
       if (cfg.lengthHotkeys.map((k) => k.toLowerCase()).includes((e.key || '').toLowerCase())) { armedFallback = true; dbg('Length hotkey pressed'); }
     }
@@ -937,57 +937,10 @@
 
 
   // ---------------------------------------------------------------------------
-  // Setup tools: record Pan steps, pick the left-button label
+  // Status. (v3.87.2: the "Pan steps" recorder and the left-button label picker that
+  // lived here had no button left in any panel and were removed. Steps or a label saved
+  // by an early version are still used.)
   // ---------------------------------------------------------------------------
-  let recording = false, recorded = [];
-  let picking = false;
-
-  function recPointer(e) {
-    if (!recording || isViewport(e.target) || e.target.closest('[data-pan-revert-ui]')) return;
-    const el = clickableAncestor(e.target);
-    const selector = selectorFor(el);
-    let index = 0;
-    try { index = Math.max(0, [...document.querySelectorAll(selector)].indexOf(el)); } catch (err) {}
-    const step = { type: 'click', selector, index, text: labelOf(el), button: e.button };
-    recorded.push(step);
-    toast('Recording Pan steps — step ' + recorded.length + ':\n' + (step.text || step.selector) +
-          '\n\nWhen the left button shows Pan, click "Stop recording" in the panel.', 60000);
-    console.log('[Pan-revert] recorded', step);
-  }
-  function recKey(e) {
-    if (!recording || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
-    const step = { type: 'key', key: e.key, code: e.code, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey };
-    recorded.push(step);
-    toast('Recording Pan steps — step ' + recorded.length + ': key "' + e.key + '"', 60000);
-  }
-
-  function startRecording() {
-    recording = true; recorded = [];
-    toast('Recording Pan steps' + frameTag + '.\nNow select Pan for the LEFT mouse button exactly as the radiologist would\n(click the toolbar button / menu item, or press the hotkey).\nThen click "Stop recording" in the panel.', 60000);
-  }
-  function stopRecording() {
-    if (!recording) { toast('Not recording.'); return; }
-    recording = false;
-    if (!recorded.length) { toast('Nothing recorded' + frameTag + '. Click the toolbar controls inside the viewer while recording.', 4000); return; }
-    cfg.panSteps = recorded; save();
-    toast('Saved ' + recorded.length + ' Pan step(s):\n' + recorded.map((s, i) => (i + 1) + '. ' + (s.type === 'key' ? 'key ' + s.key : (s.text || s.selector))).join('\n'), 5000);
-  }
-
-  function pickLabel() {
-    picking = true;
-    toast('Click the toolbar text that shows the LEFT mouse button\'s current tool\n(the click will not change anything).', 60000);
-    const handler = (e) => {
-      if (e.target.closest('[data-pan-revert-ui]')) return;
-      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      if (e.type !== 'click') return; // swallow pointerdown/mousedown/mouseup, act on click
-      ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach((t) => window.removeEventListener(t, handler, true));
-      picking = false;
-      cfg.leftLabelSelector = selectorFor(e.target); save();
-      toast('Left-button label set.\nIt currently reads: "' + (readLeftLabel() || '?') + '"\nSelector: ' + cfg.leftLabelSelector, 5000);
-    };
-    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach((t) => window.addEventListener(t, handler, true));
-  }
-
   function showStatus() {
     const s = [
       'Pan-revert ' + (cfg.enabled ? 'ON' : 'OFF') + frameTag,
@@ -1463,7 +1416,7 @@
     c.style.top = Math.round(r.top + (r.height - c.offsetHeight) / 2) + 'px';
   }
   function cadKeyDown(e) {
-    if (!e.isTrusted || capturingKey || recording || isTyping(e.target) || !cfg.enabled || !cfg.cadKey) return;
+    if (!e.isTrusted || capturingKey || isTyping(e.target) || !cfg.enabled || !cfg.cadKey) return;
     if (!keyIs(e, cfg.cadKey)) return;
     for (const hk of Object.values(cfg.toolHotkeys || {})) if (hk && keyIs(e, Object.assign({ ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }, hk))) return;   // a OnePacs tool key wins
     if (!cadPanes().length) return;   // no mammogram on screen: leave the key alone
@@ -1570,8 +1523,6 @@
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('pointerup', onPointerUp, true);
     window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('pointerdown', recPointer, true);
-    window.addEventListener('keydown', recKey, true);
     activateRadial();
     startLayoutWatch();
     activateSeriesWindow();
@@ -1586,7 +1537,7 @@
     every(400, 'default tool watch', watchLeftLabel);
     every(2000, 'OnePacs keys', opTick);   // v3.87: the user's own OnePacs shortcut list
     window.addEventListener('keydown', (e) => {
-      if (!e.isTrusted || capturingKey || recording || e.repeat) return;
+      if (!e.isTrusted || capturingKey || e.repeat) return;
       const h = cfg.layoutHotkey;
       if (!h || !h.key || (e.key || '').toLowerCase() !== h.key.toLowerCase()) return;
       if (!!e.ctrlKey !== !!h.ctrlKey || !!e.altKey !== !!h.altKey || !!e.shiftKey !== !!h.shiftKey || !!e.metaKey !== !!h.metaKey) return;
@@ -1595,7 +1546,7 @@
       toggleLayout();
     }, true);
     window.addEventListener('keydown', (e) => {
-      if (!e.isTrusted || capturingKey || recording || e.repeat || isTyping(e.target)) return;
+      if (!e.isTrusted || capturingKey || e.repeat || isTyping(e.target)) return;
       const g = quickLayoutFor(e); if (!g) return;
       e.preventDefault(); e.stopImmediatePropagation();
       qlSet(g);
@@ -1686,161 +1637,6 @@
 
   // --- In-page setup panel ---------------------------------------------------
   let panelEl = null;
-  // The pre-v3.23 button list, kept as a fallback (⚙ panel > System > "Old button list").
-  function toggleClassicPanel() {
-    if (captureCancel) captureCancel(true);
-    if (panelEl) { panelEl.remove(); panelEl = null; return; }
-    panelEl = document.createElement('div');
-    panelEl.setAttribute('data-pan-revert-ui', '1');
-    panelEl.style.cssText =
-      UI_BASE + 'position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:2147483647;' +
-      'background:#1e1e1e;color:#eee;border:1px solid #4aa3df;border-radius:8px;padding:10px 12px;' +
-      'font:13px/1.4 system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.6);min-width:300px;' +
-      'max-height:calc(100vh - 90px);overflow-y:auto;overscroll-behavior:contain;';     // long panel: scrolls, title stays put
-    const title = document.createElement('div');
-    title.style.cssText = 'font-weight:600;margin:-10px -12px 8px;padding:10px 12px 6px;display:flex;justify-content:space-between;gap:12px;position:sticky;top:-10px;background:#1e1e1e;z-index:1;border-bottom:1px solid #333;';
-    title.textContent = 'OnePacs helper settings (old list)' + frameTag;
-    const x = document.createElement('span'); x.textContent = '✕'; x.style.cursor = 'pointer'; x.onclick = toggleClassicPanel;
-    title.appendChild(x);
-    panelEl.appendChild(title);
-    const add = (label, fn, note) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.textContent = label;
-      b.style.cssText = 'display:block;width:100%;margin:4px 0;padding:6px 8px;text-align:left;background:#2d2d2d;color:#eee;border:1px solid #555;border-radius:5px;cursor:pointer;font:inherit;';
-      b.onclick = (e) => { e.stopPropagation(); fn(); };
-      if (note) b.title = note;
-      panelEl.appendChild(b);
-    };
-    if (active) {
-      for (const [name, label] of [['middle+right', 'Wheel + Right drag'], ['left+right', 'Left + Right drag']]) {
-        const row = document.createElement('label');
-        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin:6px 0;';
-        row.textContent = label;
-        const sel = document.createElement('select');
-        sel.style.cssText = 'background:#2d2d2d;color:#eee;border:1px solid #555;border-radius:4px;padding:3px;font:inherit;';
-        for (const t of ['', ...cfg.rightTools]) { const o = document.createElement('option'); o.value = t; o.textContent = t || 'Off'; sel.appendChild(o); }
-        sel.value = cfg.chords[name] || '';
-        sel.onchange = () => { cfg.chords = Object.assign({}, cfg.chords, { [name]: sel.value }); save(); toast(label + ': ' + (sel.value || 'Off')); };
-        row.appendChild(sel);
-        panelEl.appendChild(row);
-      }
-      add('Zoom direction: ' + (cfg.invertZoom ? 'REVERSED' : 'normal (OnePacs default)'), () => { cfg.invertZoom = !cfg.invertZoom; save(); toast('Zoom direction ' + (cfg.invertZoom ? 'reversed' : 'normal')); toggleClassicPanel(); toggleClassicPanel(); });
-      add('W/L sync while Link is on: ' + (cfg.wlSync ? 'ON' : 'OFF') + (cs() ? '' : ' (image engine not found)'), () => { cfg.wlSync = !cfg.wlSync; save(); toast('W/L sync ' + (cfg.wlSync ? 'ON' : 'OFF')); toggleClassicPanel(); toggleClassicPanel(); });
-      add('W/L sync applies to: ' + (cfg.wlSyncScope === 'all' ? 'all panes of the same modality' : 'only panes from other studies (priors)'), () => { cfg.wlSyncScope = cfg.wlSyncScope === 'all' ? 'priors' : 'all'; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Series list in its own window: ' + (swDoc() ? 'OPEN (click to close)' : 'closed (click to open)'), () => { if (swDoc()) swClose(); else swOpen(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Easier right-click on annotations: ' + (cfg.annotationHaloPx > 0 ? cfg.annotationHaloPx + ' px' : 'OFF'), () => { const v = [0, 12, 20, 30]; cfg.annotationHaloPx = v[(v.indexOf(cfg.annotationHaloPx) + 1) % v.length] || 0; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Page Up/Down also steps through a prior\u2019s series: ' + (cfg.priorSeriesKeys !== false ? 'ON' : 'OFF'), () => { cfg.priorSeriesKeys = cfg.priorSeriesKeys === false; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Copy the reporting window\u2019s comparison check (for Claude)', copyReportDiag);
-      add('Tick the report\u2019s comparison toggle for priors I view: ' + (cfg.reportCompare !== false ? 'ON' : 'OFF'), () => { cfg.reportCompare = cfg.reportCompare === false; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Open windows on set monitors (viewer full, series window half): ' + (cfg.winPlace !== false ? 'ON' : 'OFF'), () => { cfg.winPlace = cfg.winPlace === false; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Viewer window size: ' + ({ remember: 'REMEMBER WHERE I LEAVE IT', monitor: 'FILL ITS MONITOR', span: 'ALL MONITORS', leave: 'DON\u2019T TOUCH' })[cfg.viewerSize || 'remember'], () => { const o = ['remember', 'monitor', 'span', 'leave']; cfg.viewerSize = o[(o.indexOf(cfg.viewerSize || 'remember') + 1) % o.length]; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Viewer monitor: ' + screenDesc(cfg.viewerScreen || 'primary'), () => { const o = ['primary', 'leftmost', 'rightmost', '1', '2', '3']; cfg.viewerScreen = o[(o.indexOf(cfg.viewerScreen || 'primary') + 1) % o.length]; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Series window monitor: ' + screenDesc(cfg.swScreen || 'leftmost') + ', ' + ({ r: 'RIGHT HALF', l: 'LEFT HALF', full: 'FULL SCREEN' })[cfg.swHalf || 'r'], () => { const o = ['leftmost', '2', '3', 'rightmost', 'primary']; cfg.swScreen = o[(o.indexOf(cfg.swScreen || 'leftmost') + 1) % o.length]; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Series window half: ' + ({ r: 'RIGHT', l: 'LEFT', full: 'FULL SCREEN' })[cfg.swHalf || 'r'], () => { const o = ['r', 'l', 'full']; cfg.swHalf = o[(o.indexOf(cfg.swHalf || 'r') + 1) % 3]; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Put the windows on their monitors now', async () => { const r = await placeWindows(true, 'settings'); toast('Windows: ' + r + (/no monitor access/.test(r) ? '\nAllow "Window management" for this site in Chrome (lock icon by the address).' : ''), 5000); });
-      add('Light mode (less background work): ' + (cfg.lightMode ? 'ON' : 'OFF'), () => { cfg.lightMode = !cfg.lightMode; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Copy performance check (for Claude)', copyPerfReport);
-      add('Copy slowdown check (for Claude)', copySlowReport);
-      add('Copy the pane date-pill check (for Claude)', copyOverlayDiag);
-      add('Pane borders: blue = current, purple = prior: ' + (cfg.paneBorders !== false ? 'ON' : 'OFF'), () => { cfg.paneBorders = cfg.paneBorders === false; save(); try { paneBorderTick(); } catch (e) {} toggleClassicPanel(); toggleClassicPanel(); });
-      add('Orange study date on the panes: ' + (cfg.paneDatePill !== false ? 'ON' : 'OFF'), () => { cfg.paneDatePill = cfg.paneDatePill === false; save(); try { paneDateTick(); } catch (e) {} toggleClassicPanel(); toggleClassicPanel(); });
-      add('Raise the series window when I click the viewer: ' + (cfg.swRaise !== false ? 'ON' : 'OFF'), () => { cfg.swRaise = cfg.swRaise === false; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Pop-out map: highlight the selected pane: ' + (cfg.swShowSelected === true ? 'ON' : 'OFF'), () => { cfg.swShowSelected = cfg.swShowSelected !== true; save(); try { swMapRender(true); } catch (e) {} toggleClassicPanel(); toggleClassicPanel(); });
-      add('Pop-out dates: ' + ((cfg.swDateStyle || 'big') === 'big' ? 'BIG PILL BEFORE NAME' : 'PILL AFTER NAME'), () => { cfg.swDateStyle = (cfg.swDateStyle || 'big') === 'big' ? 'pill' : 'big'; save(); try { swRender(); } catch (e) {} toggleClassicPanel(); toggleClassicPanel(); });
-      add('Priors follow Page Up/Down on the current study: ' + ({ link: 'WHEN LINK IS ON', always: 'ALWAYS', off: 'OFF' })[cfg.priorsFollow || 'link'], () => { const o = ['link', 'always', 'off']; cfg.priorsFollow = o[(o.indexOf(cfg.priorsFollow || 'link') + 1) % 3]; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Hide the list in the viewer while that window is open: ' + (cfg.swHideInViewer ? 'ON' : 'OFF'), () => { cfg.swHideInViewer = !cfg.swHideInViewer; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Custom 2x2 (right side by side): ' + (cfg.customLayout ? 'ON' : 'OFF') + '   [' + keyName(cfg.layoutHotkey) + ']', () => { toggleLayout(); toggleClassicPanel(); toggleClassicPanel(); });
-      for (const [ck, label] of [['layout1Key', '1x2 layout key'], ['layout4Key', '2x2 layout key']]) {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin:6px 0;';
-        const lab = document.createElement('span'); lab.textContent = label;
-        const kb = document.createElement('button');
-        kb.type = 'button'; kb.textContent = keyName(cfg[ck]);
-        kb.title = 'Click, then press the key to use. Escape turns the key off.';
-        kb.style.cssText = 'min-width:110px;padding:4px 8px;background:#2d2d2d;color:#eee;border:1px solid #4aa3df;border-radius:4px;cursor:pointer;font:inherit;';
-        kb.onclick = (e) => {
-          e.stopPropagation();
-          kb.textContent = 'Press a key…'; kb.style.background = '#2f5f80';
-          captureKey((k) => {
-            kb.style.background = '#2d2d2d';
-            cfg[ck] = k || { key: '' }; save();
-            toast(label + ': ' + keyName(cfg[ck]) + (k ? '\n(This key no longer reaches OnePacs in the viewer.)' : ''), 3000);
-            kb.textContent = keyName(cfg[ck]);
-          }, () => { kb.style.background = '#2d2d2d'; kb.textContent = keyName(cfg[ck]); });
-        };
-        row.appendChild(lab); row.appendChild(kb);
-        panelEl.appendChild(row);
-      }
-      {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin:6px 0;';
-        const lab = document.createElement('span'); lab.textContent = 'Layout toggle key';
-        const kb = document.createElement('button');
-        kb.type = 'button'; kb.textContent = keyName(cfg.layoutHotkey);
-        kb.title = 'Click, then press the key or combination to use. Escape cancels.';
-        kb.style.cssText = 'min-width:110px;padding:4px 8px;background:#2d2d2d;color:#eee;border:1px solid #4aa3df;border-radius:4px;cursor:pointer;font:inherit;';
-        kb.onclick = (e) => {
-          e.stopPropagation();
-          kb.textContent = 'Press a key…'; kb.style.background = '#2f5f80';
-          captureKey((k) => {
-            kb.style.background = '#2d2d2d';
-            if (k) { cfg.layoutHotkey = k; save(); toast('Layout toggle key: ' + keyName(k) + '\n(This key no longer reaches OnePacs in the viewer.)', 3000); }
-            kb.textContent = keyName(cfg.layoutHotkey);
-          });
-        };
-        row.appendChild(lab); row.appendChild(kb);
-        panelEl.appendChild(row);
-      }
-      {
-        const h = document.createElement('div');
-        h.textContent = 'OnePacs shortcuts (from Prefs) — makes chords and the ring instant';
-        h.style.cssText = 'margin:10px 0 2px;color:#9cf;font-size:12px;';
-        panelEl.appendChild(h);
-        for (const tool of ['Pan', 'Stack', 'Zoom', 'Mag', 'W/L', 'Length', 'Angle', 'Ellipse', 'Rectangle', 'Probe', 'Arrow']) {
-          const row = document.createElement('div');
-          row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin:3px 0;';
-          const lab = document.createElement('span'); lab.textContent = tool;
-          const kb = document.createElement('button');
-          kb.type = 'button';
-          const show = () => { kb.textContent = keyName((cfg.toolHotkeys || {})[tool]); };
-          show();
-          kb.title = 'Click, then press the shortcut OnePacs uses for ' + tool + '. Backspace clears, Escape cancels.';
-          kb.style.cssText = 'min-width:110px;padding:3px 8px;background:#2d2d2d;color:#eee;border:1px solid #555;border-radius:4px;cursor:pointer;font:inherit;';
-          kb.onclick = (e) => {
-            e.stopPropagation();
-            kb.textContent = 'Press a key…'; kb.style.background = '#2f5f80';
-            captureKey((k) => {
-              kb.style.background = '#2d2d2d';
-              if (k) {
-                cfg.toolHotkeys = Object.assign({}, cfg.toolHotkeys || {});
-                if (k.key === 'Backspace' || k.key === 'Delete') { if (DEFAULTS.toolHotkeys[tool]) cfg.toolHotkeys[tool] = false; else delete cfg.toolHotkeys[tool]; }   // v3.86.0: false stays cleared (a deleted default key came back at the next study)
-                else cfg.toolHotkeys[tool] = Object.assign(k, { code: k.key.length === 1 ? 'Key' + k.key.toUpperCase() : k.key });
-                save();
-              }
-              show();
-            });
-          };
-          row.appendChild(lab); row.appendChild(kb);
-          panelEl.appendChild(row);
-        }
-      }
-      add('Status', showStatus);
-      add('Turn ' + (cfg.enabled ? 'OFF' : 'ON'), () => { cfg.enabled = !cfg.enabled; save(); toast('OnePacs helper ' + (cfg.enabled ? 'ON' : 'OFF')); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Debug messages: ' + (cfg.debug ? 'ON' : 'OFF'), () => { cfg.debug = !cfg.debug; save(); toggleClassicPanel(); toggleClassicPanel(); });
-      add('Back up settings (save file + copy)', exportSettings);
-      add('Restore settings from a backup\u2026', importSettings);
-      add('Reset all settings', () => { GM_deleteValue(KEY); Object.assign(cfg, clone(DEFAULTS), { panSteps: [] }); for (const f of MIGRATION_FLAGS) cfg[f] = true; toast('Settings reset.', 3000); });
-    } else {
-      const p = document.createElement('div');
-      p.style.cssText = 'margin-bottom:6px;color:#bbb;max-width:340px;';
-      p.textContent = 'Inactive on this page. The viewer page is set to:\n' + cfg.viewerPage;
-      p.style.whiteSpace = 'pre-wrap';
-      panelEl.appendChild(p);
-      add('This page IS the viewer: use it', markViewerPage);
-    }
-    mountUi(panelEl);
-  }
-
   // ---------------------------------------------------------------------------
   // v3.23 settings panel: Ctrl+Alt+Shift+P (rebindable), or ⚙ in the right-click ring.
   //   Every customization is grouped in tabs, with one real control per setting. A
@@ -2456,7 +2252,6 @@
       { label: 'Copy slowdown check (after the computer was slow)', type: 'action', run: () => copySlowReport() },
       { label: 'Copy the pane date-pill check', type: 'action', run: () => copyOverlayDiag() },
       { label: 'Copy the reporting window’s comparison check', type: 'action', run: () => copyReportDiag() },
-      { label: 'Old button list (pre-v3.23)', type: 'action', run: () => { togglePanel(); toggleClassicPanel(); } },
     ] },
   ];
   const itemGet = (it) => (it.get ? it.get() : cfg[it.k]);
@@ -2529,7 +2324,7 @@
       { t: 'Whole script', ids: ['enabled', 'lightMode', 'showToast', 'debug'] },
       { t: 'Timing', d: 'Change these only if clicks or drags are misread.', ids: ['delayMs', 'radialMaxMovePx', 'radialMaxClickMs', 'ringNativeMenuWaitMs', 'chordLeftHoldMs'] },
       { t: 'OnePacs tool row', ids: ['hideToolRow', 'closeDropdown'] },
-      { t: 'Checks to send to Claude', d: 'Each one copies a short report: paste it into the chat.', ids: ['L:Status', 'L:Copy performance check', 'L:Copy slowdown check (after the computer was slow)', 'L:Copy the pane date-pill check', 'L:Copy the reporting window’s comparison check', 'L:Old button list (pre-v3.23)'] },
+      { t: 'Checks to send to Claude', d: 'Each one copies a short report: paste it into the chat.', ids: ['L:Status', 'L:Copy performance check', 'L:Copy slowdown check (after the computer was slow)', 'L:Copy the pane date-pill check', 'L:Copy the reporting window’s comparison check'] },
       { t: 'Other settings', d: 'Settings not yet sorted into a page.', other: true, ids: [] },
     ] },
   ];
@@ -3336,7 +3131,6 @@
     if (cfg.showToast && !(quiet && ok)) toast(ok ? btn + ' click: ' + name : 'Tool menu: ' + btn.toLowerCase() + ' button shows "' + (readTool(side) || '?') + '"', ok ? 700 : 3000);
     return ok;
   }
-  const selectLeftTool = (name) => selectTool(name, 0);
 
   // v3.43 ring: measuring tools on an arc above, W/L preset circle below, rarely used tools
   // in "More ▾", and the mouse-button assignment in its own 🖱 menu (left/right per tool).
@@ -4038,7 +3832,7 @@
   // an "active"-type class or aria-pressed, or its colour turning blue like other
   // active toolbar buttons (e.g. Ref). Returns null if the button can't be found.
   const rgb = (c) => (c.match(/\d+(\.\d+)?/g) || []).slice(0, 3).map(Number);
-  const isBlue = (c) => { const [r, g, b] = rgb(c); return b - r > 60 && b > 150; };
+  const isBlue = (c) => { const [r, , b] = rgb(c); return b - r > 60 && b > 150; };
   function toolbarItem(name) {
     for (const el of document.body.querySelectorAll('*')) {
       if (el.closest('[data-pan-revert-ui]')) continue;
@@ -4725,12 +4519,6 @@
     if (a && swDoc()) out.push('series window ' + placeWin(swWin, a));
     log('window placement (' + why + '): ' + out.join(', '));
     return out.join(', ');
-  }
-  function screenDesc(which) {
-    if (which === 'primary') return 'MAIN';
-    if (which === 'leftmost') return 'LEFT-MOST';
-    if (which === 'rightmost') return 'RIGHT-MOST';
-    return '#' + which + ' FROM THE LEFT';
   }
   // v3.68: the viewer no longer always snaps to one monitor. By default it goes back
   // to the size and place the radiologist last left it (which may span several
@@ -5756,7 +5544,6 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     }
     return null;
   }
-  function thumbKeyOf(x) { return entryIds(x)[0] || ''; }
   // Console check for the viewer window:  __panRevertSeriesDiag()
   try {
     // Align views check: each series' group and what decided it (tag or name). No patient text.
@@ -7016,7 +6803,8 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     const ct = PAGE.cornerstoneTools;
     if (i0 != null && stackIndex(pane) === i0 && ct && typeof ct.scroll === 'function') { try { ct.scroll(pane, e.deltaY > 0 ? -1 : 1); } catch (er) {} }
   }
-  // Small "⇅ reversed" tag on panes whose series scrolls backwards.
+  // Small "⇅ reversed" tag on panes whose series scrolls backwards. It sits on the image: an
+  // approved exception to the never-cover-pixels rule (owner, 2026-12-17).
   const flipTags = new Map();
   function flipBadges() {
     const want = new Set(cfg.flipSeries && Object.keys(cfg.flipSeries).length ? bigPanes().filter(isFlipped) : []);
@@ -7156,7 +6944,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   }
   // Anything that picks another tool ends free rotate.
   function rotKey(e) {
-    if (!e.isTrusted || capturingKey || recording || isTyping(e.target)) return;
+    if (!e.isTrusted || capturingKey || isTyping(e.target)) return;
     if (keyIs(e, cfg.rotateKey)) {
       if (e.repeat) { block(e); return; }
       block(e);
@@ -7521,7 +7309,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     if (Date.now() < COBB.eatClick || (COBB.on && cfg.enabled && paneOf(e.target))) block(e);   // no single / double-click actions from OnePacs (pane maximise) while measuring
   }
   function cobbKey(e) {
-    if (!e.isTrusted || capturingKey || recording || isTyping(e.target) || !cfg.enabled) return;
+    if (!e.isTrusted || capturingKey || isTyping(e.target) || !cfg.enabled) return;
     if (COBB.menu && e.key === 'Escape') { cobbCloseMenu(); block(e); return; }
     if (keyIs(e, cfg.cobbKey)) {
       if (!COBB.on && opKeyYield('cobbKey', 'Cobb')) return;           // also one of the user's OnePacs keys, not sorted out in ⚙ yet: OnePacs keeps it
@@ -7898,7 +7686,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     return under || lastClickPane || enabledEls()[0] || null;
   }
   function pfKeyDown(e) {
-    if (!e.isTrusted || capturingKey || recording || isTyping(e.target) || !cfg.enabled) return;
+    if (!e.isTrusted || capturingKey || isTyping(e.target) || !cfg.enabled) return;
     // A OnePacs tool key always wins: never swallow it (v3.67, E = Ellipse).
     for (const hk of Object.values(cfg.toolHotkeys || {})) if (hk && keyIs(e, Object.assign({ ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }, hk))) return;
     if (keyIs(e, cfg.autoWlKey)) {
@@ -8297,7 +8085,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     return panes[swActiveIndex(panes)] || lastClickPane || null;
   }
   function impKeyDown(e) {
-    if (!e.isTrusted || capturingKey || recording || isTyping(e.target) || !cfg.enabled) return;
+    if (!e.isTrusted || capturingKey || isTyping(e.target) || !cfg.enabled) return;
     if (IMP.el && e.key === 'Escape') { block(e); impClose(); return; }   // only while the box is open; OnePacs keeps Esc otherwise
     if (cfg.priorImpression === false || !keyIs(e, cfg.impressionKey)) return;
     block(e); if (e.repeat) return;
@@ -8306,7 +8094,8 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   // v3.57.0 (owner: J was unreliable): a small "Impression" button on every PRIOR pane,
   // just above OnePacs's bottom-right overlay text (facility, zoom, W/L). It is our own
   // element laid over that spot (OnePacs's overlay is not edited). Hover shows the box,
-  // moving away hides it; a click keeps it open (click again or ✕ to close).
+  // moving away hides it; a click keeps it open (click again or ✕ to close). The button sits
+  // on the image: an approved exception to the never-cover-pixels rule (owner, 2026-12-17).
   function impOverlayBR(pane) {
     for (let host = pane.parentElement, k = 0; host && k < 4; host = host.parentElement, k++) {
       const br = host.querySelector('.bottomright, [class*="bottomRight"]');
@@ -9113,9 +8902,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   const pillCss = () => dateIsText() ? dateTextCss() : 'background:' + pillFill() + '!important;box-shadow:inset 0 0 0 2.5px ' + (cfg.colorPillLine || '#ff9f0a') + '!important;color:' + (cfg.colorPillText || '#fff') + '!important;' + PILL_REST;
   const PILL_REST = 'font-weight:700!important;border-radius:5px!important;padding:0 6px!important;display:inline-block!important;text-shadow:none!important;';
   const ownPills = new Map();
-  const PRIOR_BG = 'rgba(255,149,0,.48)';   // v3.20: all date pills are orange; only an earlier-year prior's YEAR is blue
-  const RECENT_BG = 'rgba(255,149,0,.48)';   // v3.18: prior from the current study's calendar year = slightly muted purple fill (older priors gray)
-  const pillBg = () => pillFill();   // v3.20: one fill for every kind of pill (PRIOR_BG / RECENT_BG kept for history)
+  const pillBg = () => pillFill();   // v3.20: one fill for every kind of pill
   function paneKind(pane, dateText) {
     if (!paneIsPrior(pane, dateText)) return 'cur';
     const a = Date.parse(String(dateText || '').replace(/\s+\d{1,2}:\d{2}.*$/, '')), b = Date.parse(priorMemo.curDate);
@@ -10429,9 +10216,6 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (active) try { openDefaultsStart(); } catch (e) { log('open defaults: ' + e.message); }
   else menu('Not the viewer page (inactive)', togglePanel);
 
-  // Tiny hook for the test page only.
-  if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
-
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.87.1 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.87.2 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
