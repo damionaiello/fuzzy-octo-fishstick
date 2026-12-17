@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.84.0
+// @version      3.86.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -29,18 +29,31 @@
 //      in the viewer press Ctrl+Alt+Shift+P (no code editing needed). The viewer opens
 //      as a Chrome popup window with no extension toolbar, so everything is in-page.
 //
-// SAFETY: the script only acts on the viewer page (viewerPage below, default
-// coaxion.onepacs.com/viewer/view/*). In every other OnePacs page or window,
-// such as the report editor, it adds no listeners and sends nothing. Its clicks and
-// keys are page events inside that viewer tab, not system-wide keystrokes, so they
-// cannot reach another window or application.
+// SAFETY: the viewer features only act on the viewer page (viewerPage below, default
+// coaxion.onepacs.com/viewer/view/*). In the reporting window (v3.86.0: this text was
+// out of date) the script does only these things, each with its own switch in the
+// settings panel: it switches ON a prior's "comparing" toggle in Study History when
+// that prior is shown in the viewer; it reads, without clicking, which exams are
+// linked on the open report and a prior's report text; and it remembers where that
+// window was left. A slowdown recorder (numbers only) also runs there. Its clicks and
+// keys are page events inside those browser windows, not system-wide keystrokes, so
+// they cannot reach another application.
 //
-// No image, patient or study data is stored or sent anywhere. (Only the optional PET
-// volume SUV, off by default, reads pixel values and the SUV header fields, in the
-// browser, to show one number. Plain-film Auto W/L reads pixel values in the
-// browser to set the display only.) The only things
-// stored (in Tampermonkey's own storage) are CSS selectors/button text for toolbar
-// controls and these settings.
+// Nothing is sent to any other site, and no images are stored. The script only reads
+// from the OnePacs site the page came from (a prior's report page for the impression
+// box, a CAD or SR file), when those features are on. (Only the optional PET volume
+// SUV, off by default, reads pixel values and the SUV header fields, in the browser,
+// to show one number. Plain-film Auto W/L reads pixel values in the browser to set
+// the display only.) What is stored (v3.86.0: stated in full):
+//   - In Tampermonkey's own storage: these settings, CSS selectors/button text for
+//     toolbar controls, window positions, and two small per-study lists built by using
+//     the features: which study planes scroll reversed (by study id) and the series
+//     order dragged in the series window (by the study's date and description). Both
+//     are capped and are left out of settings backups.
+//   - In the OnePacs site's own browser storage: two short hand-off notes between the
+//     viewer and the reporting window (date, time and description of priors viewed in
+//     the last 2 hours; the exams linked on the open report) and a small log of slow
+//     minutes (numbers only). Old hand-off notes are cleared when a viewer opens.
 
 (function () {
   'use strict';
@@ -169,6 +182,7 @@
     swOn: false,                // window was open last time (it re-attaches to the next study)
     swPos: null,                // where the window was left {x,y,w,h}
     winPlace: true,             // v3.22: viewer fills the main monitor, series window takes half of another monitor
+    reportRemember: true,       // v3.85: reporting/dictation window reopens where it was last left
     viewerSize: 'remember',     // v3.68: 'remember' (where the radiologist last left it), 'monitor' (fill the viewer monitor), 'span' (all monitors), 'leave' (don't move it)
     viewerScreen: 'primary',    // monitor for the viewer: 'primary' (main), 'leftmost', 'rightmost' or '1','2'… counted from the left
     swScreen: 'leftmost',       // monitor for the series window (same choices)
@@ -253,6 +267,15 @@
 
   const KEY = 'onepacs-pan-revert-config';
   const cfg = Object.assign({}, DEFAULTS, safeParse(GM_getValue(KEY, '{}')));
+  // v3.86.0: the one-time moves below are a function. Reset marks them all as done (it used to
+  // drop the marks, so the next study ran them again over whatever was changed after the Reset,
+  // e.g. the ring went back to the default list once more), and a backup made by an older
+  // version gets the moves that are newer than it when it is imported. A NEW one-time flag goes
+  // in this list, with the version that made the move.
+  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70' };
+  const MIGRATION_FLAGS = Object.keys(MIGRATIONS);
+  const verLt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; } return false; };
+  function migrateCfg() {
   if (!cfg.viewerPage) cfg.viewerPage = DEFAULTS.viewerPage;
   // Settings saved by older versions only knew the P shortcut: add the new defaults.
   cfg.toolHotkeys = Object.assign({}, DEFAULTS.toolHotkeys, cfg.toolHotkeys || {});
@@ -287,6 +310,8 @@
   if (!cfg.ring343) { cfg.radialTools = DEFAULTS.radialTools.slice(); cfg.radialMore = DEFAULTS.radialMore.slice(); cfg.ring343 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   // v3.70.0: Stack back on the ring (first on the arc), once; it can be unticked in ⚙.
   if (!cfg.ring370) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Stack')) rt.unshift('Stack'); cfg.radialTools = rt; cfg.radialMore = (Array.isArray(cfg.radialMore) ? cfg.radialMore : DEFAULTS.radialMore).filter((t) => t !== 'Stack'); cfg.ring370 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  }
+  migrateCfg();
   const RING_TOOLS_ALL = ['Length', 'Angle', 'Ellipse', 'ROI', 'Rotate', 'Arrow', 'Freehand', 'Polygon', 'Rectangle', 'Crosshairs', 'Probe', 'Stack', 'Zoom', 'Mag', 'W/L', 'Pan'];
   const save = () => GM_setValue(KEY, JSON.stringify(cfg));
   const isTop = window.top === window;
@@ -316,9 +341,96 @@
     }
     return false;
   }
+  // v3.85: the reporting/dictation window goes back to where it was last left, like
+  // the viewer and the series window. Only this top-level window moves itself; it
+  // never touches any other window. Moving it onto another monitor uses the same
+  // Chrome "Window management" permission the viewer already asked for (same site).
+  function reportWindowMemory() {
+    if (window.top !== window) return;
+    const RKEY = 'reportGeom';
+    const get = () => { try { const g = JSON.parse(GM_getValue(RKEY, 'null')); return g && g.w > 200 && g.h > 200 ? g : null; } catch (e) { return null; } };
+    const now = () => ({ x: window.screenX, y: window.screenY, w: window.outerWidth, h: window.outerHeight });
+    const fs = () => document.fullscreenElement || (screen.width === window.outerWidth && screen.height === window.outerHeight && window.innerHeight >= screen.height - 2);
+    let quietUntil = Date.now() + 4000, seen = null, seenAt = 0, base = null, armTok = 0;
+    const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+    const keyOf = (g) => [g.x, g.y, g.w, g.h].join(',');
+    // v3.86.0: "base" is the rectangle this window opened at, or the one this script put it
+    // back to (read one second after, once the move has landed). Only a rectangle that differs
+    // from it was chosen by hand, and only that is saved.
+    const arm = () => { base = null; seen = null; const tok = ++armTok; setTimeout(() => { if (tok === armTok && base === null) base = keyOf(now()); }, 1000); };
+    // v3.86.0: Chrome only lets a page move a popup or an installed-app window, never a normal
+    // tab, and every tab of one Chrome window reports that window's rectangle. So only a window
+    // that can be put back is remembered or restored (a worklist tab used to save its own
+    // rectangle over the reporting popup's). Where Chrome can't say, it works as before.
+    const movable = () => {
+      try {
+        if (window.toolbar && window.toolbar.visible === false) return true;
+        if (window.matchMedia && ['standalone', 'minimal-ui', 'window-controls-overlay'].some((m) => window.matchMedia('(display-mode: ' + m + ')').matches)) return true;
+        return !(window.toolbar && typeof window.toolbar.visible === 'boolean');
+      } catch (e) { return true; }
+    };
+    async function restore() {
+      if (cfg.reportRemember === false || !movable()) return;
+      const g = get(); if (!g) return;
+      const c = now();
+      if (Math.abs(c.x - g.x) <= 8 && Math.abs(c.y - g.y) <= 8 && Math.abs(c.w - g.w) <= 16 && Math.abs(c.h - g.h) <= 16) return;
+      // Only if a good part of it lands on a monitor that exists now.
+      let ss = null;
+      try {
+        let st = 'prompt';
+        for (const name of ['window-management', 'window-placement']) { try { st = (await navigator.permissions.query({ name })).state; break; } catch (e) {} }
+        if (st === 'granted' && typeof W.getScreenDetails === 'function') ss = [...(await W.getScreenDetails()).screens];
+      } catch (e) {}
+      if (!ss) ss = [{ availLeft: screen.availLeft || 0, availTop: screen.availTop || 0, availWidth: screen.availWidth, availHeight: screen.availHeight }];
+      const ok = ss.some((s) => Math.min(g.x + g.w, s.availLeft + s.availWidth) - Math.max(g.x, s.availLeft) > 150 && Math.min(g.y + g.h, s.availTop + s.availHeight) - Math.max(g.y, s.availTop) > 150);
+      if (!ok) return;
+      quietUntil = Date.now() + 2500; arm();
+      try { window.moveTo(g.x, g.y); window.resizeTo(g.w, g.h); window.moveTo(g.x, g.y); } catch (e) {}
+      setTimeout(() => { try { window.moveTo(g.x, g.y); window.resizeTo(g.w, g.h); } catch (e) {} }, 350);
+      console.log('[Pan-revert] reporting window put back at ' + [g.x, g.y, g.w, g.h].join(','));
+    }
+    // v3.86.0: saved only when THIS window was moved or resized by hand (see "base" above).
+    // Before, any window whose rectangle differed from the saved one wrote its own, so two open
+    // windows rewrote the saved value once a second each, for as long as both were open, and
+    // the last writer decided where the next one opened.
+    function track(leaving) {
+      if (cfg.reportRemember === false || !movable() || fs()) return;
+      if (!leaving && (document.hidden || Date.now() < quietUntil)) return;
+      const g = now(); if (!(g.w > 200 && g.h > 200) || g.x < -30000 || g.y < -30000) return;   // (a minimized window reports -32000)
+      const k = keyOf(g);
+      if (base === null) { if (leaving) return; base = k; }
+      if (!leaving) {
+        if (seen !== k) { seen = k; seenAt = Date.now(); return; }
+        if (Date.now() - seenAt < 1500) return;
+      }
+      if (base === k) return;
+      base = k;
+      const o = get(); if (o && keyOf(o) === k) return;
+      try { GM_setValue(RKEY, JSON.stringify(g)); } catch (e) {}
+    }
+    arm();
+    setTimeout(restore, 800);
+    setInterval(track, 1000);
+    window.addEventListener('pagehide', () => { try { track(true); } catch (e) {} });
+    try { W.__panRevertReportGeom = () => ({ on: cfg.reportRemember !== false, movable: movable(), saved: get(), now: now() }); } catch (e) {}
+  }
+  // v3.86.0: the reporting window stays open for hours while settings are changed in the
+  // viewer's ⚙. It used to read them once, so switching "Tick the report's comparison" off
+  // did nothing here until this window was reloaded. The few switches that matter here are
+  // read again (at most once a second) before they are used.
+  let reportCfgAt = 0;
+  function reportCfgRefresh() {
+    if (Date.now() - reportCfgAt < 1000) return;
+    reportCfgAt = Date.now();
+    try { const s = safeParse(GM_getValue(KEY, '{}')); for (const k of ['reportCompare', 'reportLinked', 'priorImpression', 'reportRemember']) cfg[k] = k in s ? s[k] : DEFAULTS[k]; } catch (e) {}
+  }
   // Reporting window: only the comparison-toggle helper runs there, nothing else.
   if (/^\/web\//i.test(location.pathname) && !onViewerPage()) {
-    if (cfg.reportCompare !== false || cfg.reportLinked !== false || cfg.priorImpression !== false) reportBridge();
+    try { reportWindowMemory(); } catch (e) {}
+    let bridgeOn = false;
+    const bridgeStart = () => { if (!bridgeOn && (cfg.reportCompare !== false || cfg.reportLinked !== false || cfg.priorImpression !== false)) { bridgeOn = true; reportBridge(); } };
+    bridgeStart();
+    setInterval(() => { if (document.hidden) return; reportCfgRefresh(); try { bridgeStart(); } catch (e) {} }, 4000);   // v3.86.0: a switch turned on later starts the helper without a reload
     slowMonitor('web');   // v3.81.0: slowdown recorder (read only)
     return;
   }
@@ -481,13 +593,16 @@
   // sent again: the script uses the toolbar for that tool instead (⚙ > Shortcuts).
   function viewSnap() {
     const out = [];
-    try { for (const el of enabledEls()) { try { const v = cs().getViewport(el); if (v) out.push([el, v.rotation || 0, !!v.hflip, !!v.vflip, !!v.invert]); } catch (e) {} } } catch (e) {}
+    try { for (const el of enabledEls()) { try { const v = cs().getViewport(el); if (v) out.push([el, v.rotation || 0, !!v.hflip, !!v.vflip, !!v.invert, imageIdOf(el)]); } catch (e) {} } } catch (e) {}
     return out;
   }
   function viewRestore(snap) {
     let n = 0;
-    for (const [el, r, h, vf, inv] of snap) {
+    for (const [el, r, h, vf, inv, id] of snap) {
       try {
+        // v3.86.0: another image arrived in this pane while we waited (scrolling, a series loading):
+        // its rotation/flip/invert are its own, not something the key did. Leave it alone.
+        if (imageIdOf(el) !== id) continue;
         const v = cs().getViewport(el);
         if (!v || ((v.rotation || 0) === r && !!v.hflip === h && !!v.vflip === vf && !!v.invert === inv)) continue;
         v.rotation = r; v.hflip = h; v.vflip = vf; v.invert = inv;
@@ -1091,8 +1206,12 @@
   function cadStudy(uid) {
     if (!uid) return null;
     let e = CAD.studies.get(uid);
-    if (e && (e.state === 'ok' || e.state === 'loading' || Date.now() - e.t < 15000)) return e;
-    e = { state: 'loading', marks: [], sr: 0, t: Date.now(), why: '', tries: [] };
+    // v3.86.0: a CAD report that can't be read is tried again after 15 s, then 1 min, then every
+    // 5 min. It used to be fetched again (several requests) every 15 s for as long as the
+    // mammogram was on screen. Turning CAD on by hand tries again at once (cadSet).
+    const wait = e && e.state === 'err' ? [15000, 60000, 300000][Math.min(2, (e.n || 1) - 1)] : 15000;
+    if (e && (e.state === 'ok' || e.state === 'loading' || Date.now() - e.t < wait)) return e;
+    e = { state: 'loading', marks: [], sr: 0, t: Date.now(), why: '', tries: [], n: e && e.state === 'err' ? (e.n || 1) + 1 : 1 };
     CAD.studies.set(uid, e); capMap(CAD.studies, 30);
     (async () => {
       try {
@@ -1148,7 +1267,7 @@
   function cadRedraw() { for (const el of enabledEls()) { try { if (cadIsMammo(el)) cs().updateImage(el); } catch (e) {} } }
   function cadSet(on, quiet) {
     CAD.on = !!on;
-    for (const el of cadPanes()) { const r = cadImageRef(el); if (r && r.study) cadStudy(r.study); cadHookPane(el); }
+    for (const el of cadPanes()) { const r = cadImageRef(el); if (r && r.study) { const e0 = CAD.studies.get(r.study); if (on && !quiet && e0 && e0.state === 'err') e0.t = 0; cadStudy(r.study); } cadHookPane(el); }
     cadRedraw(); cadChipRender();
     if (!quiet) {
       let n = 0, how = '';
@@ -1516,17 +1635,25 @@
     [h.ctrlKey && 'Ctrl', h.altKey && 'Alt', h.shiftKey && 'Shift', h.metaKey && 'Win'].filter(Boolean).concat(h.key.length === 1 ? h.key.toUpperCase() : h.key).join('+');
 
   // "Press a key" capture for rebinding.
-  let capturingKey = false;
-  function captureKey(onDone) {
+  // v3.86.0: only one capture can wait at a time, and closing the panel cancels it. Before, a
+  // key box that was clicked and then left (panel closed, or another box clicked) kept waiting:
+  // the next key pressed anywhere in the viewer was swallowed and saved as that shortcut, and
+  // until then every shortcut of the script (the panel's own key too) stayed switched off.
+  let capturingKey = false, captureCancel = null;
+  function captureKey(onDone, onAbort) {
+    if (captureCancel) captureCancel(false);
     capturingKey = true;
+    const stop = () => { window.removeEventListener('keydown', h, true); capturingKey = false; captureCancel = null; };
     const h = (e) => {
+      if (!e.isTrusted || typeof e.key !== 'string') return;              // only a real key press is taken
       if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;    // wait for the real key
       e.preventDefault(); e.stopImmediatePropagation();
-      window.removeEventListener('keydown', h, true);
-      capturingKey = false;
+      stop();
       if (e.key === 'Escape') { onDone(null); return; }
       onDone({ key: e.key.length === 1 ? e.key.toLowerCase() : e.key, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey, metaKey: e.metaKey });
     };
+    // silent = the panel is gone; otherwise the box that was waiting shows its key again.
+    captureCancel = (silent) => { stop(); if (!silent) { try { (onAbort || (() => onDone(null)))(); } catch (e) {} } };
     window.addEventListener('keydown', h, true);
   }
 
@@ -1535,13 +1662,14 @@
     cfg.viewerPage = pat; save();
     toast('This page is now the OnePacs viewer:\n' + pat + '\n\nThe script stays inactive on every other page (e.g. reporting).', 6000);
     activate();
-    if (panelEl) { panelEl.remove(); panelEl = null; togglePanel(); }
+    if (panelEl) { if (captureCancel) captureCancel(true); panelEl.remove(); panelEl = null; togglePanel(); }
   }
 
   // --- In-page setup panel ---------------------------------------------------
   let panelEl = null;
   // The pre-v3.23 button list, kept as a fallback (⚙ panel > System > "Old button list").
   function toggleClassicPanel() {
+    if (captureCancel) captureCancel(true);
     if (panelEl) { panelEl.remove(); panelEl = null; return; }
     panelEl = document.createElement('div');
     panelEl.setAttribute('data-pan-revert-ui', '1');
@@ -1619,7 +1747,7 @@
             cfg[ck] = k || { key: '' }; save();
             toast(label + ': ' + keyName(cfg[ck]) + (k ? '\n(This key no longer reaches OnePacs in the viewer.)' : ''), 3000);
             kb.textContent = keyName(cfg[ck]);
-          });
+          }, () => { kb.style.background = '#2d2d2d'; kb.textContent = keyName(cfg[ck]); });
         };
         row.appendChild(lab); row.appendChild(kb);
         panelEl.appendChild(row);
@@ -1666,7 +1794,7 @@
               kb.style.background = '#2d2d2d';
               if (k) {
                 cfg.toolHotkeys = Object.assign({}, cfg.toolHotkeys || {});
-                if (k.key === 'Backspace' || k.key === 'Delete') delete cfg.toolHotkeys[tool];
+                if (k.key === 'Backspace' || k.key === 'Delete') { if (DEFAULTS.toolHotkeys[tool]) cfg.toolHotkeys[tool] = false; else delete cfg.toolHotkeys[tool]; }   // v3.86.0: false stays cleared (a deleted default key came back at the next study)
                 else cfg.toolHotkeys[tool] = Object.assign(k, { code: k.key.length === 1 ? 'Key' + k.key.toUpperCase() : k.key });
                 save();
               }
@@ -1682,7 +1810,7 @@
       add('Debug messages: ' + (cfg.debug ? 'ON' : 'OFF'), () => { cfg.debug = !cfg.debug; save(); toggleClassicPanel(); toggleClassicPanel(); });
       add('Back up settings (save file + copy)', exportSettings);
       add('Restore settings from a backup\u2026', importSettings);
-      add('Reset all settings', () => { GM_deleteValue(KEY); Object.assign(cfg, DEFAULTS, { panSteps: [] }); toast('Settings reset.', 3000); });
+      add('Reset all settings', () => { GM_deleteValue(KEY); Object.assign(cfg, clone(DEFAULTS), { panSteps: [] }); for (const f of MIGRATION_FLAGS) cfg[f] = true; toast('Settings reset.', 3000); });
     } else {
       const p = document.createElement('div');
       p.style.cssText = 'margin-bottom:6px;color:#bbb;max-width:340px;';
@@ -1765,6 +1893,7 @@
       { k: 'splitLeftPct', label: 'Split: left column width', type: 'num', min: 30, max: 70, step: 5, unit: '%', help: 'The right part is split into two equal columns.', apply: relayout },
       { h: 'Windows and monitors' },
       { k: 'winPlace', label: 'Open windows on set monitors', type: 'bool', help: 'Viewer fills its monitor; the series window takes half of another. Needs Chrome’s Window management permission.', when: 'next window open' },
+      { k: 'reportRemember', label: 'Reporting window opens where I last left it', type: 'bool', help: 'The reporting/dictation window goes back to the size and place you last left it. Applies the next time it opens.', when: 'next window open' },
       { k: 'viewerSize', label: 'Viewer window size', type: 'select', opts: [['remember', 'Remember where I leave it (can span monitors)'], ['monitor', 'Fill the viewer monitor'], ['span', 'Stretch across all monitors'], ['leave', 'Don\u2019t move or resize it']], help: 'Remember: the viewer reopens at the size and place you last left it, even stretched over several screens. Until you move it, it fills the viewer monitor.', when: 'next window open' },
       { k: 'viewerScreen', label: 'Viewer monitor', type: 'select', opts: SCREENS, when: 'next window open' },
       { k: 'swScreen', label: 'Series window monitor', type: 'select', opts: SCREENS, when: 'next window open' },
@@ -1935,9 +2064,9 @@
     ] },
     { id: 'sys', name: 'Reporting & system', items: [
       { h: 'Reporting window' },
-      { k: 'reportCompare', label: 'Switch ON the comparison toggle for priors I view', type: 'bool', when: 'when the reporting window reloads', help: 'Only ever switches ON, once per study per report.' },
+      { k: 'reportCompare', label: 'Switch ON the comparison toggle for priors I view', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Only ever switches ON, once per study per report.' },
       { k: 'reportLinked', label: 'Exams linked on the report show blue in the viewer', type: 'bool', apply: () => { swStudiesMemo.t = 0; swCurMemo.t = 0; swRefresh(); refreshPanes(); }, help: 'Read only: the reporting window is never clicked for this.' },
-      { k: 'priorImpression', label: 'Prior’s impression box (key or ring chip on a prior’s pane)', type: 'bool', when: 'when the reporting window reloads', help: 'Shows the prior’s IMPRESSION and who signed it, read from the reporting window (needs this case’s report open there). Nothing is saved or edited. The box covers part of the image only while open; drag it anywhere, close with ✕ or Esc.' },
+      { k: 'priorImpression', label: 'Prior’s impression box (key or ring chip on a prior’s pane)', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Shows the prior’s IMPRESSION and who signed it, read from the reporting window (needs this case’s report open there). Nothing is saved or edited. The box covers part of the image only while open; drag it anywhere, close with ✕ or Esc.' },
       { k: 'impressionW', label: 'Impression box width', type: 'num', min: 280, max: 800, step: 10, unit: 'px' },
       { k: 'impressionSr', label: 'Also read SR reports in the viewer (when OnePacs has none)', type: 'bool', help: 'SR studies are matched to the prior by date and description; an SR inside the prior\u2019s own study counts first.' },
       { k: 'impressionPrefetch', label: 'Read shown priors\u2019 reports ahead of time (instant hover, \u2715 when there is none)', type: 'bool' },
@@ -1979,7 +2108,7 @@
       { t: 'When a study opens', d: 'What the viewer shows first.', ids: ['openCurrentOnly', 'openLayoutCtMr', 'openLayoutOther', 'openExtraPanes', 'L:Last study opened'] },
       { t: 'Split layout', d: 'A 2×2 with the right half as two tall columns.', ids: ['customLayout', 'splitLeftPct'] },
       { t: 'Layout keys', d: 'One key to switch layouts.', ids: ['layoutHotkey', 'layout1Key', 'layout4Key', 'keepPanesOnGrow'] },
-      { t: 'Monitors', d: 'Where the viewer and the series window open.', ids: ['winPlace', 'viewerSize', 'viewerScreen', 'swScreen', 'swHalf', 'L:Put the windows on their monitors now', 'L:Forget the remembered viewer size'] },
+      { t: 'Monitors', d: 'Where the viewer and the series window open.', ids: ['winPlace', 'viewerSize', 'reportRemember', 'viewerScreen', 'swScreen', 'swHalf', 'L:Put the windows on their monitors now', 'L:Forget the remembered viewer size'] },
     ] },
     { id: 'mouse', icon: '⌖', name: 'Mouse & tools', desc: 'What the mouse buttons do, and the right-click tool menu.', sections: [
       { t: 'After measuring', d: 'Go back to your usual tool after a measurement.', ids: ['lengthToPan', 'returnTool', 'completion', 'ringOneShot'] },
@@ -2151,6 +2280,7 @@
 }`;
 
   function togglePanel() {
+    if (captureCancel) captureCancel(true);
     if (panelEl) { panelEl.remove(); panelEl = null; return; }
     capturingKey = false;
     const el = panelEl = document.createElement('div');
@@ -2447,6 +2577,7 @@
     const keep = {}; for (const k of RESET_KEEP) if (k in cfg) keep[k] = cfg[k];
     for (const k of Object.keys(cfg)) delete cfg[k];
     Object.assign(cfg, clone(DEFAULTS), keep);
+    for (const f of MIGRATION_FLAGS) cfg[f] = true;   // v3.86.0: the defaults already include every one-time move
     save();
     liveApplyAll(prevLayout);
     toast('All settings are back to the defaults.', 2500);
@@ -2458,7 +2589,11 @@
   //   text. Import: pick that file (or paste the text). Only this script's own
   //   settings are in it: no patient data, no study ids. Copied icons are left out
   //   (they are re-copied from the tool row).
-  const BACKUP_SKIP = new Set(['icons', 'iconsVer', 'iconTint', 'swHow', 'swExpandHow']);
+  //   v3.86.0: the two per-study lists (flipSeries: study ids whose scrolling is reversed;
+  //   swOrders: series order by study date and description) were in the file until now, so
+  //   the "no study ids" above was not true. They are working notes about single studies,
+  //   not settings: they are no longer exported, and are skipped when an older file is imported.
+  const BACKUP_SKIP = new Set(['icons', 'iconsVer', 'iconTint', 'swHow', 'swExpandHow', 'flipSeries', 'swOrders']);
   function exportSettings() {
     const out = { app: 'onepacs-pan-revert', version: (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '', saved: new Date().toISOString(), settings: {} };
     for (const k of Object.keys(cfg)) if (!BACKUP_SKIP.has(k)) out.settings[k] = cfg[k];
@@ -2490,11 +2625,20 @@
       if (!fits) { skipped++; continue; }
       cfg[k] = st[k]; ok++;
     }
+    // v3.86.0: a file saved by an older version has none of the one-time moves made since (e.g. Auto
+    // W/L still on E, which is Ellipse in OnePacs). The moves that are newer than the file, and that
+    // the file doesn't carry, are run on it. A file that doesn't say which version saved it is
+    // taken as it is, as before.
+    const fv = typeof o.version === 'string' && /^\d+(\.\d+){1,2}$/.test(o.version) ? o.version : '';
+    if (fv) {
+      const rerun = MIGRATION_FLAGS.filter((f) => !(f in st) && verLt(fv, MIGRATIONS[f]));
+      if (rerun.length) { for (const f of rerun) delete cfg[f]; try { migrateCfg(); } catch (e) {} }
+    }
     // Numbers outside what the panel allows are pulled back into range.
     for (const g of SETTINGS) for (const it of g.items) if (it.type === 'num' && it.k && typeof cfg[it.k] === 'number') cfg[it.k] = Math.max(it.min, Math.min(it.max, cfg[it.k]));
     save();
     liveApplyAll(prevLayout);
-    toast('Settings imported: ' + ok + ' applied' + (skipped ? ', ' + skipped + ' skipped (unknown or wrong type)' : '') + (o.version ? '\nFrom v' + o.version + '.' : '') + '\nWindow and reporting-window settings apply on their next open.', 4500);
+    toast('Settings imported: ' + ok + ' applied' + (skipped ? ', ' + skipped + ' skipped (unknown or wrong type)' : '') + (o.version ? '\nFrom v' + o.version + '.' : '') + '\nWindow placement settings apply the next time a window opens.', 4500);
     if (panelEl) { togglePanel(); togglePanel(); }
   }
   function importSettings() {
@@ -2517,7 +2661,7 @@
   window.addEventListener('keydown', (e) => {
     if (capturingKey) return;
     const h = cfg.panelHotkey;
-    if (!h || (e.key || '').toLowerCase() !== h.key.toLowerCase()) return;
+    if (!h || !h.key || (e.key || '').toLowerCase() !== String(h.key).toLowerCase()) return;
     if (!!e.ctrlKey !== !!h.ctrlKey || !!e.altKey !== !!h.altKey || !!e.shiftKey !== !!h.shiftKey) return;
     e.preventDefault(); e.stopImmediatePropagation();
     togglePanel();
@@ -3606,7 +3750,9 @@
     window.addEventListener('mousedown', noteInput, true);
     window.addEventListener('wheel', noteInput, { capture: true, passive: true });
     window.addEventListener('keydown', noteInput, true);
-    window.addEventListener('mousemove', (e) => { if (e.isTrusted) { lastXY.x = e.clientX; lastXY.y = e.clientY; } }, { capture: true, passive: true });
+    // v3.86.0: while a button is held (a W/L drag, the Left+Right chord) the pane stays "the one being
+    // worked in". Before, the linked panes stopped following 2 s into a long drag and were left behind.
+    window.addEventListener('mousemove', (e) => { if (e.isTrusted) { lastXY.x = e.clientX; lastXY.y = e.clientY; if (e.buttons && lastInput.els.length) lastInput.t = Date.now(); } }, { capture: true, passive: true });
     hookPanes();
     every(1500, 'W/L hooks', () => { hookSynchronizer(); hookPanes(); });   // new panes after layout/series changes
   }
@@ -4017,6 +4163,10 @@
       const descEl = [...header.querySelectorAll('*')].find((x) => { const t = ownText(x); return t && x !== dEl && x !== modEl && !SW_DATE.test(t); }) || null;
       return { i, item, header, dEl, modEl, descEl, mod, dateText: swDateOnly(dateLine), timeText: swTimeOf(dateLine), when: isNaN(t) ? null : t, desc, series: [], key: dateLine + '|' + desc + '|' + mod };
     });
+    // v3.84.2: OnePacs can list several studies with the same date/time, description and modality
+    // (e.g. four "Study" SR rows at 16:45). Their keys must differ, or the list reuses one row for
+    // all of them and the same-day brackets and counts go wrong. The first keeps its old key.
+    { const seen = new Map(); for (const s of studies) { const c = (seen.get(s.key) || 0) + 1; seen.set(s.key, c); if (c > 1) s.key += '#' + c; } }
     // Series belong to the study that contains them, or else the last study above them.
     const entries = [...new Set([...root.querySelectorAll('canvas, img')].map((c) => seriesEntryOf(c, root)).filter(Boolean))];
     for (const e of entries) {
@@ -4100,7 +4250,18 @@
     if (half === 'r') return { x: L + hw, y: T, w: W - hw, h: H };
     return { x: L, y: T, w: W, h: H };
   }
+  // v3.84.1: only ever move or resize OUR windows: the viewer page itself (top level,
+  // a /viewer/ address) and the series pop-out. Never a window the viewer is framed in,
+  // the reporting/dictation window, or any other window.
+  function ownWindow(w) {
+    try {
+      if (w === swWin && w && !w.closed) return true;
+      if (w !== window || !isTop) return false;
+      return /^\/viewer\//i.test(location.pathname) && urlMatches(location);
+    } catch (e) { return false; }
+  }
   function placeWin(w, a) {
+    if (!ownWindow(w)) { log('window placement: skipped a window that is not the viewer or series window'); return 'skipped (not a viewer window)'; }
     try {
       if (Math.abs(w.screenX - a.x) <= 8 && Math.abs(w.screenY - a.y) <= 8 && Math.abs(w.outerWidth - a.w) <= 16 && Math.abs(w.outerHeight - a.h) <= 16) return 'already there';
       w.moveTo(a.x, a.y); w.resizeTo(a.w, a.h); w.moveTo(a.x, a.y);
@@ -4116,6 +4277,7 @@
   }
   async function placeWindows(ask, why) {
     if (cfg.winPlace === false) return 'off';
+    if (!ownWindow(window)) return 'off (not the viewer window)';
     const d = await screenList(ask);
     if (!d) {
       const st = await winMgmtState();
@@ -4135,7 +4297,7 @@
     const vs = pickScreen(d, cfg.viewerScreen || 'primary');
     const out = [n + ' monitor(s)'];
     const va = viewerArea(d, vs);
-    if (va) { geomQuietUntil = Date.now() + 2500; out.push('viewer ' + va.how + ' ' + placeWin(window, va)); }
+    if (va) { geomQuietUntil = Date.now() + 2500; geomArm(); out.push('viewer ' + va.how + ' ' + placeWin(window, va)); }
     else out.push('viewer left as is');
     const a = swArea();
     if (a && swDoc()) out.push('series window ' + placeWin(swWin, a));
@@ -4152,7 +4314,14 @@
   // to the size and place the radiologist last left it (which may span several
   // monitors); 'monitor' keeps the old behavior, 'span' covers every monitor.
   const GEOM_KEY = 'viewerGeom';   // its own key: changes often, kept out of settings backups
-  let geomQuietUntil = 0, geomSeen = null, geomSeenAt = 0;
+  let geomQuietUntil = 0, geomSeen = null, geomSeenAt = 0, geomBase = null, geomArmTok = 0;
+  // v3.86.0: geomBase is the rectangle the viewer opened at, or the one this script placed it at
+  // (read one second after, once the move has landed). Only a rectangle that differs from it was
+  // chosen by hand, and only that is remembered. Before, whatever rectangle the window settled at
+  // was saved whenever it differed from the saved one: a study that opened without being placed
+  // (no monitor permission yet) overwrote the remembered size, two viewer windows rewrote it in
+  // turn every second, and "Forget the remembered viewer size" was undone two seconds later.
+  function geomArm() { geomBase = null; geomSeen = null; const tok = ++geomArmTok; setTimeout(() => { if (tok === geomArmTok && geomBase === null) geomBase = [window.screenX, window.screenY, window.outerWidth, window.outerHeight].join(','); }, 1000); }
   function viewerGeomGet() { try { const g = JSON.parse(GM_getValue(GEOM_KEY, 'null')); return g && g.w > 200 && g.h > 200 ? g : null; } catch (e) { return null; } }
   function viewerGeomForget() { try { GM_deleteValue(GEOM_KEY); } catch (e) {} geomSeen = null; }
   function viewerArea(d, vs) {
@@ -4172,23 +4341,31 @@
     }
     return vs ? Object.assign(screenArea(vs, 'full'), { how: 'monitor' }) : null;
   }
-  function viewerGeomTrack() {
-    if ((cfg.viewerSize || 'remember') !== 'remember' || Date.now() < geomQuietUntil) return;
+  function viewerGeomTrack(leaving) {
+    if ((cfg.viewerSize || 'remember') !== 'remember' || !ownWindow(window)) return;
+    if (leaving !== true && Date.now() < geomQuietUntil) return;
     if (document.fullscreenElement || (screen.width === window.outerWidth && screen.height === window.outerHeight && window.innerHeight >= screen.height - 2)) return;   // F11 / fullscreen
     const g = { x: window.screenX, y: window.screenY, w: window.outerWidth, h: window.outerHeight };
-    if (!(g.w > 200 && g.h > 200)) return;
+    if (!(g.w > 200 && g.h > 200) || g.x < -30000 || g.y < -30000) return;   // (a minimized window reports -32000)
     const k = [g.x, g.y, g.w, g.h].join(',');
-    if (!geomSeen || geomSeen !== k) { geomSeen = k; geomSeenAt = Date.now(); return; }
-    if (Date.now() - geomSeenAt < 1500) return;   // wait until it has stopped moving
+    if (geomBase === null) { if (leaving === true) return; geomBase = k; }
+    if (leaving !== true) {
+      if (!geomSeen || geomSeen !== k) { geomSeen = k; geomSeenAt = Date.now(); return; }
+      if (Date.now() - geomSeenAt < 1500) return;   // wait until it has stopped moving
+    }
+    if (geomBase === k) return;   // v3.86.0: not moved by hand since it opened or was placed
+    geomBase = k;
     const old = viewerGeomGet();
     if (old && [old.x, old.y, old.w, old.h].join(',') === k) return;
     try { GM_setValue(GEOM_KEY, JSON.stringify(g)); log('viewer size remembered: ' + k); } catch (e) {}
   }
   function activateWindowPlacement() {
+    if (!isTop) return;   // v3.84.1: a frame must never move the window it sits in
     geomQuietUntil = Date.now() + 4500;   // don't remember the size the window opened at before it is placed
+    geomArm();
     setTimeout(() => { placeWindows(true, 'viewer opened'); }, 1200);
     every(1000, 'viewer size memory', viewerGeomTrack, true);
-    window.addEventListener('pagehide', () => { geomSeenAt = 0; try { viewerGeomTrack(); } catch (e) {} });
+    window.addEventListener('pagehide', () => { try { viewerGeomTrack(true); } catch (e) {} });
     try { PAGE.__panRevertViewerGeom = () => ({ mode: cfg.viewerSize || 'remember', saved: viewerGeomGet(), now: { x: window.screenX, y: window.screenY, w: window.outerWidth, h: window.outerHeight } }); } catch (e) {}
   }
 
@@ -4635,7 +4812,8 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       prev = n;
     }
     for (const n of old.values()) n.remove();
-    for (const c of [...parent.children]) if (!c.dataset.key) c.remove();
+    // Drop anything not placed this round (rows left over from duplicate keys, or without a key).
+    if (prev) { while (prev.nextSibling) prev.nextSibling.remove(); } else parent.textContent = '';
   }
 
   function swRender() {
@@ -4928,6 +5106,10 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       try {
         const st = swStudies(); const cur = st && st.find((x) => x.current);
         if (cur && cur.series.length) ids = new Set(st.filter((x) => x.current || x.linked).flatMap((x) => x.series).flatMap((x) => entryIds(x)));
+        // v3.86.0: series are listed but none of their ids could be read: that means "the list can't
+        // tell", not "nothing is current". An empty set made every pane a prior (purple frames and
+        // map), the current study's panes included, and skipped the fallbacks below.
+        if (ids && !ids.size) ids = null;
         // v3.46: linked studies count as current, also when their series aren't listed.
         const lk = st ? st.filter((x) => x.linked) : [];
         if (lk.length) { const all = ohifStudies(); for (const s of lk) { const u = ohifUidOf(s, all); if (u) uids.add(u); } }
@@ -4935,11 +5117,14 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       swCurMemo = { t: Date.now(), ids, uids };
     }
     const ids = swCurMemo.ids;
-    if (!ids) return () => false;
+    const lu = swCurMemo.uids || new Set();
+    // v3.86.0: when the list can't tell, the map goes by OnePacs's own study id, as the pane
+    // frames already do (before, the map then drew every pane as a prior). Still "not current"
+    // when that id isn't known either.
+    if (!ids) return (pane, i) => { try { refreshPriorMemo(); const u = paneIds(pane, i).study; return !!u && !!priorMemo.curUid && (u === priorMemo.curUid || lu.has(u)); } catch (e) { return false; } };
     const panes = swPanes();
     const info = panes.map((p, i) => paneIds(p, i));
     const curStudies = new Set(info.filter((x) => x.study && x.series.some((v) => ids.has(v))).map((x) => x.study));
-    const lu = swCurMemo.uids || new Set();
     return (pane, i) => { const x = info[i] || paneIds(pane, i); return x.series.some((v) => ids.has(v)) || (!!x.study && (curStudies.has(x.study) || lu.has(x.study))); };
   }
   let swMapHold = { key: '', since: 0 };
@@ -5606,10 +5791,11 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       }
       swToast('Your order is kept for this study (Page Up/Down follows it)');
     }
-    const memo = swOrderMemo();
+    const memo = Object.assign({}, swOrderMemo());   // v3.86.0: a copy (the saved-nothing-yet object is the shared default)
     memo[studyKey] = keys;
     const ks = Object.keys(memo);
     if (ks.length > 100) delete memo[ks[0]];
+    cfg.swOrders = memo;
     save();
     swFlip(() => swRender());
   }
@@ -5692,15 +5878,40 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   }
 
   // --- Drag a thumbnail onto the map, or click it -------------------------
-  let swDrag = null;
+  let swDrag = null, swDragAbort = null;
   function swThumbDown(e, t) {
     if (e.button !== 0) return;
     const doc = t.ownerDocument;
     e.preventDefault();
     try { if (cfg.swDragToViewer !== false) t.setPointerCapture(e.pointerId); } catch (er) {}
+    if (swDragAbort) swDragAbort();
     swDrag = { t, x: e.clientX, y: e.clientY, on: false, ghost: null, over: null, vw: -1 };
+    const onDown = (ev) => { if (ev !== e) cancel(); };   // a new press while this drag is still open: its release never arrived
+    const stop = () => {
+      doc.removeEventListener('pointermove', move, true);
+      doc.removeEventListener('pointerup', up, true);
+      doc.removeEventListener('pointercancel', cancel, true);
+      doc.removeEventListener('pointerdown', onDown, true);
+      if (swDragAbort === cancel) swDragAbort = null;
+    };
+    // v3.86.0: a drag that ends without a release (the pointer is cancelled, or the mouse comes
+    // back with no button down after another window took over) is dropped cleanly: nothing
+    // loads, and the drop light on the viewer pane goes out. Before, the light stayed on and the
+    // next click in this window finished the old drag (a series could load into a pane).
+    const cancel = () => {
+      stop();
+      const d = swDrag; swDrag = null;
+      if (!d) return;
+      doc.body.style.cursor = '';
+      t.classList.remove('dragging');
+      for (const x of doc.querySelectorAll('#map .cell.hover')) x.classList.remove('hover');
+      if (d.ghost) d.ghost.remove();
+      { const bar = doc.getElementById('ins'); if (bar) bar.remove(); }
+      vwHide();
+    };
     const move = (ev) => {
       const d = swDrag; if (!d) return;
+      if (ev.isTrusted && ev.pointerId === e.pointerId && ev.buttons === 0) { cancel(); return; }   // no button is down any more: the release was missed
       if (!d.on && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 5) {
         d.on = true;
         t.classList.add('dragging');
@@ -5752,8 +5963,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       }
     };
     const up = async (ev) => {
-      doc.removeEventListener('pointermove', move, true);
-      doc.removeEventListener('pointerup', up, true);
+      stop();
       const d = swDrag; swDrag = null;
       if (!d) return;
       doc.body.style.cursor = '';
@@ -5807,6 +6017,9 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     };
     doc.addEventListener('pointermove', move, true);
     doc.addEventListener('pointerup', up, true);
+    doc.addEventListener('pointercancel', cancel, true);
+    doc.addEventListener('pointerdown', onDown, true);
+    swDragAbort = cancel;
   }
 
   // --- v3.82: drag one map pane onto another --------------------------------
@@ -5814,14 +6027,34 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   // Copy: the target shows the source's series too. Shift on release does the other.
   // Dropping a map pane straight onto a viewer pane works the same way.
   function swCellDown(e, d) {
-    if (e.button !== 0 || cfg.swPaneDrag === 'off' || swDrag) return;
+    if (e.button !== 0 || cfg.swPaneDrag === 'off') return;
+    if (swDragAbort) swDragAbort();   // v3.86.0: a drag left over from before (it ended without a release) is cleared first
+    if (swDrag) return;
     const doc = d.ownerDocument, from = +d.dataset.i;
     if (d.classList.contains('empty')) return;
     try { d.setPointerCapture(e.pointerId); } catch (er) {}
     const st = { x: e.clientX, y: e.clientY, on: false, ghost: null, over: null, vw: -1 };
     const label = (d.querySelector('.lbl') || {}).textContent || ('pane ' + (from + 1));
     const clearHover = () => { for (const x of doc.querySelectorAll('#map .cell.hover')) x.classList.remove('hover'); };
+    const onDown = (ev) => { if (ev !== e) cancel(); };
+    const stop = () => {
+      doc.removeEventListener('pointermove', move, true);
+      doc.removeEventListener('pointerup', up, true);
+      doc.removeEventListener('pointercancel', cancel, true);
+      doc.removeEventListener('pointerdown', onDown, true);
+      if (swDragAbort === cancel) swDragAbort = null;
+    };
+    const cancel = () => {   // v3.86.0: see swThumbDown
+      stop();
+      doc.body.style.cursor = '';
+      d.classList.remove('dragsrc');
+      setTimeout(() => { d._dragged = false; }, 0);
+      clearHover();
+      if (st.ghost) st.ghost.remove();
+      vwHide();
+    };
     const move = (ev) => {
+      if (ev.isTrusted && ev.pointerId === e.pointerId && ev.buttons === 0) { cancel(); return; }
       if (!st.on && Math.hypot(ev.clientX - st.x, ev.clientY - st.y) > 5) {
         st.on = true; d._dragged = true;
         d.classList.add('dragsrc');
@@ -5850,8 +6083,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       if (c !== st.over) { clearHover(); if (c) c.classList.add('hover'); st.over = c; }
     };
     const up = async (ev) => {
-      doc.removeEventListener('pointermove', move, true);
-      doc.removeEventListener('pointerup', up, true);
+      stop();
       try { d.releasePointerCapture(ev.pointerId); } catch (er) {}
       if (!st.on) return;                                     // a plain click: the click handler selects the pane
       doc.body.style.cursor = '';
@@ -5880,6 +6112,9 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     };
     doc.addEventListener('pointermove', move, true);
     doc.addEventListener('pointerup', up, true);
+    doc.addEventListener('pointercancel', cancel, true);
+    doc.addEventListener('pointerdown', onDown, true);
+    swDragAbort = cancel;
   }
   // Move pane `from`'s series into pane `to` (swap or copy), keeping slice, zoom and W/L.
   async function swPaneMove(from, to, mode) {
@@ -5930,8 +6165,8 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     const cell = doc && doc.querySelector('#map .cell[data-i="' + idx + '"]');
     swBusy = true;
     if (cell) cell.classList.add('loading');
-    const how = await swLoad(series.entry, idx);
-    swBusy = false;
+    let how = null;
+    try { how = await swLoad(series.entry, idx); } catch (e) { log('series window load failed: ' + e.message); } finally { swBusy = false; }   // v3.86.0: never left "busy" by an error
     if (cell) {
       cell.classList.remove('loading');
       const cls = how ? 'done' : 'fail';
@@ -6751,6 +6986,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
         } else if (!holding || same) PF.lastVoi.set(el, { ww: vp.voi.windowWidth, wc: vp.voi.windowCenter });
       }
     } else PF.lastId.set(el, img.imageId);
+    if (!cfg.autoWlOnOpen && !(CLAHE_ALLOWED && PF.clahe)) return;   // v3.86.0: nothing below applies, so skip the look-ups on every image draw
     const info = imageInfo(el);
     if (!pfIsPlain(info)) return;
     // Auto W/L when a plain film first opens in a pane (⚙ option, off by default).
@@ -6906,11 +7142,10 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     // v3.82.2: "CR, SR XR ANKLE…" with no modality: split the modality list off the description.
     const split = (desc, mod) => { const m = !mod && modList().exec(String(desc || '')); return m ? { desc: String(desc).slice(m[0].length), mod: m[1] } : { desc, mod }; };
     const curInfo = Object.assign({ stamp: stampOf(cur.key) }, split(cur.desc, cur.mod));
-    const panes = swPanes();
+    const infos = swPanes().map((p, i) => studyInfoOfPane(p, i, studies));   // v3.86.0: once per pane (was twice)
     let curUid = '';
-    panes.forEach((p, i) => { const x = studyInfoOfPane(p, i, studies); if (x && x.current === true && x.uid) curUid = x.uid; });
-    panes.forEach((p, i) => {
-      const info = studyInfoOfPane(p, i, studies);
+    for (const x of infos) if (x && x.current === true && x.uid) curUid = x.uid;
+    infos.forEach((info) => {
       if (!info) return;
       if (info.current === true) return;
       if (info.current === null && !(info.uid && curUid && info.uid !== curUid)) return;   // from OnePacs's records: must be another study
@@ -6934,7 +7169,18 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     cmpSoonT.forEach(clearTimeout);
     cmpSoonT = [250, 900, 2000, 4000].map((ms) => setTimeout(() => { const t0 = performance.now(); try { cmpAnnounceTick(); } catch (e) {} perfAdd('compare announce (after drop)', performance.now() - t0); }, ms));
   }
+  // v3.86.0: the two hand-off notes are short-lived by design, but nothing removed them once
+  // the day was over. Old ones are cleared when a viewer opens.
+  function relayPrune() {
+    try {
+      const l = JSON.parse(localStorage.getItem(CMP_STORE_()) || '[]');
+      const k = Array.isArray(l) ? l.filter((m) => m && Date.now() - m.t < 2 * 3600e3) : [];
+      if (!Array.isArray(l) || k.length !== l.length) { if (k.length) localStorage.setItem(CMP_STORE_(), JSON.stringify(k)); else localStorage.removeItem(CMP_STORE_()); }
+    } catch (e) {}
+    try { const m = JSON.parse(localStorage.getItem(LNK_STORE_()) || 'null'); if (m && !(Date.now() - m.t < 12 * 3600e3)) localStorage.removeItem(LNK_STORE_()); } catch (e) {}
+  }
   function activateCompareAnnounce() {
+    try { relayPrune(); } catch (e) {}
     try { rptLinkedListen(); } catch (e) {}
     every(2000, 'compare announce', cmpAnnounceTick, true);
     const after = (e) => { if (cfg.reportCompare === false || !cfg.enabled || !e.isTrusted) return; if (e.type === 'pointerup' && isViewport(e.target)) return; cmpSoon(); };
@@ -7306,7 +7552,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     doc.querySelectorAll('p, div, li, tr, h1, h2, h3, h4, h5, h6, pre, table, section, blockquote, dt, dd').forEach((n) => n.append('\n'));
     doc.querySelectorAll('li').forEach((n) => n.prepend('• '));
     const text = (doc.body ? doc.body.textContent : '') || '';
-    return text.replace(/ /g, ' ').split(/\n/).map((l) => l.replace(/[ \t]+/g, ' ').trim());
+    return text.replace(/\u00a0/g, ' ').split(/\n/).map((l) => l.replace(/[ \t]+/g, ' ').trim());   // v3.86.0: the no-break space is written as an escape (it was a raw invisible character)
   }
   function RPT_HEAD_RE_() { return /^(IMPRESSION|IMPRESSIONS|CONCLUSION|CONCLUSIONS|FINDINGS|COMPARISON|COMPARISONS|HISTORY|CLINICAL HISTORY|INDICATION|INDICATIONS|TECHNIQUE|PROCEDURE|EXAM(INATION)?|RECOMMENDATIONS?|ADDENDUM|CONTRAST|DOSE|RADIATION DOSE|ATTESTATION|NOTE)\s*:?\s*(.*)$/i; }
   function RPT_SIG_RE_() { return /(electronically\s+signed|e-?signed|signed\s+by|signed\s+on|dictated\s+by|finali[sz]ed\s+by|verified\s+by|attested\s+by|verifying\s+observer)/i; }
@@ -7723,7 +7969,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       const rs = rows();
       if (!rs.length) return 'no study history rows yet';
       if (!rs.some((r) => findToggle(r.row))) return 'study history not loaded yet';
-      if (!rs.some((r) => sameStamp(r.stamp, msg.current.stamp))) return 'this report is for another study';
+      if (!reportIsFor(rs, msg.current)) return 'this report is for another study';
       const want = normDesc(msg.prior.desc), mod = priorMod(msg.prior);
       const hits = rs.filter((r) => sameStamp(r.stamp, msg.prior.stamp) && !sameStamp(r.stamp, msg.current.stamp) || (sameStamp(r.stamp, msg.prior.stamp) && normDesc(r.text).includes(want)))
         .map((r) => ({ r, score: rowScore(want, mod, r.text) }))
@@ -7731,7 +7977,10 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       if (!hits.length) return 'prior not in Study History';
       if (hits.length > 1 && hits[0].score === hits[1].score) return 'more than one row matches, left alone';
       const row = hits[0].r.row, tg = findToggle(row);
-      const key = location.hash.replace(/\?.*$/, '') + '|' + hits[0].r.text.slice(0, 80);
+      // v3.86.0: the key names the study being read too. With the page address alone, the first check
+      // after a page change (the grid still showing the last case) marked the prior as handled for
+      // the NEW report, so the same prior was never ticked when the same patient's next study was read.
+      const key = location.hash.replace(/\?.*$/, '') + '|' + JSON.stringify(msg.current.stamp) + normDesc(msg.current.desc) + '|' + hits[0].r.text.slice(0, 80);
       if (done.has(key)) return 'done';
       if (!tg) return 'toggle not found in the row';
       if (tg.classList.contains('x-item-disabled') || row.classList.contains('op-current-study')) return 'that row is the current study';
@@ -7778,6 +8027,32 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       const rec = recOfRow(priorsRecords(), row);
       const v = rec ? rec.get('studyLinkStatus') : undefined;
       return typeof v === 'boolean' ? v : rowLinkedByIcon(row);
+    }
+    // v3.86.0: is this window's report the one for the study being read in the viewer? Before, it
+    // was enough for that study to be listed anywhere in Study History. With two studies of one
+    // patient, a prior viewed while reading study B could then be ticked on study A's report (the
+    // window still on A, or still drawing A's rows just after the page change). Now, where OnePacs
+    // marks a current row: the row that fits the viewer's study best must be that current row, or
+    // must not be a row OnePacs shows as NOT linked (linked exams share one report). Where the
+    // current mark or the link status can't be read, the old rule stands. This only ever holds a
+    // tick back; it never adds one.
+    function linkState(row) {   // true = linked, false = shown as not linked, undefined = can't tell
+      const rec = recOfRow(priorsRecords(), row);
+      const v = rec ? rec.get('studyLinkStatus') : undefined;
+      if (typeof v === 'boolean') return v;
+      const i = row.querySelector('.x-action-col-7'); const c = i ? String(i.className) : '';
+      return /op-study-unlinked/.test(c) ? false : /op-study-/.test(c) ? true : undefined;
+    }
+    function reportIsFor(rs, cur) {
+      const cand = rs.filter((r) => sameStamp(r.stamp, cur.stamp));
+      if (!cand.length) return false;
+      if (!rs.some((r) => rowIsCur(r.row))) return true;
+      const want = normDesc(cur.desc), mod = priorMod(cur);
+      const sc = cand.map((r) => ({ r, s: rowScore(want, mod, r.text) }));
+      const top = Math.max(...sc.map((x) => x.s));
+      const best = sc.filter((x) => x.s === top).map((x) => x.r);
+      if (best.some((r) => rowIsCur(r.row))) return true;
+      return !best.every((r) => linkState(r.row) === false);
     }
     let lnkLast = '', lnkInfo = 'not checked yet';
     function linkedRows() {
@@ -7930,10 +8205,11 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     }
     const msgKey = (m) => { try { return JSON.stringify([(m.prior || {}).stamp, normDesc((m.prior || {}).desc), (m.current || {}).stamp]); } catch (e) { return String(m.t); } };   // v3.82.2: same prior + same current = one entry
     const queue = (msg) => { const k = msgKey(msg); if (pending.some((p) => p.k === k)) return false; pending.push({ msg, k, t0: Date.now() }); if (pending.length > 60) pending.splice(0, pending.length - 60); return true; };
-    const take = (msg) => { if (msg && msg.type === 'prior-viewed' && queue(msg)) run(); };
+    const take = (msg) => { if (msg && msg.type === 'prior-viewed') { reportCfgRefresh(); if (queue(msg)) run(); } };   // v3.86.0: with the settings as they are now
     try {
       const bc = new BroadcastChannel(CMP_CHANNEL_());
       bc.onmessage = (e) => {
+        reportCfgRefresh();
         if (e.data && e.data.type === 'diag-request') { bc.postMessage({ type: 'diag-reply', id: e.data.id, text: diag() }); return; }
         if (e.data && e.data.type === 'linked-request') { lnkLast = ''; try { linkedTick(); } catch (er) {} return; }   // v3.52.0: a viewer (re)connected: send the links now
         if (e.data && e.data.type === 'impression-ping') {   // v3.61.3: which of these priors does this report's Study History hold?
@@ -9297,5 +9573,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.84.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.86.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
