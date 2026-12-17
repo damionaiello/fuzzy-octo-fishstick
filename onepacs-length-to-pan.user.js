@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.87.0
+// @version      3.87.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -7281,13 +7281,16 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     for (const s of S) { ctx.beginPath(); ctx.moveTo(s[0].x, s[0].y); ctx.lineTo(s[1].x, s[1].y); ctx.stroke(); }
     if (o.handles) { ctx.lineWidth = 1.3 * k; for (const s of S) for (const q of s) { ctx.beginPath(); ctx.arc(q.x, q.y, 4.5 * k, 0, 7); ctx.stroke(); } }
     const r = S.length === 2 ? cobbCalc(lines[0], lines[1], o.sx || 1, o.sy || 1) : null;
+    const rec = o.rec;                                      // where the dashed lines and the number were drawn, for the right-click menu
+    if (rec) { rec.segs = []; rec.box = null; }
+    const dash = (p, q) => { ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke(); if (rec) rec.segs.push([p, q]); };
     if (r) {
       const [ea, eb] = cobbNearEnds(S[0], S[1]);
       const cen = { x: (S[0][0].x + S[0][1].x + S[1][0].x + S[1][1].x) / 4, y: (S[0][0].y + S[0][1].y + S[1][0].y + S[1][1].y) / 4 };
       let at = null, gapTxt = 10;                          // where the number goes, and how far from that point
       ctx.lineWidth = 1.1 * k; ctx.setLineDash([4 * k, 4 * k]);
       if (o.look === 'link') {
-        ctx.beginPath(); ctx.moveTo(ea.x, ea.y); ctx.lineTo(eb.x, eb.y); ctx.stroke();
+        dash(ea, eb);
         at = { x: (ea.x + eb.x) / 2, y: (ea.y + eb.y) / 2 };
       } else if (o.look === 'none') at = { x: eb.x, y: eb.y };
       else {
@@ -7299,8 +7302,8 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
         if (Math.abs(den) > 1e-4) { const t = ((eb.x - ea.x) * nb.y - (eb.y - ea.y) * nb.x) / den, u = ((eb.x - ea.x) * na.y - (eb.y - ea.y) * na.x) / den; if (t > 0 && u > 0 && t < gap * 3 && u < gap * 3) X = { x: ea.x + na.x * t, y: ea.y + na.y * t }; }
         if (X) {
           const ext = 12 * k;                               // a little past the crossing, so the angle itself shows
-          ctx.beginPath(); ctx.moveTo(ea.x, ea.y); ctx.lineTo(X.x + na.x * ext, X.y + na.y * ext); ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(eb.x, eb.y); ctx.lineTo(X.x + nb.x * ext, X.y + nb.y * ext); ctx.stroke();
+          dash(ea, { x: X.x + na.x * ext, y: X.y + na.y * ext });
+          dash(eb, { x: X.x + nb.x * ext, y: X.y + nb.y * ext });
           ctx.setLineDash([]);
           const a0 = r.other != null ? Math.atan2(-na.y, -na.x) : Math.atan2(na.y, na.x), a1 = Math.atan2(-nb.y, -nb.x);
           let da = a1 - a0; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
@@ -7308,7 +7311,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
           at = X; gapTxt = 16;
         } else {
           // Nearly parallel lines: the perpendiculars cross far away, so only their first part is drawn.
-          for (const [e, n] of [[ea, na], [eb, nb]]) { ctx.beginPath(); ctx.moveTo(e.x, e.y); ctx.lineTo(e.x + n.x * gap * 0.45, e.y + n.y * gap * 0.45); ctx.stroke(); }
+          for (const [e, n] of [[ea, na], [eb, nb]]) dash(e, { x: e.x + n.x * gap * 0.45, y: e.y + n.y * gap * 0.45 });
           at = { x: (ea.x + eb.x) / 2, y: (ea.y + eb.y) / 2 };
         }
       }
@@ -7320,6 +7323,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       const tx = at.x + (right ? gapTxt : -gapTxt) * k, ty = at.y + oy * 6 * k;
       ctx.shadowColor = 'transparent'; ctx.lineWidth = 2.5 * k; ctx.strokeStyle = 'rgba(0,0,0,.8)';
       ctx.strokeText(txt, tx, ty); ctx.fillText(txt, tx, ty);
+      if (rec) { const w = ctx.measureText(txt).width; rec.box = { x0: right ? tx : tx - w, x1: right ? tx + w : tx, y0: ty - 9 * k, y1: ty + 9 * k }; }
     }
     ctx.restore();
     return r;
@@ -7341,7 +7345,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       for (const it of list || []) {
         const hot = (COBB.hover && COBB.hover.it === it) || (COBB.drag && COBB.drag.it === it);
-        cobbDrawItem(ctx, toC, it.l, Object.assign({ handles: COBB.on || hot }, o));
+        cobbDrawItem(ctx, toC, it.l, Object.assign({ handles: COBB.on || hot, rec: it.g || (it.g = {}) }, o));
       }
       if (d) { const l = []; if (d.l0) l.push(d.l0); if (d.cur) l.push(d.cur); if (l.length) cobbDrawItem(ctx, toC, l, Object.assign({ handles: true }, o)); }
     } finally { ctx.restore(); }
@@ -7544,12 +7548,28 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   // Right click on a Cobb line: a small menu of our own instead of the ring.
   function cobbCloseMenu() { if (COBB.menu) { COBB.menu.remove(); COBB.menu = null; } }
   function cobbMenuAt(x, y, target) {
-    if (cfg.cobbTool === false || !cfg.enabled || !COBB.items.size) return false;
+    if (cfg.cobbTool === false || !cfg.enabled) return false;
+    // A right click while a line is still following the mouse drops that unfinished line.
+    const d = COBB.draft;
+    let dropped = false;
+    if (d && d.cur && d.mode === 'rubber') { d.cur = null; d.mode = ''; if (!d.l0) COBB.draft = null; cobbRedraw(d.pane); cobbCursor(); dropped = true; }
+    if (!COBB.items.size) return dropped;
     const pane = paneOf(target) || paneOf(document.elementFromPoint(x, y) || document.body);
     const at = pane ? cobbPos(pane, { clientX: x, clientY: y }) : null;
-    if (!at) return false;
-    const list = cobbList(at.id), hit = cobbHit(list, cobbToC(pane), at.c, at.k * 1.5);
-    if (!hit) return false;
+    if (!at) return dropped;
+    // Easy to hit, like OnePacs's own measurements: within about 20 px of a line, on a dashed line, or on the number.
+    const list = cobbList(at.id);
+    let hit = cobbHit(list, cobbToC(pane), at.c, at.k * 3.4);
+    if (!hit) {
+      let bd = 14 * at.k;
+      for (const it of list) {
+        const g = it.g; if (!g) continue;
+        const b = g.box, pad = 8 * at.k;
+        if (b && at.c.x >= b.x0 - pad && at.c.x <= b.x1 + pad && at.c.y >= b.y0 - pad && at.c.y <= b.y1 + pad) { hit = { it }; break; }
+        for (const sg of g.segs || []) { const dd = segDist(at.c, sg[0], sg[1]).d; if (dd <= bd) { bd = dd; hit = { it }; } }
+      }
+    }
+    if (!hit) return dropped;
     cobbCloseMenu();
     const m = document.createElement('div');
     m.setAttribute('data-prv-cobb-menu', '1');
@@ -10413,5 +10433,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.87.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.87.1 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
