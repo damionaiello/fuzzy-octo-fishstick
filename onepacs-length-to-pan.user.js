@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.82.1
+// @version      3.82.2
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -6860,7 +6860,22 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     return !!a && !!b && a.mo === b.mo && a.d === b.d && (a.y == null || b.y == null || a.y === b.y) &&
       (a.h == null || b.h == null || (a.h === b.h && a.mi === b.mi));
   }
-  function normDesc(s) { return String(s || '').toUpperCase().replace(/^[A-Z]{1,4}\s*[-·]\s*/, '').replace(/[^A-Z0-9]+/g, ' ').trim(); }
+  // v3.82.2: a study with several modalities comes as "CR, SR XR ANKLE 3+ VIEWS RIGHT" (modality
+  // list glued to the description, modality field empty). The list is dropped here too.
+  function modList() { return /^([A-Z]{1,4}(?:\s*[,\\/]\s*[A-Z]{1,4})+)\s+/; }   // a function: the reporting window runs before consts here exist
+  function normDesc(s) { return String(s || '').toUpperCase().replace(modList(), '').replace(/^[A-Z]{1,4}\s*[-·]\s*/, '').replace(/[^A-Z0-9]+/g, ' ').trim(); }
+  function priorMod(p) { const m = String((p && p.mod) || '').toUpperCase() || ((modList().exec(String((p && p.desc) || '').toUpperCase()) || [])[1] || ''); return m.split(/[^A-Z]+/).filter((x) => x && x !== 'SR')[0] || m.split(/[^A-Z]+/)[0] || ''; }
+  // Score a Study History row for a prior: whole description 2, modality 1, plus the share of the
+  // description's words found in the row (0-1), so "XR ANKLE 3+ VIEWS RIGHT" beats the shoulder
+  // and hip films taken the same minute even when the wording differs a little.
+  function rowScore(want, mod, text) {
+    const t = normDesc(text), T = String(text || '').toUpperCase();
+    let sc = want && t.includes(want) ? 2 : 0;
+    if (mod && new RegExp('\\b' + mod + '\\s*-').test(T)) sc += 1;
+    const w = want ? want.split(' ').filter((x) => x.length > 1 || /\d/.test(x)) : [];
+    if (w.length) { const tw = new Set(t.split(' ')); sc += w.filter((x) => tw.has(x)).length / w.length; }
+    return sc;
+  }
 
   // ---- Viewer side: say which priors are on screen --------------------------
   let cmpSent = new Set(), cmpBc = null;
@@ -6880,7 +6895,9 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     if (!studies || !studies.length) return;
     const cur = studies.find((s) => s.current);
     if (!cur) return;
-    const curInfo = { stamp: stampOf(cur.key), desc: cur.desc, mod: cur.mod };
+    // v3.82.2: "CR, SR XR ANKLE…" with no modality: split the modality list off the description.
+    const split = (desc, mod) => { const m = !mod && modList().exec(String(desc || '')); return m ? { desc: String(desc).slice(m[0].length), mod: m[1] } : { desc, mod }; };
+    const curInfo = Object.assign({ stamp: stampOf(cur.key) }, split(cur.desc, cur.mod));
     const panes = swPanes();
     let curUid = '';
     panes.forEach((p, i) => { const x = studyInfoOfPane(p, i, studies); if (x && x.current === true && x.uid) curUid = x.uid; });
@@ -6893,7 +6910,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       const key = curInfo.desc + '|' + JSON.stringify(curInfo.stamp) + '>' + info.desc + '|' + JSON.stringify(info.stamp);
       if (cmpSent.has(key)) return;
       cmpSent.add(key); capMap(cmpSent, 500);
-      const msg = { type: 'prior-viewed', host: location.host, t: Date.now(), current: curInfo, prior: { stamp: info.stamp, desc: info.desc, mod: info.mod } };
+      const msg = { type: 'prior-viewed', host: location.host, t: Date.now(), current: curInfo, prior: Object.assign({ stamp: info.stamp }, split(info.desc, info.mod)) };
       try { if (!cmpBc) cmpBc = new BroadcastChannel(CMP_CHANNEL_()); cmpBc.postMessage(msg); } catch (e) {}
       try {
         const list = JSON.parse(localStorage.getItem(CMP_STORE_()) || '[]').filter((m) => Date.now() - m.t < 2 * 3600e3).slice(-30);
@@ -7699,9 +7716,9 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       if (!rs.length) return 'no study history rows yet';
       if (!rs.some((r) => findToggle(r.row))) return 'study history not loaded yet';
       if (!rs.some((r) => sameStamp(r.stamp, msg.current.stamp))) return 'this report is for another study';
-      const want = normDesc(msg.prior.desc), mod = String(msg.prior.mod || '').toUpperCase();
+      const want = normDesc(msg.prior.desc), mod = priorMod(msg.prior);
       const hits = rs.filter((r) => sameStamp(r.stamp, msg.prior.stamp) && !sameStamp(r.stamp, msg.current.stamp) || (sameStamp(r.stamp, msg.prior.stamp) && normDesc(r.text).includes(want)))
-        .map((r) => ({ r, score: (want && normDesc(r.text).includes(want) ? 2 : 0) + (mod && new RegExp('\\b' + mod.split(/[^A-Z]+/)[0] + '\\s*-').test(r.text.toUpperCase()) ? 1 : 0) }))
+        .map((r) => ({ r, score: rowScore(want, mod, r.text) }))
         .sort((a, b) => b.score - a.score);
       if (!hits.length) return 'prior not in Study History';
       if (hits.length > 1 && hits[0].score === hits[1].score) return 'more than one row matches, left alone';
@@ -7845,9 +7862,9 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       const rs = rows();
       if (!rs.length) return { why: 'Study History is not showing' };
       if (msg.current && msg.current.stamp && !rs.some((r) => sameStamp(r.stamp, msg.current.stamp))) return { why: 'this report is for another study' };
-      const want = normDesc(msg.prior.desc), mod = String(msg.prior.mod || '').toUpperCase();
+      const want = normDesc(msg.prior.desc), mod = priorMod(msg.prior);
       const hits = rs.filter((r) => sameStamp(r.stamp, msg.prior.stamp) && !r.row.classList.contains('op-current-study'))
-        .map((r) => ({ r, score: (want && normDesc(r.text).includes(want) ? 2 : 0) + (mod && new RegExp('\\b' + mod.split(/[^A-Z]+/)[0] + '\\s*-').test(r.text.toUpperCase()) ? 1 : 0) }))
+        .map((r) => ({ r, score: rowScore(want, mod, r.text) }))
         .sort((a, b) => b.score - a.score);
       if (!hits.length) return { why: 'that prior is not in Study History' };
       if (hits.length > 1 && hits[0].score === hits[1].score) return { why: 'more than one Study History row matches that prior' };
@@ -7903,7 +7920,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       try { if (rec && rec.get('hasAddenda') === true) p.addendum = true; } catch (e) {}
       return Object.assign({ ok: true, url: location.origin + url }, p);
     }
-    const msgKey = (m) => { try { return m.t + '|' + JSON.stringify(m.prior || '') + '|' + JSON.stringify(m.current || ''); } catch (e) { return String(m.t); } };
+    const msgKey = (m) => { try { return JSON.stringify([(m.prior || {}).stamp, normDesc((m.prior || {}).desc), (m.current || {}).stamp]); } catch (e) { return String(m.t); } };   // v3.82.2: same prior + same current = one entry
     const queue = (msg) => { const k = msgKey(msg); if (pending.some((p) => p.k === k)) return false; pending.push({ msg, k, t0: Date.now() }); if (pending.length > 60) pending.splice(0, pending.length - 60); return true; };
     const take = (msg) => { if (msg && msg.type === 'prior-viewed' && queue(msg)) run(); };
     try {
@@ -9272,5 +9289,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.82.1 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.82.2 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
