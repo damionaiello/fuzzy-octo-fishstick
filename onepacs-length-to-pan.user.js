@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.79.3
+// @version      3.80.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -5424,7 +5424,22 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       };
       t.type = raw('x00080008');
       t.iop = raw('x00200037') || null;
-      t.wc = raw('x00281050'); t.kernel = raw('x00181210');
+      if (!t.iop || !t.type) {
+        // OHIF v1: the instance knows its imageId; the metadata provider has the plane.
+        try {
+          const id = inst && (typeof inst.getImageId === 'function' ? inst.getImageId() : inst.imageId);
+          const O = pkg('OHIF'); const mp = O && O.viewer && O.viewer.metadataProvider;
+          const md = id && mp && typeof mp.getMetadata === 'function' ? mp.getMetadata(id) : null;
+          const mi = md && (md.instance || md);
+          if (mi) {
+            if (!t.iop) t.iop = mi.imageOrientationPatient || mi.ImageOrientationPatient || null;
+            if (!t.type) t.type = mi.imageType || mi.ImageType || '';
+            if (!t.wc) t.wc = mi.windowCenter || mi.WindowCenter || '';
+            if (t.iop || t.type) t.src = (t.src || '') + ' + OHIF metadata';
+          }
+        } catch (e) {}
+      }
+      t.wc = t.wc || raw('x00281050'); t.kernel = raw('x00181210');
       if (!t.mod) t.mod = String(raw('x00080060') || '');
     }
     if (!t.iop || !t.type || !t.mod) for (const el of enabledEls()) if (x.entry && x.entry.contains(el)) {
@@ -5457,6 +5472,18 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     const k = String(Array.isArray(t.kernel) ? t.kernel.join(' ') : (t.kernel || ''));
     return !!k && /\b(lung|B[678]\d[fs]?|Br[56]\d|Bl\d\d|Hr[56]\d|I7\d[fs]?|YB|YC|FC5\d|FC8\d)\b/i.test(k);
   }
+  // Plane words in a series name, in any of the ways sites write them
+  // ("AX", "AXIAL", "AXL", "TRA", "2.5X1.25 SAGITTAL", "SAG_REFORMAT", "CORS"…).
+  const SW_PLANE_NAMES = [
+    [/(^|[^A-Z])(AX|AXI|AXL|AXIAL|AXIALS|TRA|TRANS|TRANSVERSE|TRANSAXIAL)([^A-Z]|$)/i, 'AX'],
+    [/(^|[^A-Z])(SAG|SAGS|SAGT|SAGITTAL|SAGITAL|SAGITTALS)([^A-Z]|$)/i, 'SAG'],
+    [/(^|[^A-Z])(COR|CORS|CORO|CORONAL|CORONALS|CRNL)([^A-Z]|$)/i, 'COR'],
+  ];
+  const swPlaneName = (desc) => { for (const [re, v] of SW_PLANE_NAMES) if (re.test(desc || '')) return v; return ''; };
+  // Names that say nothing about the series.
+  const SW_GENERIC_RE = /^\s*(series|image|images|unnamed|unknown|no\s*description|untitled)?[\s#:_-]*\d*\s*$/i;
+  // Bone windows/kernels sort after the other series of the same plane.
+  const SW_BONE_RE = /(^|[^A-Z])(BONE|BONES|OSSEOUS|B[67]0S|BR6\d|YD|FC3\d)([^A-Z]|$)/i;
   function swGroupInfo(x, studyMod) {
     const hit = x.entry && swGroupMemo.get(x.entry);
     if (hit && hit.desc === x.desc && (hit.by === 'tag' || Date.now() - hit.at < 5000)) return hit;
@@ -5471,16 +5498,21 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     else if (/\bMIP\b|MINIP|PROJECTION IMAGE/.test(t.type)) { g = 'MISC'; by = 'tag'; }
     else if (SW_MIP_RE.test(desc)) g = 'MISC';
     else if ((!t.mod || t.mod === 'CT') && swLungTag(t)) { g = 'LUNG'; by = 'tag'; }
-    else if ((!t.mod || t.mod === 'CT') && SW_LUNG_RE.test(desc)) g = 'LUNG';
+    else if ((!t.mod || t.mod === 'CT') && SW_LUNG_RE.test(desc) && !/(^|[^A-Z])(BONE|BONES|OSSEOUS)([^A-Z]|$)/i.test(desc)) g = 'LUNG';
     else {
       const p = SW_PROJ_MODS.test(t.mod) ? '' : swPlaneOf(t.iop);
       if (p) { g = p; by = 'tag'; }
       else {
-        const v = viewOf(desc);
+        // v3.80: on CT/MR the plane word wins ("A/P 2.5 AX STD" is an abdomen/pelvis
+        // AXIAL, not an AP view), and X-ray view words (AP, PA, LAT…) are ignored.
+        const cross = /^(CT|MR|PT|NM)$/.test(t.mod) || (!t.mod && /\b(CT|MR|PT|NM)\b/.test(studyMod || ''));
+        const pn = swPlaneName(desc);
+        const v = cross ? pn : viewOf(desc);
         g = v === 'AX' || v === 'COR' || v === 'SAG' ? v : 'MISC';
         // A plain CT series with no plane in its name ("ABDOMEN PELVIS 5.0 B30f") is the axial:
         // reformats are almost always named SAG/COR, and paperwork, scouts and MIPs were caught above.
-        if (g === 'MISC' && !v && (t.mod === 'CT' || (!t.mod && /\bCT\b/i.test(studyMod || '')))) g = 'AX';
+        // Not for a name with nothing in it ("Series", "Series 3", blank): that is often a scanned page.
+        if (g === 'MISC' && !pn && cross && /\bCT\b/.test(t.mod || studyMod || '') && !SW_GENERIC_RE.test(desc)) g = 'AX';
       }
     }
     const out = { g, by, desc: x.desc, at: Date.now() };
@@ -5502,7 +5534,8 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
         const g = swGroupInfo(x, s.mod).g;
         const v = g === 'MISC' ? viewOf(x.desc) : '';
         const i = v ? pref.indexOf(v) : -1;
-        return swGroups().indexOf(g) * 1000 + (i < 0 ? 999 : i);
+        const bone = g !== 'MISC' && g !== 'DOC' && SW_BONE_RE.test(x.desc || '') ? 500 : 0;
+        return swGroups().indexOf(g) * 1000 + bone + (i < 0 ? 499 : Math.min(i, 499));
       };
       return list.map((x, i) => [x, i, pos(x) < 999 ? pos(x) : 1e6 + rank(x)]).sort((a, b) => a[2] - b[2] || a[1] - b[1]).map((p) => p[0]);
     }
@@ -8965,5 +8998,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.79.3 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.80.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
