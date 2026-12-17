@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.79.1
+// @version      3.79.2
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -7121,6 +7121,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     return out.join('\n');
   }
   function parseReport(html) {
+    html = String(html || '').replace(/This page was generated from a DICOM Structured Report\.?/gi, '');   // v3.79.2: SR page footer, not report text
     const HEAD_RE = RPT_HEAD_RE_(), SIG_RE = RPT_SIG_RE_();
     const lines = reportLines(html);
     const out = { impression: '', section: '', signer: '', signedAt: '', status: '', addendum: false };
@@ -7174,6 +7175,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       else if (m) { out.signedAt = m[1]; out.signer = m[2] || next(); }
       else if ((m = /by\s*:?\s*(.*?)(?:\s+on\s+(.+?))?\s*\.?$/i.exec(sig))) { out.signer = m[1] || next(); out.signedAt = m[2] || ''; }
       else out.signedAt = sig.slice(0, 120);
+      if (/\s+on$/i.test(out.signer)) { out.signer = out.signer.replace(/\s+on$/i, ''); if (!out.signedAt) { const nl = next(); if (/\d/.test(nl)) out.signedAt = nl; } }   // v3.79.2: date on the next line
       out.signer = out.signer.replace(/^by\s*:?\s*/i, '').slice(0, 80); out.signedAt = out.signedAt.replace(/,\s*$/, '').slice(0, 60);
     }
     // v3.62.6 (owner): no usable "Electronically signed … by" -> "SIGNED BY:" (+ "SIGNED (ELECTRONIC
@@ -7210,6 +7212,11 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   const SR_SOP = /^1\.2\.840\.10008\.5\.1\.4\.1\.1\.88\.(11|22|33|34|35|50|65|67|68|69|70|71|72|73|74|75|76)$/;
   const srIsSeries = (se) => /^SR$/i.test(String(se && se.modality || '')) || SR_SOP.test(String(((se && se.instances) || [])[0] && (se.instances[0].sopClassUid || se.instances[0].sopClassUID) || ''));
   const srOnlyStudy = (st) => { const l = st.seriesList || []; return l.length > 0 && l.every((se) => srIsSeries(se) || /^(KO|PR|DOC)$/i.test(String(se.modality || ''))) && l.some(srIsSeries); };
+  // v3.79.2 (Damion: wrong SR picked): text report SRs (Basic/Enhanced/Comprehensive) first;
+  // dose, CAD and other machine SRs are never used as the report.
+  const SR_NOT_REPORT = /^1\.2\.840\.10008\.5\.1\.4\.1\.1\.88\.(50|65|67|68|69|70|71|72|73|74|75|76)$/;
+  const srSop = (se) => String(((se && se.instances) || [])[0] && (se.instances[0].sopClassUid || se.instances[0].sopClassUID) || '');
+  const srIsReport = (se) => srIsSeries(se) && !SR_NOT_REPORT.test(srSop(se)) && !/\b(dose|radiation|cad|measurement|key\s*images?)\b/i.test(String(se.seriesDescription || ''));
   function srFindFor(prior) {
     const all = ohifStudies();
     const ymd = prior.stamp ? String(prior.stamp.y || '') + String(prior.stamp.mo).padStart(2, '0') + String(prior.stamp.d).padStart(2, '0') : '';
@@ -7221,10 +7228,10 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     const sameDesc = (d) => { const x = normDesc(d); return !want || !x || x === want || want.endsWith(' ' + x) || x.endsWith(' ' + want); };
     const out = [];
     for (const st of all) {
-      const srs = (st.seriesList || []).filter(srIsSeries);
+      const srs = (st.seriesList || []).filter(srIsReport);
       if (!srs.length) continue;
       const uid = String(st.studyInstanceUid || st.studyInstanceUID || '');
-      if (prior.uid && uid === String(prior.uid)) { out.push({ st, se: srs[srs.length - 1], score: 100, how: 'SR inside the prior’s own study' }); continue; }
+      if (prior.uid && uid === String(prior.uid)) { srs.slice().reverse().forEach((se, k) => out.push({ st, se, score: 100 - k, how: 'SR inside the prior’s own study' })); continue; }
       if (!srOnlyStudy(st)) continue;                                   // an SR inside ANOTHER image study belongs to that study
       const d = String(st.studyDate || '').replace(/\D/g, '').slice(0, 8);
       if (!ymd || (prior.stamp.y ? d !== ymd : d.slice(4) !== ymd)) continue;
@@ -7234,8 +7241,9 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     }
     out.sort((a, b) => b.score - a.score);
     if (!out.length) return null;
-    if (out.length > 1 && out[0].score === out[1].score && out[0].score < 100) return { ambiguous: out.length };
-    return out[0];
+    if (out.length > 1 && out[0].score === out[1].score && out[0].score < 90) return { ambiguous: out.length };
+    const list = out.filter((x) => x.score >= 90 || x === out[0] || x.score > (out[1] ? out[1].score : -1));
+    return Object.assign({}, out[0], { all: out[0].score >= 90 ? out.filter((x) => x.score >= 90).concat(out.filter((x) => x.score < 90).slice(0, 1)) : list.slice(0, 1) });
   }
   function srUrlOf(inst) {
     if (!inst) return '';
@@ -7320,7 +7328,23 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     const m = srFindFor(prior);
     if (!m) return { ok: false, why: 'no SR report for this prior in the viewer' };
     if (m.ambiguous) return { ok: false, why: m.ambiguous + ' SR reports match this prior’s date and description' };
-    const inst = (m.se.instances || [])[(m.se.instances || []).length - 1];
+    let best = null;
+    for (const c of (m.all || [m]).slice(0, 4)) {
+      for (const inst of (c.se.instances || []).slice().reverse().slice(0, 3)) {
+        let r = null;
+        try { r = await srReadOne(inst, c); } catch (e) { r = { ok: false, why: e.message }; }
+        if (r.ok && /^(IMPRESSION|CONCLUSION)$/.test(r.section || 'IMPRESSION')) { best = r; break; }
+        if (r.ok && (!best || !best.ok)) best = r;
+        else if (!best) best = r;
+      }
+      if (best && best.ok && /^(IMPRESSION|CONCLUSION)$/.test(best.section || 'IMPRESSION')) break;
+    }
+    const r = best || { ok: false, why: 'the SR has no report text' };
+    const p = r;
+    log('SR impression: ' + (r.ok ? (p.section || 'IMPRESSION') + ' via ' + r.how : r.why));
+    return r;
+  }
+  async function srReadOne(inst, m) {
     const key = inst && (inst.sopInstanceUid || inst.sopInstanceUID) || '';
     if (key && SR_CACHE.has(key)) return SR_CACHE.get(key);
     const f = await srFetch(inst);
@@ -7332,7 +7356,6 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     p = p || { impression: '', lines: 0 };
     const r = p.impression ? Object.assign({ ok: true, source: 'sr', how: m.how + (f.ds ? '' : ', HTML page') }, p) : { ok: false, why: 'the SR has no report text' + (f.html ? ' (HTML page, ' + f.html.length + ' chars)' : '') };
     if (key) SR_CACHE.set(key, r);
-    log('SR impression: ' + (r.ok ? (p.section || 'IMPRESSION') + ' via ' + m.how : r.why));
     return r;
   }
 
@@ -8934,5 +8957,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.79.1 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.79.2 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
