@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.89.1
+// @version      3.89.2
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.89.1';
+  const SCRIPT_VERSION = '3.89.2';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -4753,7 +4753,7 @@
 :root{color-scheme:dark;--purple:#9b4dca;--bg:#1c1c1e;--card:#2c2c2e;--line:rgba(255,255,255,.09);--txt:#f2f2f7;--sub:#98989d;--blue:#0a84ff;--ease:cubic-bezier(.25,.1,.25,1);--spring:cubic-bezier(.2,.9,.25,1.15)}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:13px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;user-select:none;overflow:hidden}
-#app{display:grid;grid-template-rows:auto 1fr;height:100%}
+#app{display:grid;grid-template-rows:auto 1fr;grid-template-columns:minmax(0,1fr);height:100%}
 header{position:relative;display:flex;flex-direction:column;gap:10px;padding:10px 18px 18px;background:rgba(28,28,30,.78);backdrop-filter:saturate(180%) blur(20px);border-bottom:.5px solid var(--line);z-index:5}
 #map{position:relative;flex:none;border-radius:10px;background:#000;box-shadow:0 0 0 .5px var(--line),0 8px 24px rgba(0,0,0,.35)}
 .cell{position:absolute;border-radius:6px;overflow:hidden;background:#0b0b0c;box-shadow:inset 0 0 0 1px rgba(255,255,255,.10);cursor:pointer;transition:transform .18s var(--ease),box-shadow .18s var(--ease)}
@@ -4809,9 +4809,9 @@ header{position:relative;display:flex;flex-direction:column;gap:10px;padding:10p
 .lpc .ico i{position:absolute;background:var(--blue);border-radius:2px}
 .lpc .ico i:nth-child(1){left:0;top:0;width:14px;height:10px}.lpc .ico i:nth-child(2){left:0;top:12px;width:14px;height:10px}
 .lpc .ico i:nth-child(3){left:16px;top:0;width:6px;height:22px}.lpc .ico i:nth-child(4){left:24px;top:0;width:6px;height:22px}
-#bar{display:flex;align-items:center;gap:10px;min-width:0;height:26px;flex:none}
+#bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-width:0;min-height:26px;flex:none}
 #bar .t{font-size:15px;font-weight:600;letter-spacing:-.01em}
-#bar .s{flex:1;min-width:0;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+#bar .s{flex:1 1 0;min-width:0;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
 #mapwrap{position:relative;display:grid;grid-template-columns:minmax(132px,1fr) auto minmax(0,1fr);column-gap:16px;align-items:start;min-width:0}
 #mapwrap{grid-template-columns:minmax(150px,1fr) auto minmax(150px,1fr)}
 #qlay,#qlayR{justify-self:start;display:flex;flex-direction:column;gap:10px;z-index:2}
@@ -4838,7 +4838,7 @@ body.resizing{cursor:ns-resize}
 #bar b{font-weight:600;color:var(--txt)}
 #hint .t{font-size:15px;font-weight:600;letter-spacing:-.01em;margin-bottom:3px}
 #hint .s{color:var(--sub)}
-main{display:grid;grid-template-columns:var(--asideW,260px) 1fr;min-height:0;position:relative}
+main{display:grid;grid-template-columns:var(--asideW,260px) minmax(0,1fr);min-height:0;position:relative}
 #vgrip{position:absolute;top:0;bottom:0;left:calc(var(--asideW,260px) - 5px);width:10px;cursor:ew-resize;z-index:6;display:flex;align-items:center;justify-content:center}
 #vgrip::after{content:"";width:5px;height:44px;border-radius:3px;background:rgba(255,255,255,.22);transition:background .15s,height .15s}
 #vgrip:hover::after,#vgrip.on::after{background:var(--blue);height:64px}
@@ -4922,6 +4922,17 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
 .strip .h .d{color:var(--sub);font-size:12px}
 .strip .h .x{margin-left:auto;color:var(--sub);cursor:pointer;padding:0 4px;border-radius:4px}
 .strip .h .x:hover{color:var(--txt);background:rgba(255,255,255,.08)}
+body.mapnarrow #mapwrap{grid-template-columns:minmax(0,1fr);row-gap:10px}
+body.mapnarrow #qlay,body.mapnarrow #qlayR{flex-direction:row;flex-wrap:wrap;justify-self:start;gap:8px}
+body.mapnarrow #qlay button,body.mapnarrow #qlayR button{min-width:0;padding:8px 12px;font-size:15px}
+.th{max-width:100%}.th .im{max-width:100%}
+.strip .h{min-width:0;flex-wrap:wrap}
+@media (max-width:560px){
+main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,40%) minmax(0,1fr)}
+aside{border-right:0;border-bottom:.5px solid var(--line)}
+#vgrip{display:none}
+.strip.bigdate .h .d.pill{min-width:0}
+}
 .row{display:flex;flex-wrap:wrap;gap:10px;padding:2px 2px 6px}
 .th{flex:none;width:120px;cursor:grab;touch-action:none}
 .th .im{position:relative;width:120px;height:90px;border-radius:8px;overflow:hidden;background:#000;box-shadow:0 0 0 .5px var(--line);transition:transform .16s var(--ease),box-shadow .16s var(--ease)}
@@ -5469,7 +5480,12 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     if (!rs.length) { map.replaceChildren(); map.style.width = '176px'; return; }
     const L = Math.min(...rs.map((r) => r.left)), T = Math.min(...rs.map((r) => r.top));
     const W = Math.max(...rs.map((r) => r.right)) - L || 1, H = Math.max(...rs.map((r) => r.bottom)) - T || 1;
-    const mh = cfg.swMapH || DEFAULTS.swMapH, mw = Math.round(Math.min(swWin.innerWidth - 36, Math.max(120, mh * W / H)));
+    // v3.89.2: when the map and the two button columns beside it don't fit the window, the buttons
+    // move above and below the map (body.mapnarrow) and the map takes the window's width.
+    const mh = cfg.swMapH || DEFAULTS.swMapH, room = Math.max(120, swWin.innerWidth - 36), want = Math.max(120, mh * W / H);
+    const narrow = room < want + 2 * 150 + 32;
+    try { doc.body.classList.toggle('mapnarrow', narrow); } catch (e) {}
+    const mw = Math.round(Math.min(narrow ? room : room - 2 * 150 - 32, want));
     map.style.width = mw + 'px'; map.style.height = mh + 'px';
     const key = rs.map((r) => [r.left, r.top, r.width, r.height].map(Math.round).join(',')).join(';') + '|' + mw + 'x' + mh;
     if (force || map.dataset.key !== key || map.children.length !== rs.length) {
