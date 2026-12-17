@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.89.0
+// @version      3.89.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.89.0';
+  const SCRIPT_VERSION = '3.89.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -3229,7 +3229,10 @@
 
   // v3.43 ring: measuring tools on an arc above, W/L preset circle below, rarely used tools
   // in "More ▾", and the mouse-button assignment in its own 🖱 menu (left/right per tool).
-  // Picking a tool in the ring always sets the LEFT button.
+  // Picking a tool in the ring sets the LEFT button. v3.89.1 (owner): a RIGHT click on a ring tool that
+  // OnePacs allows on the right button (Stack, Zoom, Mag, W/L, Pan) puts it on the RIGHT button, and
+  // the tool now on the right button carries an orange R, as before v3.43. A right click on any other
+  // ring tool still picks it for the left button.
   const RING_ONE_SHOT = /^(angle|ellipse|roi|rectangle|probe)$/i;
   var oneShot = null;   // { tool, ups, drags }: a ring-picked measuring tool waiting for one measurement
   function oneShotActive() {
@@ -3303,6 +3306,10 @@
       'background:transparent;border:0;padding:0;z-index:2147483647;pointer-events:none;';
     const cx = half, cy = top;                                   // ✕ inside the box
     const curL = COBB.on ? COBB_TOOL.toLowerCase() : rot.on ? ROT_TOOL.toLowerCase() : (readTool(0) || '').toLowerCase();
+    const curR = (readTool(1) || '').toLowerCase();   // v3.89.1
+    const rightOk = (t) => t !== ROT_TOOL && t !== COBB_TOOL && (cfg.rightTools || []).some((r) => r.toLowerCase() === t.toLowerCase());
+    const pick = (label, e) => { closeRadial(); if (e && e.button === 2 && rightOk(label)) selectTool(label, 1); else ringPick(label); };
+    const rBadge = () => { const s = document.createElement('span'); s.textContent = 'R'; s.setAttribute('data-ring-r', '1'); s.style.cssText = 'position:absolute;top:-4px;right:-4px;width:18px;height:18px;border-radius:50%;background:#f0a030;color:#000;font:700 11px/18px system-ui,sans-serif;text-align:center;pointer-events:none;'; return s; };
     const guard = (el) => { for (const t of ['pointerdown', 'mousedown', 'mouseup', 'contextmenu']) el.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'contextmenu') e.preventDefault(); }); el.addEventListener('click', (e) => e.stopPropagation()); };
     const onUp = (el, fn) => el.addEventListener('pointerup', (e) => { e.stopPropagation(); if (e.button !== 0 && e.button !== 2) return; if (e.button === 2) suppressMenuUntil = Date.now() + 600; fn(e); });
     const add = (el) => { guard(el); radialEl.appendChild(el); return el; };
@@ -3314,6 +3321,7 @@
       if (!isMore) b.setAttribute('data-ring-tool', label); else b.setAttribute('data-ring-more', '1');
       const ic = !isMore && cfg.radialIcons ? (label === ROT_TOOL ? rotIcon() : label === COBB_TOOL ? cobbIcon() : renderIcon((cfg.icons || {})[label])) : null;
       const isL = !isMore && label.toLowerCase() === curL;
+      const isR = !isMore && !!curR && label.toLowerCase() === curR;
       if (ic && !isL && cfg.iconTint) ic.style.color = cfg.iconTint;
       if (ic) { b.appendChild(ic); const t = document.createElement('span'); t.textContent = label; t.style.cssText = 'display:block;font-size:9.5px;pointer-events:none;'; b.appendChild(t); }
       else if (isMore) { b.innerHTML = '<span style="display:block;font-size:16px;line-height:12px;pointer-events:none">⋯</span><span style="display:block;font-size:10px;pointer-events:none">More ▾</span>'; }
@@ -3322,13 +3330,15 @@
       b.title = isMore ? more.join(', ') : label === ROT_TOOL ? 'Free rotate: left drag on an image turns it to any angle' : label === COBB_TOOL ? 'Cobb angle: draw a line along each endplate, the angle shows beside them' : (cfg.ringOneShot !== false && RING_ONE_SHOT.test(label) ? label + ' for one measurement, then back to the default tool' : 'Left button: ' + label);
       b.style.cssText = `position:absolute;left:${px - 30}px;top:${py - 30}px;width:60px;height:60px;border-radius:50%;` +
         `pointer-events:auto;cursor:pointer;font:600 11px/1.1 system-ui,sans-serif;padding:2px;overflow:visible;` +
-        `color:${isL ? '#000' : '#eee'};background:${base};border:1px solid #4aa3df;box-shadow:0 2px 8px rgba(0,0,0,.6);`;
+        `color:${isL ? '#000' : '#eee'};background:${base};border:${isR ? '2px solid #f0a030' : '1px solid #4aa3df'};box-shadow:0 2px 8px rgba(0,0,0,.6);`;
+      if (isR) b.appendChild(rBadge());
+      if (!isMore && rightOk(label)) b.title += '\nRight-click: put it on the right mouse button';
       if (isL) { const s = document.createElement('span'); s.textContent = 'L'; s.style.cssText = 'position:absolute;top:-4px;left:-4px;width:18px;height:18px;border-radius:50%;background:#bfe3ff;color:#000;font:700 11px/18px system-ui,sans-serif;text-align:center;pointer-events:none;'; b.appendChild(s); }
       b.onmouseenter = () => { if (!isL) b.style.background = '#2f5f80'; };
       b.onmouseleave = () => { b.style.background = base; };
-      onUp(b, () => {
+      onUp(b, (e) => {
         if (isMore) { if (moreEl) { moreEl.remove(); moreEl = null; } else openMore(px, py); return; }
-        closeRadial(); ringPick(label);
+        pick(label, e);
       });
       add(b);
     };
@@ -3343,9 +3353,10 @@
         it.setAttribute('data-ring-tool', t);
         const isL = t.toLowerCase() === curL;
         it.style.cssText = `display:block;width:100%;text-align:left;padding:5px 12px;margin:0;border:0;cursor:pointer;font:12px system-ui,sans-serif;color:${isL ? '#000' : '#eee'};background:${isL ? '#4aa3df' : 'transparent'};`;
+        if (curR && t.toLowerCase() === curR) { it.style.position = 'relative'; it.style.boxShadow = 'inset 3px 0 0 #f0a030'; const r = rBadge(); r.style.top = '3px'; r.style.right = '6px'; it.appendChild(r); }   // v3.89.1
         it.onmouseenter = () => { if (!isL) it.style.background = '#2f5f80'; };
         it.onmouseleave = () => { it.style.background = isL ? '#4aa3df' : 'transparent'; };
-        guard(it); onUp(it, () => { closeRadial(); ringPick(t); });
+        guard(it); onUp(it, (e) => pick(t, e));
         moreEl.appendChild(it);
       }
       add(moreEl);

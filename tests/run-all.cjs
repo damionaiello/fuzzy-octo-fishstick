@@ -13,7 +13,7 @@ if (!fs.existsSync(script)) { console.error('No script at ' + script); process.e
 // cobb/ prints "  ok   name" / "  FAIL name".
 const GROUPS = [
   { name: 'review', dir: 'review', passRe: /^\s*PASS /gm, failRe: /^\s*FAIL /gm,
-    suites: ['smoke.cjs', 'smoke-viewer.cjs', 't1-compare.cjs', 't2-report-settings.cjs', 't4-viewer.cjs', 't7-geom-popout.cjs', 't12-cleanup.cjs', 't13-settings.cjs', 't14-speed.cjs'],
+    suites: ['smoke.cjs', 'smoke-viewer.cjs', 't1-compare.cjs', 't2-report-settings.cjs', 't4-viewer.cjs', 't7-geom-popout.cjs', 't12-cleanup.cjs', 't13-settings.cjs', 't14-speed.cjs', 't15-ring.cjs'],
     run: (file) => spawnSync(process.execPath, [file, script], OPTS) },
   { name: 'cobb', dir: 'cobb', passRe: /^\s*ok {3}/gm, failRe: /^\s*FAIL /gm,
     suites: ['t-start.js', 't-keys.js', 't-cobb.js', 't-rclick.js', 't-rclick2.js'],
