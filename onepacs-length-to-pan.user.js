@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.79.0
+// @version      3.79.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -1344,12 +1344,42 @@
     try { PAGE.__panRevertCadCheck = () => { const t = cadCheck(); console.log(t); return t; }; } catch (e) {}
   }
 
+  // v3.79.1: browser page translation (Chrome's "Translate this page", or a translate
+  // extension) swaps OnePacs's live text for its own copies. OnePacs then can't replace
+  // its overlay text, so W/L, zoom, slice and image lines pile up across the image, and
+  // tool names stop reading right, so the Left + Right chord can't switch tools.
+  // Mark the viewer "do not translate", and say so if a page got translated anyway.
+  let xlWarned = 0;
+  function pageTranslated() {
+    const h = document.documentElement;
+    if (h.classList.contains('translated-ltr') || h.classList.contains('translated-rtl')) return true;
+    return !!document.querySelector('.imageViewerViewportOverlay font, .imageViewerViewportOverlay [_msttexthash]');
+  }
+  function activateNoTranslate() {
+    try {
+      const h = document.documentElement;
+      h.setAttribute('translate', 'no'); h.classList.add('notranslate');
+      if (document.body) { document.body.setAttribute('translate', 'no'); document.body.classList.add('notranslate'); }
+      if (!document.querySelector('meta[name="google"][content="notranslate"]')) {
+        const m = document.createElement('meta'); m.name = 'google'; m.content = 'notranslate';
+        (document.head || h).appendChild(m);
+      }
+    } catch (e) {}
+    every(3000, 'translate check', () => {
+      if (!pageTranslated() || Date.now() - xlWarned < 60000) return;
+      xlWarned = Date.now();
+      log('page was translated by the browser: overlay text and tool names break');
+      toast('This page was translated by the browser, which breaks OnePacs\u2019s overlay text and the Left + Right chord. Turn translation off (translate icon in the address bar: Show original, Never translate this site), then reload.', 12000);
+    });
+  }
+
   const menu = (name, fn) => { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand(name + frameTag, fn); };
   let active = false;
 
   function activate() {
     if (active) return;
     active = true;
+    activateNoTranslate(); // v3.79.1: page translation breaks OnePacs's overlay text and tool labels
     activateWlSync();      // first, so it sees every press
     activateHalo();        // before the ring and chords, so a near-miss right click goes to the annotation
     activateRotate();      // v3.27: before chords, so a free-rotate drag never reaches OnePacs
@@ -8904,5 +8934,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.79.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.79.1 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
