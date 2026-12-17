@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.80.0
+// @version      3.81.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -313,6 +313,7 @@
   // Reporting window: only the comparison-toggle helper runs there, nothing else.
   if (/^\/web\//i.test(location.pathname) && !onViewerPage()) {
     if (cfg.reportCompare !== false || cfg.reportLinked !== false || cfg.priorImpression !== false) reportBridge();
+    slowMonitor('web');   // v3.81.0: slowdown recorder (read only)
     return;
   }
   const lengthRe = () => new RegExp(cfg.lengthPattern, 'i');
@@ -523,7 +524,7 @@
     const lbl = leftLabelEl();
     if (!lbl) return [];
     const bottom = lbl.getBoundingClientRect().bottom;
-    return toolNameEls().filter((e) => e.getBoundingClientRect().top >= bottom - 2 && shown(e));
+    return toolNameScan().filter((e) => e.getBoundingClientRect().top >= bottom - 2 && shown(e));
   }
   const paletteOpen = () => paletteItems().length >= 3;
   // The right button's row is short (Stack, Zoom, Mag, W/L, Pan); the left one has ~15 tools.
@@ -658,7 +659,16 @@
   // clicks, which drew a second, broken copy of the list on top.
   const DIALOG_SEL = '.modal, .select2-container, .select2-dropdown, [role="dialog"], .x-window';
   const inDialog = (el) => !!(el && el.closest && el.closest(DIALOG_SEL));
+  // v3.81.0: a full-page scan; when the toolbar labels can't be cached (layout change, only one
+  // label showing) it ran every 400 ms and on every chord press. Now at most once per 1.5 s.
+  let toolNameMemo = { t: 0, v: [] };
   function toolNameEls() {
+    if (Date.now() - toolNameMemo.t < 1500) return toolNameMemo.v.filter((e) => e.isConnected);
+    const v = toolNameScan();
+    toolNameMemo = { t: Date.now(), v };
+    return v;
+  }
+  function toolNameScan() {
     const out = [];
     for (const el of document.body.querySelectorAll('*')) {
       if (el.closest('[data-pan-revert-ui]') || inDialog(el)) continue;
@@ -1061,7 +1071,7 @@
     let e = CAD.studies.get(uid);
     if (e && (e.state === 'ok' || e.state === 'loading' || Date.now() - e.t < 15000)) return e;
     e = { state: 'loading', marks: [], sr: 0, t: Date.now(), why: '', tries: [] };
-    CAD.studies.set(uid, e);
+    CAD.studies.set(uid, e); capMap(CAD.studies, 30);
     (async () => {
       try {
         const insts = cadSrInstances(uid);
@@ -1385,6 +1395,7 @@
   function activate() {
     if (active) return;
     active = true;
+    slowMonitor('viewer'); // v3.81.0: slowdown recorder (read only)
     activateNoTranslate(); // v3.79.1: page translation breaks OnePacs's overlay text and tool labels
     activateWlSync();      // first, so it sees every press
     activateHalo();        // before the ring and chords, so a near-miss right click goes to the annotation
@@ -1444,7 +1455,7 @@
   // (minimized / another tab), runs 3x less often in ⚙ Light mode, and records how
   // long each job takes (⚙ "Copy performance check").
   const PERF = { since: Date.now(), t: {} };
-  function perfAdd(name, ms) { const r = PERF.t[name] || (PERF.t[name] = { n: 0, ms: 0, max: 0 }); r.n++; r.ms += ms; if (ms > r.max) r.max = ms; }
+  function perfAdd(name, ms) { const r = PERF.t[name] || (PERF.t[name] = { n: 0, ms: 0, max: 0 }); r.n++; r.ms += ms; if (ms > r.max) r.max = ms; if (slowMonitor.api) slowMonitor.api.add(ms); }
   function every(ms, name, fn, keepPace) {   // keepPace: not slowed by Light mode (v3.23.2)
     let n = 0;
     return setInterval(() => {
@@ -1559,6 +1570,7 @@
       add('Put the windows on their monitors now', async () => { const r = await placeWindows(true, 'settings'); toast('Windows: ' + r + (/no monitor access/.test(r) ? '\nAllow "Window management" for this site in Chrome (lock icon by the address).' : ''), 5000); });
       add('Light mode (less background work): ' + (cfg.lightMode ? 'ON' : 'OFF'), () => { cfg.lightMode = !cfg.lightMode; save(); toggleClassicPanel(); toggleClassicPanel(); });
       add('Copy performance check (for Claude)', copyPerfReport);
+      add('Copy slowdown check (for Claude)', copySlowReport);
       add('Copy the pane date-pill check (for Claude)', copyOverlayDiag);
       add('Pane borders: blue = current, purple = prior: ' + (cfg.paneBorders !== false ? 'ON' : 'OFF'), () => { cfg.paneBorders = cfg.paneBorders === false; save(); try { paneBorderTick(); } catch (e) {} toggleClassicPanel(); toggleClassicPanel(); });
       add('Orange study date on the panes: ' + (cfg.paneDatePill !== false ? 'ON' : 'OFF'), () => { cfg.paneDatePill = cfg.paneDatePill === false; save(); try { paneDateTick(); } catch (e) {} toggleClassicPanel(); toggleClassicPanel(); });
@@ -1912,6 +1924,7 @@
       { h: 'Checks to send to Claude' },
       { label: 'Status', type: 'action', run: () => showStatus() },
       { label: 'Copy performance check', type: 'action', run: () => copyPerfReport() },
+      { label: 'Copy slowdown check (after the computer was slow)', type: 'action', run: () => copySlowReport() },
       { label: 'Copy the pane date-pill check', type: 'action', run: () => copyOverlayDiag() },
       { label: 'Copy the reporting window’s comparison check', type: 'action', run: () => copyReportDiag() },
       { label: 'Old button list (pre-v3.23)', type: 'action', run: () => { togglePanel(); toggleClassicPanel(); } },
@@ -1984,7 +1997,7 @@
       { t: 'Whole script', ids: ['enabled', 'lightMode', 'showToast', 'debug'] },
       { t: 'Timing', d: 'Change these only if clicks or drags are misread.', ids: ['delayMs', 'radialMaxMovePx', 'radialMaxClickMs', 'ringNativeMenuWaitMs', 'chordLeftHoldMs'] },
       { t: 'OnePacs tool row', ids: ['hideToolRow', 'closeDropdown'] },
-      { t: 'Checks to send to Claude', d: 'Each one copies a short report: paste it into the chat.', ids: ['L:Status', 'L:Copy performance check', 'L:Copy the pane date-pill check', 'L:Copy the reporting window’s comparison check', 'L:Old button list (pre-v3.23)'] },
+      { t: 'Checks to send to Claude', d: 'Each one copies a short report: paste it into the chat.', ids: ['L:Status', 'L:Copy performance check', 'L:Copy slowdown check (after the computer was slow)', 'L:Copy the pane date-pill check', 'L:Copy the reporting window’s comparison check', 'L:Old button list (pre-v3.23)'] },
       { t: 'Other settings', d: 'Settings not yet sorted into a page.', other: true, ids: [] },
     ] },
   ];
@@ -4431,9 +4444,11 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     doc.documentElement.dataset.swAttached = SW_TOKEN;
     const st = doc.createElement('style'); st.textContent = SW_CSS; doc.head.appendChild(st);
     // If this viewer page reloads (next study), the window finds the new page by itself.
+    // v3.81.0: the pop-out window outlives the viewer page, so the old "hello" timer is stopped
+    // first (before, every study added one more timer to the pop-out).
     try {
       const s = doc.createElement('script');
-      s.textContent = "setInterval(function(){try{var o=window.opener;if(!o||o.closed){window.close();return;}o.postMessage({onepacsSeriesWindow:'hello',attached:document.documentElement.getAttribute('data-sw-attached')||''},'*');}catch(e){}},1000);";
+      s.textContent = "if(window.__swHello)clearInterval(window.__swHello);window.__swHello=setInterval(function(){try{var o=window.opener;if(!o||o.closed){window.close();return;}o.postMessage({onepacsSeriesWindow:'hello',attached:document.documentElement.getAttribute('data-sw-attached')||''},'*');}catch(e){}},1000);";
       doc.head.appendChild(s);
     } catch (e) {}
     doc.body.innerHTML =
@@ -6468,7 +6483,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       if (!quiet) lastInput = { els: [pane], t: Date.now() };   // linked panes follow only while Link is on
       cs().setViewport(pane, vp);                               // display setting only
       const sk = pfSeriesKey(pane, img);
-      PF.mem.set(img.imageId, { ww: w.ww, wc: w.wc, sk }); PF.series.add(sk); pfHook();   // v3.76/3.77: remembered; every image of this series gets Auto when shown
+      PF.mem.set(img.imageId, { ww: w.ww, wc: w.wc, sk }); capMap(PF.mem, 4000); PF.series.add(sk); capMap(PF.series, 200); pfHook();   // v3.76/3.77: remembered; every image of this series gets Auto when shown
       PF.hold.set(pane, { id: img.imageId, until: Date.now() + 1500, t0: Date.now() });
       if (!quiet && cfg.showToast) toast('Auto W/L  ' + Math.round(w.ww) + ' / ' + Math.round(w.wc), 1000);
       log('Auto W/L ' + w.ww + '/' + w.wc + (quiet ? ' (on open)' : ''));
@@ -6578,7 +6593,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
         let m = PF.mem.get(id);
         if (!m && PF.series.size) {
           const sk = pfSeriesKey(el, img);
-          if (PF.series.has(sk)) { const w = pfAutoWindow(img, !!vp.invert); if (w) { m = { ww: w.ww, wc: w.wc, sk }; PF.mem.set(id, m); } }
+          if (PF.series.has(sk)) { const w = pfAutoWindow(img, !!vp.invert); if (w) { m = { ww: w.ww, wc: w.wc, sk }; PF.mem.set(id, m); capMap(PF.mem, 4000); } }
         }
         if (m) { PF.lastVoi.set(el, { ww: m.ww, wc: m.wc }); PF.hold.set(el, { id, until: Date.now() + 1500, t0: Date.now() }); }
         else { PF.lastVoi.delete(el); PF.hold.delete(el); }
@@ -6745,7 +6760,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       if (!info.stamp) return;
       const key = curInfo.desc + '|' + JSON.stringify(curInfo.stamp) + '>' + info.desc + '|' + JSON.stringify(info.stamp);
       if (cmpSent.has(key)) return;
-      cmpSent.add(key);
+      cmpSent.add(key); capMap(cmpSent, 500);
       const msg = { type: 'prior-viewed', host: location.host, t: Date.now(), current: curInfo, prior: { stamp: info.stamp, desc: info.desc, mod: info.mod } };
       try { if (!cmpBc) cmpBc = new BroadcastChannel(CMP_CHANNEL_()); cmpBc.postMessage(msg); } catch (e) {}
       try {
@@ -6869,7 +6884,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
         if (done) return; done = true;
         try { bc.close(); } catch (e) {}
         IMP.inflight.delete(inf.key);
-        if (r.ok) IMP.cache.set(inf.key, r); else IMP.fail.set(inf.key, { t: Date.now(), r, uid: String(inf.prior.uid || '') });
+        if (r.ok) { IMP.cache.set(inf.key, r); capMap(IMP.cache, 150); } else IMP.fail.set(inf.key, { t: Date.now(), r, uid: String(inf.prior.uid || '') }); capMap(IMP.fail, 150);
         resolve(r);
       };
       const decide = (final) => {
@@ -7396,8 +7411,108 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     }
     p = p || { impression: '', lines: 0 };
     const r = p.impression ? Object.assign({ ok: true, source: 'sr', how: m.how + (f.ds ? '' : ', HTML page') }, p) : { ok: false, why: 'the SR has no report text' + (f.html ? ' (HTML page, ' + f.html.length + ' chars)' : '') };
-    if (key) SR_CACHE.set(key, r);
+    if (key) { SR_CACHE.set(key, r); capMap(SR_CACHE, 150); }
     return r;
+  }
+
+  // ---------------------------------------------------------------------------
+  // v3.81.0: slowdown recorder (read only; nothing on screen).
+  //   The radiologist sees the whole computer crawl now and then. Every OnePacs page with the
+  //   script (viewer and the web/worklist/report pages) keeps a per-minute record of:
+  //   how much of the minute this page's main thread was busy (Chrome long tasks), how late a
+  //   1 s timer fired (the page was waiting: another tab in the same Chrome process, another
+  //   program, or memory swapping), how much of that was this script, and JS memory.
+  //   A minute that is >= 1/3 busy or has a timer late by >= 3 s is saved to a shared list
+  //   (localStorage, last 40), so it can be copied after the slowdown is over:
+  //   ⚙ Checks > "Copy slowdown check", or __panRevertSlow() in the console.
+  //   Pages also say hello on a channel once a minute, so the check counts open OnePacs tabs.
+  // ---------------------------------------------------------------------------
+  function capMap(m, n) {   // Map or Set: drop the oldest entries past n
+    if (!m || m.size <= n) return;
+    let k = m.size - n;
+    for (const key of [...m.keys()]) { m.delete(key); if (--k <= 0) break; }
+  }
+  function slowMonitor(kind) {
+    if (slowMonitor.api) return slowMonitor.api;
+    const KEY = 'onepacs-helper-slow-log', CH = 'onepacs-helper-slow';
+    const me = Math.random().toString(36).slice(2), born = Date.now();
+    const B = [];          // last 30 minutes of this page
+    const peers = new Map();   // other pages: id -> { kind, t, heap }
+    let cur = null, wasHidden = document.hidden, last = performance.now();
+    const ver = () => (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '?';
+    const heapMB = () => { try { const m = performance.memory; return m ? Math.round(m.usedJSHeapSize / 1048576) : 0; } catch (e) { return 0; } };
+    const limitMB = () => { try { const m = performance.memory; return m ? Math.round(m.jsHeapSizeLimit / 1048576) : 0; } catch (e) { return 0; } };
+    function tabs() {
+      const now = Date.now(), c = { viewer: 0, web: 0 };
+      for (const [k, p] of peers) { if (now - p.t > 150e3) peers.delete(k); else c[p.kind] = (c[p.kind] || 0) + 1; }
+      c[kind] = (c[kind] || 0) + 1;
+      return c;
+    }
+    const tabsText = (c) => (c.viewer || 0) + ' viewer, ' + (c.web || 0) + ' worklist/report';
+    function bucket() {
+      const m = Math.floor(Date.now() / 60000);
+      if (!cur || cur.m !== m) {
+        if (cur) closeMinute(cur);
+        cur = { m, lt: 0, ltN: 0, ltMax: 0, lag: 0, js: 0, heap: 0, vis: 0 };
+        B.push(cur); if (B.length > 30) B.shift();
+      }
+      return cur;
+    }
+    function readLog() { try { const l = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+    function closeMinute(b) {
+      if (b.vis < 20) return;                       // page hidden most of that minute: timers are throttled, nothing to judge
+      if (b.lt < 20000 && b.lag < 3000) return;
+      const l = readLog().filter((x) => Date.now() - x.t < 7 * 864e5);
+      l.push({ t: b.m * 60000, kind, ver: ver(), busy: Math.round(b.lt / 600), js: Math.round(b.js), lag: Math.round(b.lag / 100) / 10, freeze: Math.round(b.ltMax / 100) / 10, heap: b.heap, tabs: tabs() });
+      try { localStorage.setItem(KEY, JSON.stringify(l.slice(-40))); } catch (e) {}
+    }
+    try {
+      new PerformanceObserver((list) => { const b = bucket(); for (const e of list.getEntries()) { b.lt += e.duration; b.ltN++; if (e.duration > b.ltMax) b.ltMax = e.duration; } }).observe({ type: 'longtask', buffered: false });
+    } catch (e) {}
+    setInterval(() => {
+      const now = performance.now(), late = now - last - 1000; last = now;
+      const b = bucket(), hid = document.hidden;
+      if (!hid && !wasHidden) { b.vis++; if (late > b.lag) b.lag = late; }   // hidden pages are throttled on purpose: not counted
+      wasHidden = hid;
+      const h = heapMB(); if (h > b.heap) b.heap = h;
+    }, 1000);
+    let bc = null;
+    try {
+      bc = new BroadcastChannel(CH);
+      bc.onmessage = (e) => { const d = e.data; if (d && d.type === 'hello' && d.id !== me) peers.set(d.id, { kind: d.kind, t: Date.now() }); else if (d && d.type === 'bye') peers.delete(d.id); };
+      const hello = () => { try { bc.postMessage({ type: 'hello', id: me, kind }); } catch (e) {} };
+      hello(); setInterval(hello, 60000);
+      window.addEventListener('pagehide', () => { try { bc.postMessage({ type: 'bye', id: me }); } catch (e) {} });
+    } catch (e) {}
+    const hm = (t) => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+    const day = (t) => { const d = new Date(t); return (d.getMonth() + 1) + '/' + d.getDate(); };
+    function verdict(x) {
+      const busy = x.busy, js = x.js / 600;           // both in % of the minute
+      if (busy >= 33 && js >= busy * 0.25) return 'SCRIPT busy (' + Math.round(js) + '% of the minute)';
+      if (busy >= 33) return 'OnePacs busy in this page (script only ' + Math.round(js) + '%)';
+      if (x.lag >= 3) return 'page was WAITING (another OnePacs tab in the same Chrome process, another program, or memory/disk)';
+      return 'mild';
+    }
+    function text() {
+      bucket();
+      const L = ['Slowdown check v' + ver() + ', ' + (kind === 'viewer' ? 'viewer' : 'worklist/report') + ' page, open ' + Math.round((Date.now() - born) / 60000) + ' min, now ' + day(Date.now()) + ' ' + hm(Date.now()),
+        'OnePacs pages with the script open now: ' + tabsText(tabs()) + '. JS memory (shared by OnePacs tabs in one Chrome process): ' + heapMB() + ' MB of ' + limitMB() + ' MB',
+        'This page, last 10 minutes (time: busy %, longest freeze s, timer late s, script ms, memory MB):'];
+      for (const b of B.slice(-10)) L.push('  ' + hm(b.m * 60000) + ': ' + Math.round(b.lt / 600) + '%, ' + (b.ltMax / 1000).toFixed(1) + ', ' + (b.lag / 1000).toFixed(1) + ', ' + Math.round(b.js) + ', ' + b.heap + (b.vis < 20 ? ' (hidden)' : ''));
+      const l = readLog();
+      L.push('Slow minutes saved (all OnePacs pages, last 7 days, newest last): ' + (l.length ? '' : 'none'));
+      for (const x of l.slice(-20)) L.push('  ' + day(x.t) + ' ' + hm(x.t) + ' ' + (x.kind === 'viewer' ? 'viewer' : 'worklist/report') + ' v' + x.ver + ': busy ' + x.busy + '%, freeze ' + x.freeze + ' s, late ' + x.lag + ' s, script ' + x.js + ' ms, ' + x.heap + ' MB, tabs ' + tabsText(x.tabs || {}) + ' -> ' + verdict(x));
+      L.push('How to read: "SCRIPT busy" = this script; "OnePacs busy" = OnePacs\u2019s own work in that page (image decoding etc.); "WAITING" = that page was idle but late, so the time went elsewhere (check Chrome Task Manager, Shift+Esc).');
+      return L.join('\n');
+    }
+    try { (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window).__panRevertSlow = () => { const t = text(); console.log(t); return t; }; } catch (e) {}
+    slowMonitor.api = { add(ms) { bucket().js += ms; }, text };
+    return slowMonitor.api;
+  }
+  function copySlowReport() {
+    const t = slowMonitor.api ? slowMonitor.api.text() : 'slowdown recorder not running on this page';
+    try { navigator.clipboard.writeText(t).then(() => toast('Slowdown check copied. Paste it to Claude.', 2500), () => prompt('Copy this:', t)); } catch (e) { prompt('Copy this:', t); }
+    console.log('[Pan-revert] ' + t);
   }
 
   // ---- Report side: tick the matching comparison toggle --------------------
@@ -7408,7 +7523,24 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     const say = (m) => console.log('[Pan-revert] comparison: ' + m);
     const TIP = /comparing the current study/i;
     const tipOf = (el) => ['data-qtip', 'title', 'data-original-title', 'oldtitle', 'aria-label', 'data-tooltip', 'data-title', 'data-tip', 'data-content', 'tooltip'].map((a) => el.getAttribute && el.getAttribute(a)).find((v) => v && TIP.test(v));
+    // v3.81.0: rows() read every text cell of the page. It ran once per waiting message every
+    // 1.5 s, and each hashchange (every OnePacs page change in this tab) added the last 2 hours
+    // of viewed priors again, so on a big worklist page the waiting list could grow to hundreds
+    // of full-page scans per tick. Now: one scan per second at most, only where Study History
+    // can be (report page, its grid, or a current-study row), and no duplicate waiting messages.
+    let rowsMemo = { t: 0, v: [] };
     function rows() {
+      if (Date.now() - rowsMemo.t < 1000 && rowsMemo.v.every((r) => r.row.isConnected)) return rowsMemo.v;
+      const v = studyHistoryHere() ? rowsScan() : [];
+      rowsMemo = { t: Date.now(), v };
+      return v;
+    }
+    function studyHistoryHere() {
+      if (/report/i.test(location.hash)) return true;
+      if (document.querySelector('.op-current-study')) return true;
+      try { const X = RPAGE.Ext; return !!(X && X.ComponentQuery && X.ComponentQuery.query('priorsgrid').length); } catch (e) { return false; }
+    }
+    function rowsScan() {
       const out = [];
       for (const el of document.querySelectorAll('td, div, span')) {
         if (el.children.length > 2) continue;
@@ -7566,6 +7698,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
         rows: rs.slice(0, 6).map((r) => { const tg = findToggle(r.row); return { stamp: r.stamp, text: r.text.slice(0, 60), toggle: tg ? tg.outerHTML.slice(0, 400) : null, on: tg ? isOn(tg) : null, html: r.row.outerHTML.replace(/\s+/g, ' ').slice(0, 900) }; }),
         recentFromViewer: (() => { try { return JSON.parse(localStorage.getItem(CMP_STORE_()) || '[]').slice(-3).map((m) => ({ current: m.current, prior: m.prior, ageMin: Math.round((Date.now() - m.t) / 60000) })); } catch (e) { return 'unreadable'; } })(),
         pending: pending.map((p) => ({ prior: p.msg.prior, last: p.last })),
+        slowdown: slowMonitor.api ? slowMonitor.api.text().split('\n') : null,   // v3.81.0
         linked: (() => { try { const x = linkedRows(); return { info: lnkInfo, rows: [...x.cur, ...x.marked].map((r) => ({ stamp: r.stamp, text: r.text.slice(0, 50) })), currentRowHtml: x.cur[0] ? x.cur[0].row.outerHTML.replace(/\s+/g, ' ').slice(0, 900) : null, linkedRowHtml: x.marked[0] ? x.marked[0].row.outerHTML.replace(/\s+/g, ' ').slice(0, 900) : null, plainRowHtml: (() => { const p = x.rs.find((r) => !x.cur.includes(r) && !x.marked.includes(r)); return p ? p.row.outerHTML.replace(/\s+/g, ' ').slice(0, 900) : null; })() }; } catch (e) { return 'err ' + e.message; } })(),
       }, null, 1);
     }
@@ -7635,7 +7768,9 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       try { if (rec && rec.get('hasAddenda') === true) p.addendum = true; } catch (e) {}
       return Object.assign({ ok: true, url: location.origin + url }, p);
     }
-    const take = (msg) => { if (msg && msg.type === 'prior-viewed') { pending.push({ msg, t0: Date.now() }); run(); } };
+    const msgKey = (m) => { try { return m.t + '|' + JSON.stringify(m.prior || '') + '|' + JSON.stringify(m.current || ''); } catch (e) { return String(m.t); } };
+    const queue = (msg) => { const k = msgKey(msg); if (pending.some((p) => p.k === k)) return false; pending.push({ msg, k, t0: Date.now() }); if (pending.length > 60) pending.splice(0, pending.length - 60); return true; };
+    const take = (msg) => { if (msg && msg.type === 'prior-viewed' && queue(msg)) run(); };
     try {
       const bc = new BroadcastChannel(CMP_CHANNEL_());
       bc.onmessage = (e) => {
@@ -7654,10 +7789,10 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     } catch (e) {}
     window.addEventListener('storage', (e) => { if (e.key !== CMP_STORE_() || !e.newValue) return; try { const l = JSON.parse(e.newValue); take(l[l.length - 1]); } catch (er) {} });
     // A report opened after the prior was viewed: use the recent list.
-    const loadRecent = () => { try { JSON.parse(localStorage.getItem(CMP_STORE_()) || '[]').filter((m) => Date.now() - m.t < 2 * 3600e3).forEach((m) => pending.push({ msg: m, t0: Date.now() })); } catch (e) {} };
+    const loadRecent = () => { try { JSON.parse(localStorage.getItem(CMP_STORE_()) || '[]').filter((m) => Date.now() - m.t < 2 * 3600e3).forEach((m) => queue(m)); } catch (e) {} };
     loadRecent();
     window.addEventListener('hashchange', () => { loadRecent(); });
-    setInterval(() => { if (!document.hidden) { run(); try { linkedTick(); } catch (e) {} } }, 1500);
+    setInterval(() => { if (!document.hidden) { const t0 = performance.now(); run(); try { linkedTick(); } catch (e) {} if (slowMonitor.api) slowMonitor.api.add(performance.now() - t0); } }, 1500);
     try { RPAGE.__panRevertCompareDiag = diag; } catch (e) {}
     badge();
     console.log('[Pan-revert] reporting window: comparison toggle helper ' + (cfg.reportCompare === false ? 'OFF' : 'ON') + ' (nothing else runs here)');
@@ -7698,7 +7833,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   //      even with the side list closed or the pop-out shut,
   //   3. comparing the pane's date with the current study's date.
   let priorMemo = { t: 0, f: null, curDate: '', curUid: '' };
-  const paneKindWhy = new Map();
+  const paneKindWhy = new WeakMap();   // v3.81.0: weak, so old panes can be freed
   const MONTHS3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   function refreshPriorMemo() {
     if (Date.now() - priorMemo.t <= 2000) return;
@@ -8998,5 +9133,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.80.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.81.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
