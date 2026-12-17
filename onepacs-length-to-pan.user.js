@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.81.3
+// @version      3.82.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -177,6 +177,7 @@
     wheelSeriesMod: 'shift',    // v3.69: hold this key + wheel to step series on ANY pane (stacks too): 'shift' | 'alt' | 'off'
     paneDatePill: true,         // orange pill on the study date in each viewer pane's overlay
     swDragToViewer: true,       // v3.73: drag a thumbnail out of the series window onto a viewer pane
+    swPaneDrag: 'swap',         // v3.82: drag one map pane onto another: 'swap' (the two trade places), 'copy' (both show it) or 'off'
     swRaise: true,              // clicking in the viewer brings the series window to the front (focus stays in the viewer)
     reportCompare: true,        // viewing a prior switches on its comparison toggle in the reporting window (only that)
     swAsideW: 260,              // pop-out: width of the study list (drag the divider)
@@ -1906,6 +1907,7 @@
       { k: 'swButton', label: '⧉ button on the Series button', type: 'bool', apply: () => { try { swBadgeUpdate(); } catch (e) {} } },
       { k: 'swHideInViewer', label: 'Hide the viewer’s side list while the window is open', type: 'bool', when: 'next window open' },
       { k: 'swRaise', label: 'Clicking an image brings the window to the front', type: 'bool', help: 'Only clicks on an image, so toolbar menus aren\u2019t interrupted.' },
+      { k: 'swPaneDrag', label: 'Drag one map pane onto another', type: 'select', opts: [['swap', 'Swap the two panes'], ['copy', 'Copy (both panes show it)'], ['off', 'Off']], help: 'Drag a pane in the map at the top of the series window onto another pane. Swap: the two series trade places, keeping slice, zoom and W/L. Copy: the target shows the same series and the source keeps it. Hold Shift as you let go to do the other one.' },
       { k: 'swDragToViewer', label: 'Drag thumbnails out of the window onto viewer panes', type: 'bool', help: 'Hold the button and drag a thumbnail across into the viewer; the pane under the pointer lights up. The map still works too.' },
       { h: 'Study list and thumbnails' },
       { k: 'swMaxStudies', label: 'Studies shown side by side (most)', type: 'num', min: 1, max: 10, step: 1, unit: '', apply: swRefresh },
@@ -2001,7 +2003,7 @@
       { t: 'Order of the series', d: 'Line up the same views across studies.', ids: ['swAlign', 'swGroupOrder', 'L:Learned view order'] },
       { t: 'Thumbnails', d: 'The number in each thumbnail\u2019s corner.', ids: ['swThumbNum'] },
       { t: 'Dates', ids: ['swDateStyle', 'swListDate', 'swDayBracket'] },
-      { t: 'Pane map and sizes', ids: ['swShowSelected', 'swMapH', 'swAsideW'] },
+      { t: 'Pane map and sizes', ids: ['swPaneDrag', 'swShowSelected', 'swMapH', 'swAsideW'] },
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
       { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
@@ -4261,6 +4263,7 @@ header{position:relative;display:flex;flex-direction:column;gap:10px;padding:10p
 .showsel .cell.sel{box-shadow:0 0 0 2px #fff,0 0 12px 2px rgba(255,255,255,.45);z-index:1}
 .showsel .cell.sel .edge{box-shadow:inset 0 0 0 3px var(--c)}
 .showsel .cell.sel .num{background:#fff;color:#000;font-weight:700}
+.cell.dragsrc{opacity:.45}
 .cell.hover{transform:scale(1.045);box-shadow:inset 0 0 0 2px var(--blue),0 0 0 4px rgba(10,132,255,.35);z-index:2}
 .cell.loading::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.14) 50%,transparent 70%);background-size:220% 100%;animation:sheen 0.9s linear infinite}
 .cell.done::before{content:"✓";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:28px;color:#fff;background:rgba(10,132,255,.35);animation:pop .7s var(--spring) forwards;z-index:3}
@@ -4965,7 +4968,8 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
         const d = el(doc, 'div', 'cell', '<canvas></canvas><div class="edge"></div><div class="num"></div><div class="lbl"></div>');
         d.dataset.i = i;
         d.style.cssText = `left:${(r.left - L) / W * mw + g / 2}px;top:${(r.top - T) / H * mh + g / 2}px;width:${r.width / W * mw - g}px;height:${r.height / H * mh - g}px;`;
-        d.addEventListener('click', () => { swSelectPane(+d.dataset.i); });
+        d.addEventListener('click', () => { if (d._dragged) { d._dragged = false; return; } swSelectPane(+d.dataset.i); });
+        d.addEventListener('pointerdown', (e) => swCellDown(e, d));
         return d;
       }));
     }
@@ -5002,7 +5006,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     const doc = swDoc(); const h = doc && doc.getElementById('hs');
     if (!h) return;
     const panes = swPanes();
-    const txt = panes.length ? 'Drag a series onto a pane (here or straight into the viewer), or click to load into <b>pane ' + (swActiveIndex(panes) + 1) + '</b>' : 'Waiting for the viewer…';
+    const txt = panes.length ? 'Drag a series onto a pane (here or straight into the viewer)' + (cfg.swPaneDrag === 'off' ? '' : ', or a pane onto another pane') + ', or click to load into <b>pane ' + (swActiveIndex(panes) + 1) + '</b>' : 'Waiting for the viewer…';
     if (h.innerHTML !== txt) h.innerHTML = txt;
   }
   function swToast(msg) {
@@ -5798,6 +5802,117 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     doc.addEventListener('pointermove', move, true);
     doc.addEventListener('pointerup', up, true);
   }
+
+  // --- v3.82: drag one map pane onto another --------------------------------
+  // Swap (default): the two panes trade series, each keeping its slice, zoom and W/L.
+  // Copy: the target shows the source's series too. Shift on release does the other.
+  // Dropping a map pane straight onto a viewer pane works the same way.
+  function swCellDown(e, d) {
+    if (e.button !== 0 || cfg.swPaneDrag === 'off' || swDrag) return;
+    const doc = d.ownerDocument, from = +d.dataset.i;
+    if (d.classList.contains('empty')) return;
+    try { d.setPointerCapture(e.pointerId); } catch (er) {}
+    const st = { x: e.clientX, y: e.clientY, on: false, ghost: null, over: null, vw: -1 };
+    const label = (d.querySelector('.lbl') || {}).textContent || ('pane ' + (from + 1));
+    const clearHover = () => { for (const x of doc.querySelectorAll('#map .cell.hover')) x.classList.remove('hover'); };
+    const move = (ev) => {
+      if (!st.on && Math.hypot(ev.clientX - st.x, ev.clientY - st.y) > 5) {
+        st.on = true; d._dragged = true;
+        d.classList.add('dragsrc');
+        const g = el(doc, 'div', null); g.id = 'ghost';
+        const src = d.querySelector('canvas');
+        if (src) { const c = doc.createElement('canvas'); c.width = src.width; c.height = src.height; try { c.getContext('2d').drawImage(src, 0, 0); } catch (er) {} g.appendChild(c); }
+        doc.body.appendChild(g); st.ghost = g;
+        doc.body.style.cursor = 'grabbing';
+      }
+      if (!st.on) return;
+      st.ghost.style.transform = `translate(${ev.clientX + 10}px,${ev.clientY + 10}px) scale(.6) rotate(-1.5deg)`;
+      const W = doc.defaultView;
+      const outside = ev.clientX < 0 || ev.clientY < 0 || ev.clientX > W.innerWidth || ev.clientY > W.innerHeight;
+      let to = -1;
+      if (outside) {
+        const vi = cfg.swDragToViewer !== false ? vwPaneAt(vwPoint(ev.screenX, ev.screenY)) : -1;
+        if (vi !== st.vw) { st.vw = vi; if (vi >= 0 && vi !== from) vwShow(vi, label + '  \u2192  pane ' + (vi + 1)); else vwHide(); }
+        to = vi;
+      } else {
+        if (st.vw !== -1) { st.vw = -1; vwHide(); }
+        const hit = doc.elementFromPoint(ev.clientX, ev.clientY);
+        const cell = hit && hit.closest && hit.closest('#map .cell');
+        to = cell ? +cell.dataset.i : -1;
+      }
+      const c = to >= 0 && to !== from ? doc.querySelector('#map .cell[data-i="' + to + '"]') : null;
+      if (c !== st.over) { clearHover(); if (c) c.classList.add('hover'); st.over = c; }
+    };
+    const up = async (ev) => {
+      doc.removeEventListener('pointermove', move, true);
+      doc.removeEventListener('pointerup', up, true);
+      try { d.releasePointerCapture(ev.pointerId); } catch (er) {}
+      if (!st.on) return;                                     // a plain click: the click handler selects the pane
+      doc.body.style.cursor = '';
+      d.classList.remove('dragsrc');
+      setTimeout(() => { d._dragged = false; }, 0);
+      const to = st.over ? +st.over.dataset.i : -1;
+      clearHover();
+      const g = st.ghost;
+      if (to >= 0 && to !== from) {
+        if (st.vw >= 0) vwHide(true); else vwHide();
+        const r = st.over.getBoundingClientRect();
+        g.style.transition = 'transform .24s cubic-bezier(.2,.8,.2,1), opacity .24s';
+        g.style.transform = `translate(${r.left + r.width / 2 - 16}px,${r.top + r.height / 2 - 12}px) scale(.25)`;
+        g.style.opacity = '0';
+        setTimeout(() => g.remove(), 260);
+        const mode = (cfg.swPaneDrag === 'copy') !== !!ev.shiftKey ? 'copy' : 'swap';
+        swPaneMove(from, to, mode);
+      } else {
+        vwHide();
+        const r = d.getBoundingClientRect();
+        g.style.transition = 'transform .28s cubic-bezier(.2,.9,.25,1.1), opacity .28s';
+        g.style.transform = `translate(${r.left}px,${r.top}px) scale(.5)`;
+        g.style.opacity = '0';
+        setTimeout(() => g.remove(), 300);
+      }
+    };
+    doc.addEventListener('pointermove', move, true);
+    doc.addEventListener('pointerup', up, true);
+  }
+  // Move pane `from`'s series into pane `to` (swap or copy), keeping slice, zoom and W/L.
+  async function swPaneMove(from, to, mode) {
+    if (swBusy || from === to) return false;
+    const doc = swDoc();
+    const cells = [to, mode === 'swap' ? from : -1].map((i) => doc && doc.querySelector('#map .cell[data-i="' + i + '"]')).filter(Boolean);
+    const snap = layoutSnapshot();
+    const plan = [];
+    let how = '';
+    swBusy = true;
+    cells.forEach((c) => c.classList.add('loading'));
+    try {
+      if (snap[from]) {
+        // OnePacs's own pane loader: hand each pane the other's display set.
+        plan[to] = snap[from];
+        if (mode === 'swap' && snap[to]) plan[from] = snap[to];
+        await layoutRestore(plan, Math.max(from, to) + 1);
+        how = 'OHIF';
+      } else {
+        // No OHIF record: load the matching thumbnail from the side list.
+        const panes = swPanes();
+        const find = (i) => {
+          const ids = paneIds(panes[i], i);
+          for (const s of swStudies() || []) for (const x of s.series) if (entryIds(x).some((v) => ids.series.includes(v))) return x;
+          return null;
+        };
+        const a = find(from), b = mode === 'swap' ? find(to) : null;
+        if (a && await swLoad(a.entry, to)) how = 'list';
+        if (how && b) await swLoad(b.entry, from);
+      }
+    } catch (e) { log('pane move failed: ' + e.message); how = ''; }
+    finally { swBusy = false; }
+    cells.forEach((c) => { c.classList.remove('loading'); const k = how ? 'done' : 'fail'; c.classList.add(k); setTimeout(() => c.classList.remove(k), 700); });
+    log('pane ' + (from + 1) + ' -> pane ' + (to + 1) + ' (' + mode + ') via ' + (how || 'NOTHING'));
+    swToast(how ? (mode === 'swap' ? 'Swapped panes ' + (from + 1) + ' and ' + (to + 1) : 'Pane ' + (from + 1) + ' copied to pane ' + (to + 1)) : 'Could not move that pane.');
+    setTimeout(() => swMapRender(true), 250); setTimeout(() => swMapRender(true), 900);
+    return !!how;
+  }
+  try { PAGE.__panRevertPaneMove = (a, b, mode) => swPaneMove(a - 1, b - 1, mode === 'copy' ? 'copy' : 'swap'); } catch (e) {}
 
   async function swLoadUi(series, idx) {
     if (!series || swBusy) return;
@@ -9154,5 +9269,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.81.3 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.82.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
