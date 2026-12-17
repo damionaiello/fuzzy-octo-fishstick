@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.81.2
+// @version      3.81.3
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -7993,7 +7993,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
         own = document.createElement('div');
         own.title = 'Study date';
         own.setAttribute('data-pan-revert-ui', '1');
-        own.style.cssText = UI_BASE + 'position:absolute;z-index:auto;pointer-events:none;font:700 13.8px/20.7px system-ui,sans-serif;padding:0 8px;border-radius:6px;border:0;' +
+        own.style.cssText = UI_BASE + 'position:fixed;z-index:900;pointer-events:none;font:700 13.8px/20.7px system-ui,sans-serif;padding:0 8px;border-radius:6px;border:0;' +
           '';
         ownPills.set(pane, own);
       }
@@ -8007,17 +8007,13 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
         else { own.style.fontSize = '13.8px'; own.style.lineHeight = '20.7px'; own.style.background = pillFill(); own.style.boxShadow = 'inset 0 0 0 2.5px ' + (cfg.colorPillLine || '#ff9f0a'); own.style.color = cfg.colorPillText || '#fff'; own.style.fontWeight = '700'; own.style.textShadow = 'none'; own.style.padding = '0 8px'; }
       }
       const r = pane.getBoundingClientRect();
-      // v3.81.2: the date lives INSIDE the pane's own overlay layer (like the age, which is
-      // OnePacs's own text), so OnePacs's menus and dialogs cover it. It used to sit in the
-      // page's top layer, above everything. Placed relative to that layer.
-      let host = null;
-      for (let h = pane.parentElement, k = 0; h && k < 4 && !host; h = h.parentElement, k++) host = h.querySelector(':scope > .imageViewerViewportOverlay') || null;
-      if (!host) { host = pane.parentElement; if (host && getComputedStyle(host).position === 'static') host.style.position = 'relative'; }
-      if (own.parentElement !== host) { try { if (own.matches(':popover-open')) own.hidePopover(); } catch (e) {} own.removeAttribute('popover'); host.appendChild(own); }
-      const hr = host.getBoundingClientRect();
-      own.style.right = Math.round(hr.right - r.right + 8) + 'px';
+      // v3.81.3: an ordinary page element (not the top layer, which floated over OnePacs's
+      // dialogs; v3.81.2's spot inside the pane overlay wasn't shown on the real viewer).
+      // z-index 900: above the panes, below OnePacs's menus (1000) and dialogs (1050).
+      if (own.parentElement !== document.body) { try { if (own.matches(':popover-open')) own.hidePopover(); } catch (e) {} own.removeAttribute('popover'); document.body.appendChild(own); }
+      own.style.right = Math.round(innerWidth - r.right + 8) + 'px';
       own.style.left = 'auto';
-      own.style.top = Math.round(r.top - hr.top + 6) + 'px';
+      own.style.top = Math.round(r.top + 6) + 'px';
       shiftOverlay(pane, r, r.top + 6 + (own.offsetHeight || 21) + 3);   // v3.21.0: push the top-right text below the pill
     }
     for (const [p, t] of ownPills) if (!panes.includes(p)) { t.remove(); ownPills.delete(p); unshiftOverlays(p); }
@@ -9158,5 +9154,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.81.2 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.81.3 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
