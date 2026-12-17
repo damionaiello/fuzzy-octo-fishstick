@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.83.0
+// @version      3.83.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -188,7 +188,7 @@
     swListDate: 'soft',         // v3.46: left-list dates: 'soft' (amber text, chosen Dec 16), 'text' (bold orange), 'rect' (orange box, no outline), 'pill'
     colorListDate: '#e0a050',   // v3.46: color of the left-list dates (amber)
     swPriorRows: 'pane',        // v3.46: prior rows in the list: 'pane' (soft purple while hung in a viewer pane, other ticked rows gray; chosen Dec 16), 'checked', 'off'
-    colorTicked: '#b9a6e6',     // v3.83: ticked prior not in a pane: faint lavender check + row (was gray; Damion's pick Dec 17)
+    colorTicked: '#b9a6e6',     // v3.83: ticked prior not in a pane: faint lavender check + row (was gray; owner's pick Dec 17)
     colorPriorRow: '#bf5af2',   // v3.46: that purple (same as the prior pane frame)
     swOpenedLinked: false,      // v3.49.0: (was swLinkedAuto, on in v3.46-3.48) guess links from the studies OHIF opened together. OFF: it marked every same-time study as linked. The reporting window's studyLinkStatus is the source now.
     ageHighlight: true,         // v3.46: patient age in OnePacs's own overlay text: bold, red, a bit larger
@@ -9291,5 +9291,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.83.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.83.1 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
