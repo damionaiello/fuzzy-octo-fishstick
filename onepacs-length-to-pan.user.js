@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.82.0
+// @version      3.82.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -7797,8 +7797,11 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     let lnkBc = null;
     let lastNote = 'waiting for a prior to be viewed';
     function run() {
-      pending = pending.filter((p) => Date.now() - p.t0 < 600e3);
-      pending = pending.filter((p) => { const r = apply(p.msg); p.last = r; if (r !== 'this report is for another study') lastNote = r === 'done' ? lastNote : r; return r !== 'done' && r !== 'off' && r !== 'this report is for another study'; });
+      // v3.82.1: a prior viewed while this window still shows another case's Study History is
+      // kept (20 min) instead of dropped. Before, opening the right report a moment later could
+      // miss it: the first check after the page change still saw the previous case's rows.
+      pending = pending.filter((p) => Date.now() - p.t0 < 1200e3);
+      pending = pending.filter((p) => { const r = apply(p.msg); p.last = r; if (r !== 'this report is for another study') lastNote = r === 'done' ? lastNote : r; return r !== 'done' && r !== 'off'; });
       badge();
     }
     // Small status chip (bottom-left): shows the helper is running here and what it
@@ -7923,7 +7926,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     // A report opened after the prior was viewed: use the recent list.
     const loadRecent = () => { try { JSON.parse(localStorage.getItem(CMP_STORE_()) || '[]').filter((m) => Date.now() - m.t < 2 * 3600e3).forEach((m) => queue(m)); } catch (e) {} };
     loadRecent();
-    window.addEventListener('hashchange', () => { loadRecent(); });
+    window.addEventListener('hashchange', () => { rowsMemo.t = 0; loadRecent(); });   // v3.82.1: re-read the rows after a page change
     setInterval(() => { if (!document.hidden) { const t0 = performance.now(); run(); try { linkedTick(); } catch (e) {} if (slowMonitor.api) slowMonitor.api.add(performance.now() - t0); } }, 1500);
     try { RPAGE.__panRevertCompareDiag = diag; } catch (e) {}
     badge();
@@ -9269,5 +9272,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.82.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.82.1 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
