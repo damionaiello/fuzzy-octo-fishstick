@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.86.0
+// @version      3.87.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -38,6 +38,13 @@
 // window was left. A slowdown recorder (numbers only) also runs there. Its clicks and
 // keys are page events inside those browser windows, not system-wide keystrokes, so
 // they cannot reach another application.
+//
+// v3.87.0: ONE thing is saved into OnePacs itself, and only when the user asks for it. When
+// the user changes the key of an OnePacs function in this script's settings (Keyboard page), the
+// script saves the user's OnePacs shortcut list with the viewer's own save, the same one the
+// Save button in OnePacs Preferences > Keyboard Shortcuts uses. It never does so by itself.
+// The Cobb angle lines (v3.87.0) are drawn in the viewer window only: they are not saved to the
+// study and are gone when the window closes.
 //
 // Nothing is sent to any other site, and no images are stored. The script only reads
 // from the OnePacs site the page came from (a prior's report page for the impression
@@ -99,7 +106,7 @@
     // Right-click radial tool menu (right click without dragging on an image).
     radialMenu: true,
     radialIcons: true,          // show the WebViewer's own tool icons in the ring
-    radialTools: ['Stack', 'Length', 'Angle', 'Ellipse', 'ROI', 'Rotate'],   // v3.70: Stack back on the ring (the radiologist)
+    radialTools: ['Stack', 'Length', 'Angle', 'Cobb', 'Ellipse', 'ROI', 'Rotate'],   // v3.70: Stack back on the ring (the radiologist)
    // v3.43: measuring tools + Free rotate (mouse buttons have their own 🖱 menu)
     radialMore: ['Freehand', 'Polygon', 'Rectangle', 'Crosshairs', 'Probe'],   // v3.43: the ring's "More ▾" list
     ringOneShot: true,          // v3.43: Angle/Ellipse/ROI/Rectangle/Probe from the ring = one measurement, then back to the default tool
@@ -158,6 +165,14 @@
     rotateSnapDeg: 15,          // Shift while rotating = steps of this many degrees
     rotateMagnet: true,         // sticks to 0/90/180/270 when within 3 degrees
     rotateDblReset: true,       // double-click an image while rotating = back to 0 degrees
+    // v3.87 Cobb angle: the ring's "Cobb" (or its key) lets a left drag draw lines on an image; two lines show the angle between them.
+    cobbTool: true,
+    cobbKey: { key: 'c', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false },   // C is Cine in OnePacs's default list: OnePacs keeps the key until the user chooses (⚙ > Keyboard)
+    cobbAfter: 'chain',         // 'chain' = the tool stays on, every further line is measured against the one before; 'default' = one measurement, then the usual tool
+    cobbLook: 'perp',           // 'perp' = classic perpendiculars, 'link' = dashed link between the lines, 'none' = the two lines only
+    colorCobb: '#4dd2ff',
+    // v3.87 the user's own OnePacs shortcut list is read from the viewer, and the two lists are kept in step (see "OnePacs's own keyboard shortcuts").
+    opKeysSync: true,
     invertZoom: false,          // reverse Zoom drag direction (up = zoom out instead of in)
     flipSeries: {},             // study + plane whose scrolling is reversed, from the ring's "⇅ Flip scroll"
     // Right clicks this close (screen px) to an annotation go to it, so OnePacs's
@@ -272,7 +287,7 @@
   // e.g. the ring went back to the default list once more), and a backup made by an older
   // version gets the moves that are newer than it when it is imported. A NEW one-time flag goes
   // in this list, with the version that made the move.
-  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70' };
+  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87' };
   const MIGRATION_FLAGS = Object.keys(MIGRATIONS);
   const verLt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; } return false; };
   function migrateCfg() {
@@ -310,9 +325,11 @@
   if (!cfg.ring343) { cfg.radialTools = DEFAULTS.radialTools.slice(); cfg.radialMore = DEFAULTS.radialMore.slice(); cfg.ring343 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   // v3.70.0: Stack back on the ring (first on the arc), once; it can be unticked in ⚙.
   if (!cfg.ring370) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Stack')) rt.unshift('Stack'); cfg.radialTools = rt; cfg.radialMore = (Array.isArray(cfg.radialMore) ? cfg.radialMore : DEFAULTS.radialMore).filter((t) => t !== 'Stack'); cfg.ring370 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  // v3.87: put the new Cobb tool in a saved ring once (right after Angle); it can be unticked in ⚙.
+  if (!cfg.cobbRing387) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Cobb') && !(Array.isArray(cfg.radialMore) && cfg.radialMore.includes('Cobb'))) { const i = rt.indexOf('Angle'); rt.splice(i >= 0 ? i + 1 : rt.length, 0, 'Cobb'); } cfg.radialTools = rt; cfg.cobbRing387 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   }
   migrateCfg();
-  const RING_TOOLS_ALL = ['Length', 'Angle', 'Ellipse', 'ROI', 'Rotate', 'Arrow', 'Freehand', 'Polygon', 'Rectangle', 'Crosshairs', 'Probe', 'Stack', 'Zoom', 'Mag', 'W/L', 'Pan'];
+  const RING_TOOLS_ALL = ['Length', 'Angle', 'Cobb', 'Ellipse', 'ROI', 'Rotate', 'Arrow', 'Freehand', 'Polygon', 'Rectangle', 'Crosshairs', 'Probe', 'Stack', 'Zoom', 'Mag', 'W/L', 'Pan'];
   const save = () => GM_setValue(KEY, JSON.stringify(cfg));
   const isTop = window.top === window;
   const frameTag = isTop ? '' : ' (frame)';
@@ -1541,6 +1558,7 @@
     activateWlSync();      // first, so it sees every press
     activateHalo();        // before the ring and chords, so a near-miss right click goes to the annotation
     activateRotate();      // v3.27: before chords, so a free-rotate drag never reaches OnePacs
+    activateCobb();        // v3.87: Cobb angle lines, before chords for the same reason
     activatePlainFilm();   // v3.45: Auto W/L key (CLAHE disabled since v3.84)
     for (const t of ['mousedown', 'click']) window.addEventListener(t, select2LabelGuard, true);   // v3.81.1
     activateChords();
@@ -1566,6 +1584,7 @@
     every(700, 'patient age', ageTick);   // v3.46
     activateWindowPlacement();
     every(400, 'default tool watch', watchLeftLabel);
+    every(2000, 'OnePacs keys', opTick);   // v3.87: the user's own OnePacs shortcut list
     window.addEventListener('keydown', (e) => {
       if (!e.isTrusted || capturingKey || recording || e.repeat) return;
       const h = cfg.layoutHotkey;
@@ -1834,18 +1853,363 @@
   const sameVal = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
   // Keys the radiologist's OnePacs Preferences already use (plain key, no modifiers).
   const ONEPACS_KEYS = { escape: 'Default Toolset', '+': 'Toggle Toolset', '=': 'Toggle Toolset', x: 'Flip', v: 'Flip', '.': 'Rotate', ',': 'Rotate', r: 'Rotate 90° (seen Dec 2026)', e: 'Ellipse (set Dec 2026)', i: 'Invert', b: 'Scroll', n: 'Scroll', c: 'Cine', u: 'Reference lines', l: 'Link', o: 'Overlay', pageup: 'Previous Series', pagedown: 'Next Series', home: 'First image', end: 'Last image', arrowup: 'Pan', arrowdown: 'Pan', arrowleft: 'Pan', arrowright: 'Pan' };
-  const SCRIPT_KEYS = [['panelHotkey', 'this panel'], ['layoutHotkey', 'Split layout'], ['layout1Key', '1x2 layout'], ['layout4Key', '2x2 layout'], ['rotateKey', 'Free rotate'], ['autoWlKey', 'Auto W/L'], ['impressionKey', 'Prior impression'], ['cadKey', 'CAD on/off']];
+  const SCRIPT_KEYS = [['panelHotkey', 'this panel'], ['layoutHotkey', 'Split layout'], ['layout1Key', '1x2 layout'], ['layout4Key', '2x2 layout'], ['rotateKey', 'Free rotate'], ['autoWlKey', 'Auto W/L'], ['impressionKey', 'Prior impression'], ['cadKey', 'CAD on/off'], ['cobbKey', 'Cobb angle']];
   function keyClash(h, self) {
     if (!h || !h.key) return '';
-    const k = h.key.toLowerCase(), plain = !h.ctrlKey && !h.altKey && !h.metaKey && !h.shiftKey;
+    const k = h.key.toLowerCase();
     const out = [];
-    if (plain && ONEPACS_KEYS[k]) out.push('OnePacs ' + ONEPACS_KEYS[k]);
-    if (plain && /^[0-9]$/.test(k)) out.push('OnePacs W/L preset');
-    for (const [t, th] of Object.entries(cfg.toolHotkeys || {})) if (t !== self && keyIs(h, th)) out.push('OnePacs ' + t);
+    // v3.87.0: the user's own OnePacs list (read from the viewer) when there is one, else the built-in list
+    for (const x of opTaken(h)) if (!(x.tool && x.tool === self)) out.push('OnePacs ' + x.name);
     for (const [ck, nm] of SCRIPT_KEYS) if (ck !== self && keyIs(h, cfg[ck])) out.push(nm);
     if ((h.ctrlKey || h.metaKey) && !h.altKey && /^([a-z0-9]|tab|f4|pageup|pagedown)$/.test(k)) out.push('a Chrome shortcut');
-    return out.join(', ');
+    return [...new Set(out)].join(', ');
   }
+
+  // ---------------------------------------------------------------------------
+  // OnePacs's own keyboard shortcuts, per user, kept in step both ways (v3.87.0).
+  //   Every user has their own list in OnePacs Preferences > Keyboard Shortcuts.
+  //   The viewer holds it (OHIF.hotkeys, context "viewer": { function: 'KEY' }).
+  //   READ: the script looks at that list every couple of seconds. ⚙ > Keyboard
+  //   shows it, the tool keys the script presses follow it, and when the user
+  //   gives a key to an OnePacs function in Preferences, the script function that
+  //   had that key gives it up (the user is told).
+  //   WRITE: only when the user changes an OnePacs shortcut in ⚙ > Keyboard, or
+  //   picks "another key" / "no key" for a key that is set twice. The change goes
+  //   through the viewer's own save (OHIF.hotkeys.store, the one the Preferences
+  //   dialog's Save button uses), so Preferences shows it too. Nothing is written
+  //   at any other time, and nothing but the shortcut list.
+  //   If the viewer does not show the list (or cfg.opKeysSync is off), the script
+  //   uses the list it was built with (ONEPACS_KEYS and the tool keys in ⚙) and
+  //   only reads.
+  // ---------------------------------------------------------------------------
+  const OPK = { at: 0, list: null, live: false, prev: null, first: null, quiet: 0, saveErr: '', savedAt: 0, changed: 0 };
+  // OnePacs function -> the name this script uses for that tool
+  const OPK_TOOLS = { pan: 'Pan', zoom: 'Zoom', wwwc: 'W/L', stackScroll: 'Stack', length: 'Length', angle: 'Angle', ellipticalRoi: 'Ellipse', rectangleRoi: 'Rectangle', magnify: 'Mag', dragProbe: 'Probe', annotate: 'Arrow', crosshairs: 'Crosshairs', polygonalRoi: 'Polygon', freehandRoi: 'Freehand' };
+  // Script keys added after people already had their OnePacs lists. While such a key is also an
+  // OnePacs key and the user has not chosen who keeps it, OnePacs keeps it.
+  const OPK_YIELD = ['cobbKey'];
+  const OPK_SPECIAL = { esc: 'escape', escape: 'escape', space: ' ', spacebar: ' ', return: 'enter', enter: 'enter', del: 'delete', delete: 'delete', ins: 'insert', insert: 'insert',
+    left: 'arrowleft', right: 'arrowright', up: 'arrowup', down: 'arrowdown', pageup: 'pageup', pagedown: 'pagedown', pgup: 'pageup', pgdn: 'pagedown', home: 'home', end: 'end', tab: 'tab',
+    backspace: 'backspace', plus: '+', minus: '-', comma: ',', period: '.', dot: '.' };
+  const OPK_CODES = { escape: 27, ' ': 32, enter: 13, tab: 9, backspace: 8, delete: 46, insert: 45, home: 36, end: 35, pageup: 33, pagedown: 34, arrowleft: 37, arrowup: 38, arrowright: 39, arrowdown: 40,
+    ',': 188, '.': 190, '/': 191, ';': 186, '=': 187, '+': 107, '*': 106, '-': 189, '[': 219, ']': 221, '\\': 220, "'": 222, '`': 192 };
+  // How OnePacs writes a key (the names its Preferences dialog saves), and how the settings panel shows it.
+  const OPK_OUT = { escape: 'ESC', ' ': 'SPACE', enter: 'RETURN', delete: 'DEL', insert: 'INSERT', arrowleft: 'LEFT', arrowright: 'RIGHT', arrowup: 'UP', arrowdown: 'DOWN', pageup: 'PAGEUP', pagedown: 'PAGEDOWN', home: 'HOME', end: 'END', backspace: 'BACKSPACE' };
+  const OPK_SHOW = { escape: 'Esc', ' ': 'Space', enter: 'Enter', delete: 'Delete', insert: 'Insert', arrowleft: 'Left arrow', arrowright: 'Right arrow', arrowup: 'Up arrow', arrowdown: 'Down arrow', pageup: 'Page Up', pagedown: 'Page Down', home: 'Home', end: 'End', backspace: 'Backspace', tab: 'Tab' };
+  const OPK_SHIFTED = { '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7', '(': '9', ')': '0', _: '-', '{': '[', '}': ']', '|': '\\', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/', '~': '`' };
+  // Combinations the OnePacs Preferences dialog itself refuses (the browser owns them).
+  const OPK_REFUSED = { ALT: ['SPACE', 'TAB'], CTRL: ['TAB', 'F4', 'F5', 'F11', 'W', 'R', 'T', 'O', 'P', 'A', 'D', 'F', 'G', 'H', 'J', 'L', 'Z', 'X', 'C', 'V', 'B', 'N', 'PAGEDOWN', 'PAGEUP'], 'CTRL+SHIFT': ['Q', 'W', 'R', 'T', 'P', 'A', 'H', 'V', 'B', 'N'] };
+  // "CTRL+SHIFT+A", "ESC", "PAGEUP" (how the viewer writes a shortcut) -> { key, ctrlKey, altKey, shiftKey, metaKey }
+  function opParseKey(s) {
+    if (typeof s !== 'string') return null;
+    s = s.trim().toLowerCase();
+    if (!s) return null;
+    const h = { key: '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+    const parts = s === '+' ? ['+'] : s.replace(/\+\+$/, '+plus').split('+').map((p) => p.trim()).filter(Boolean);
+    for (const p of parts) {
+      if (p === 'ctrl' || p === 'control') h.ctrlKey = true;
+      else if (p === 'alt' || p === 'option') h.altKey = true;
+      else if (p === 'shift') h.shiftKey = true;
+      else if (p === 'meta' || p === 'cmd' || p === 'command' || p === 'win') h.metaKey = true;
+      else h.key = OPK_SPECIAL[p] || p;
+    }
+    return h.key ? h : null;
+  }
+  const opKeyId = (h) => (h.ctrlKey ? 'ctrl+' : '') + (h.altKey ? 'alt+' : '') + (h.shiftKey ? 'shift+' : '') + (h.metaKey ? 'meta+' : '') + String(h.key).toLowerCase();
+  // A key with Shift written the way the keyboard reports it ("?") or the way OnePacs does ("SHIFT+/").
+  // ("+" and "*" without Shift are the number-pad keys; with Shift they are "=" and "8".)
+  function opNormKey(h) {
+    let k = String(h.key).toLowerCase(), sh = !!h.shiftKey;
+    if (OPK_SHIFTED[k]) { k = OPK_SHIFTED[k]; sh = true; }
+    else if (sh && k === '+') k = '=';
+    else if (sh && k === '*') k = '8';
+    return { k, sh };
+  }
+  function opSame(a, b) {
+    if (!a || !b || !a.key || !b.key) return false;
+    if (!!a.ctrlKey !== !!b.ctrlKey || !!a.altKey !== !!b.altKey || !!a.metaKey !== !!b.metaKey) return false;
+    const x = opNormKey(a), y = opNormKey(b);
+    return x.k === y.k && x.sh === y.sh;
+  }
+  // A key from the settings panel -> how OnePacs writes it. '' = no key, null = OnePacs cannot use it.
+  function opKeyStr(h) {
+    if (!h || !h.key) return '';
+    if (h.metaKey || (h.ctrlKey && h.altKey) || (h.altKey && h.shiftKey)) return null;
+    const n = opNormKey(h);
+    const base = OPK_OUT[n.k] || (/^f\d{1,2}$/.test(n.k) ? n.k.toUpperCase() : n.k.length === 1 && n.k.trim() ? n.k.toUpperCase() : null);
+    if (!base) return null;
+    const mod = [h.ctrlKey && 'CTRL', n.sh && 'SHIFT', h.altKey && 'ALT'].filter(Boolean).join('+');
+    if ((OPK_REFUSED[mod] || []).includes(base)) return null;
+    return (mod ? mod + '+' : '') + base;
+  }
+  const opKeyLabel = (h) => (!h || !h.key ? 'none' : [h.ctrlKey && 'Ctrl', h.altKey && 'Alt', h.shiftKey && 'Shift', h.metaKey && 'Win'].filter(Boolean).concat(OPK_SHOW[String(h.key).toLowerCase()] || (h.key.length === 1 ? h.key.toUpperCase() : h.key.replace(/^./, (c) => c.toUpperCase()))).join('+'));
+  const opPretty = (id) => String(id).replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+  // The signed-in user's list as the viewer holds it right now, or null.
+  function opLive() {
+    if (cfg.opKeysSync === false) return null;
+    try {
+      const O = PAGE.OHIF, hk = O && O.hotkeys;
+      if (!hk) return null;
+      const ctx = (hk.contexts && hk.contexts.viewer) || (typeof hk.getCurrentContext === 'function' ? hk.getCurrentContext() : null);
+      const defs = ctx && ctx.definitions;
+      if (!defs || typeof defs !== 'object' || !Object.keys(defs).length) return null;
+      const name = ctx.name || 'viewer';
+      const cc = (O.commands && O.commands.contexts) || {};
+      return { hk, ctx, name, defs, cmds: cc[name] || {} };
+    } catch (e) { return null; }
+  }
+  const opName = (L, id) => String((L && L.cmds[id] && L.cmds[id].name) || opPretty(id)).slice(0, 40);
+  const opFlat = (defs) => { const o = {}; for (const [id, v] of Object.entries(defs)) o[id] = Array.isArray(v) ? JSON.stringify(v) : String(v == null ? '' : v); return o; };
+  // Every OnePacs function that has a key: [{ id, name, hk, str, tool }].
+  function opKeys() {
+    const now = Date.now();
+    if (OPK.list && now - OPK.at < 1500) return OPK.list;
+    const list = [], L = opLive();
+    if (L) {
+      for (const [id, v] of Object.entries(L.defs)) for (const s of Array.isArray(v) ? v : [v]) {
+        const h = opParseKey(s);
+        if (h) list.push({ id, name: opName(L, id), hk: h, str: s, tool: OPK_TOOLS[id] || '' });
+      }
+    } else {
+      const plain = (key) => ({ key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false });
+      for (const [k, name] of Object.entries(ONEPACS_KEYS)) list.push({ id: 'key:' + k, name, hk: plain(k) });
+      for (let d = 0; d <= 9; d++) list.push({ id: 'key:' + d, name: 'W/L preset', hk: plain(String(d)) });
+      for (const [t, th] of Object.entries(cfg.toolHotkeys || {})) if (th && th.key) list.push({ id: 'tool:' + t, name: t, hk: Object.assign(plain(''), th), tool: t });
+    }
+    OPK.live = !!L; OPK.list = list; OPK.at = now;
+    return list;
+  }
+  // OnePacs functions that answer to this key.
+  function opTaken(h) {
+    if (!h || !h.key) return [];
+    const seen = new Set(), out = [];
+    for (const x of opKeys()) if (opSame(x.hk, h) && !seen.has(x.name)) { seen.add(x.name); out.push(x); }
+    return out;
+  }
+  // A key of this script that is also an OnePacs key and has not been sorted out in ⚙ > Keyboard:
+  // for the keys in OPK_YIELD, OnePacs keeps it. Says so the first few times the key is pressed.
+  function opKeyYield(ck, what) {
+    if (!OPK_YIELD.includes(ck)) return false;
+    const h = cfg[ck];
+    if (!h || !h.key) return false;
+    if ((cfg.opTake || {})[ck] === opKeyId(h)) return false;          // the user chose: the script uses it
+    const taken = opTaken(h);
+    if (!taken.length) return false;
+    const seen = Object.assign({}, cfg.opYieldHints || {});
+    if ((seen[ck] || 0) < 3) {
+      seen[ck] = (seen[ck] || 0) + 1; cfg.opYieldHints = seen; try { save(); } catch (e) {}
+      toast(keyName(h) + ' is “' + taken[0].name + '” in your OnePacs shortcuts, so it does not start ' + what + ' yet.\nTo choose what ' + keyName(h) + ' does, open ⚙ settings › Keyboard (' + keyName(cfg.panelHotkey) + ').', 7000);
+    }
+    return true;
+  }
+  // Script keys that are also OnePacs keys: [{ ck, nm, h, ops, yields }].
+  function opClashes() {
+    const out = [];
+    for (const [ck, nm] of SCRIPT_KEYS) {
+      const h = cfg[ck];
+      if (!h || !h.key) continue;
+      const ops = opTaken(h);
+      if (ops.length) out.push({ ck, nm, h, ops, yields: OPK_YIELD.includes(ck) && (cfg.opTake || {})[ck] !== opKeyId(h) });
+    }
+    return out;
+  }
+  // What to send OnePacs for a shortcut: the same press it would have got from the keyboard.
+  function opStep(h) {
+    const k = String(h.key), one = k.length === 1;
+    const kc = OPK_CODES[k.toLowerCase()] || (one ? k.toUpperCase().charCodeAt(0) : /^f\d{1,2}$/i.test(k) ? 111 + +k.slice(1) : 0);
+    const key = one ? k : k.replace(/^arrow(.)/, (m, c) => 'Arrow' + c.toUpperCase()).replace(/^page(.)/, (m, c) => 'Page' + c.toUpperCase()).replace(/^[a-z]/, (c) => c.toUpperCase());
+    const o = { key, code: one && /[a-z]/i.test(k) ? 'Key' + k.toUpperCase() : one && /\d/.test(k) ? 'Digit' + k : key, keyCode: kc };
+    for (const m of ['ctrlKey', 'altKey', 'shiftKey', 'metaKey']) if (h[m]) o[m] = true;
+    return o;
+  }
+  // The tool keys this script presses (cfg.toolHotkeys, cfg.panKey) follow the user's list. A key is
+  // only taken over when it changed in OnePacs since the last look, so a key the script switched off
+  // itself (it turned the image) stays off.
+  function opFollowTools(L) {
+    L = L || opLive();
+    if (!L) return false;
+    const done = Object.assign({}, cfg.opFollowed || {});
+    let ch = false;
+    for (const [id, tool] of Object.entries(OPK_TOOLS)) {
+      if (!(id in L.defs)) continue;
+      const v = L.defs[id], s = Array.isArray(v) ? String(v[0] || '') : String(v == null ? '' : v);
+      if (done[tool] === s) continue;
+      done[tool] = s; ch = true;
+      const h = opParseKey(s), step = h ? opStep(h) : null;
+      cfg.toolHotkeys = Object.assign({}, cfg.toolHotkeys || {});
+      if (step) cfg.toolHotkeys[tool] = step;
+      else if (DEFAULTS.toolHotkeys[tool]) cfg.toolHotkeys[tool] = false;
+      else delete cfg.toolHotkeys[tool];
+      if (tool === 'Pan') cfg.panKey = step || { key: '' };
+    }
+    if (ch) cfg.opFollowed = done;
+    return ch;
+  }
+  // The list changed in OnePacs (Preferences > Save). A function there that now has a key of this
+  // script gets it: the script function gives the key up, and the user is told.
+  function opChanged(prev, now, L) {
+    let any = false;
+    for (const id of Object.keys(now)) {
+      if (!(id in prev) || now[id] === prev[id] || now[id].charAt(0) === '[') continue;
+      const h = opParseKey(now[id]);
+      if (!h) continue;                                                // its key was taken away: nothing to give up
+      for (const [ck, nm] of SCRIPT_KEYS) {
+        const sk = cfg[ck];
+        if (ck === 'panelHotkey' || !sk || !sk.key || !opSame(sk, h)) continue;
+        cfg.opNotes = Object.assign({}, cfg.opNotes || {}, { [ck]: keyName(sk) + ' went to OnePacs “' + opName(L, id) + '” (set in OnePacs Preferences).' });
+        cfg[ck] = { key: '' };
+        toast(keyName(sk) + ' is now “' + opName(L, id) + '” (set in OnePacs Preferences), so ' + nm + ' has no key.\nGive it another key in ⚙ settings › Keyboard.', 8000);
+        log('key ' + keyName(sk) + ' given up by ' + nm + ' for OnePacs ' + id);
+        any = true;
+      }
+    }
+    return any;
+  }
+  function opRemember(now) { cfg.opSeen = { d: Object.assign({}, now) }; }
+  // Every 2 s: follow the user's list.
+  function opTick() {
+    if (!cfg.enabled || cfg.opKeysSync === false) return;
+    const L = opLive();
+    if (!L || Date.now() < OPK.quiet) return;
+    const now = opFlat(L.defs);
+    let dirty = false;
+    if (!OPK.prev) {
+      // The viewer starts with OnePacs's default list and swaps in the user's own a moment later.
+      // Wait until an image is up and two looks in a row agree before taking the list as the user's.
+      if (!enabledEls().length || !OPK.first || !sameVal(OPK.first, now)) { OPK.first = now; return; }
+      const seen = cfg.opSeen && cfg.opSeen.d;
+      if (seen && !sameVal(seen, now)) dirty = opChanged(seen, now, L) || dirty;      // changed in Preferences since this viewer was last open
+      OPK.prev = now;
+      if (!seen || !sameVal(seen, now)) { opRemember(now); dirty = true; }
+      OPK.at = 0;
+    } else if (!sameVal(OPK.prev, now)) {
+      // Changed while the viewer is open, and not from ⚙: the user saved OnePacs Preferences.
+      opChanged(OPK.prev, now, L);
+      OPK.prev = now; opRemember(now); dirty = true;
+      OPK.at = 0; OPK.changed = Date.now();
+      opPanelRefresh();
+    }
+    if (opFollowTools(L)) dirty = true;
+    if (dirty) save();
+  }
+  // Put a new list in the open viewer, the way the viewer does it after loading one.
+  function opApplyLive(L, nd) {
+    const c = L.ctx;
+    if (typeof c.destroy !== 'function' || typeof c.initialize !== 'function') return false;
+    c.destroy(); c.definitions = nd; c.initialize();
+    L.defs = nd;
+    try { if (L.hk.changeObserver && typeof L.hk.changeObserver.changed === 'function') L.hk.changeObserver.changed(); } catch (e) {}
+    return true;
+  }
+  // Change OnePacs shortcuts: { function: 'KEY' or '' }. Shows in the open viewer at once and is saved
+  // with the viewer's own save. If OnePacs does not save it, the old keys are put back.
+  function opWrite(changes) {
+    const L = opLive();
+    if (!L) return { ok: false, msg: 'OnePacs does not show its shortcut list on this page, so nothing was changed.' };
+    if (typeof L.hk.store !== 'function') return { ok: false, msg: 'This viewer has no way to save a shortcut from here. Change it in OnePacs Preferences › Keyboard Shortcuts.' };
+    const old = Object.assign({}, L.defs), nd = {};
+    let n = 0;
+    for (const id of Object.keys(old)) { nd[id] = id in changes ? changes[id] : old[id]; if (nd[id] !== old[id]) n++; }
+    if (!n) return { ok: true, msg: '' };
+    try { if (!opApplyLive(L, nd)) return { ok: false, msg: 'This viewer does not let the script change an OnePacs key. Change it in OnePacs Preferences › Keyboard Shortcuts.' }; }
+    catch (e) { try { L.ctx.definitions = old; L.ctx.initialize(); } catch (er) {} return { ok: false, msg: 'OnePacs refused the key change (' + String(e && e.message).slice(0, 80) + ').' }; }
+    const flat = opFlat(nd), seq = (OPK.seq = (OPK.seq || 0) + 1);
+    OPK.prev = flat; OPK.first = flat; OPK.at = 0; OPK.quiet = Date.now() + 4000; OPK.saveErr = '';
+    opRemember(flat); opFollowTools(L); save();
+    const failed = (why) => {
+      OPK.saveErr = String(why || 'not saved').slice(0, 100);
+      const L2 = opLive();
+      try { if (L2) opApplyLive(L2, old); } catch (e) {}
+      const back = opFlat(old);
+      OPK.prev = back; OPK.at = 0; OPK.quiet = Date.now() + 2000; opRemember(back); opFollowTools(L2); save();
+      toast('OnePacs did not save the key change (' + OPK.saveErr + '), so the old keys are back.\nTry again, or change it in OnePacs Preferences › Keyboard Shortcuts.', 8000);
+      opPanelRefresh();
+    };
+    let p;
+    try { p = L.hk.store(L.name, Object.assign({}, nd)); } catch (e) { p = Promise.reject(e); }
+    Promise.resolve(p).then(() => {
+      OPK.savedAt = Date.now();
+      log('OnePacs shortcut list saved (' + Object.keys(changes).join(', ') + ')');
+      // After a save the viewer reads the list back from OnePacs. Check that the change is in it.
+      setTimeout(() => {
+        const L2 = opLive();
+        if (!L2 || OPK.seq !== seq) return;                            // a newer change is on its way: that one checks
+        const got = opFlat(L2.defs), lost = Object.keys(changes).filter((id) => id in flat && got[id] !== flat[id]);
+        OPK.prev = got; OPK.at = 0; opRemember(got); opFollowTools(L2); save();
+        if (lost.length) { OPK.saveErr = 'saved, but OnePacs gave back the old key for ' + lost.join(', '); toast('OnePacs did not keep the key change for ' + lost.map((id) => '“' + opName(L2, id) + '”').join(', ') + '.\nChange it in OnePacs Preferences › Keyboard Shortcuts.', 8000); }
+        opPanelRefresh();
+      }, 2500);
+    }, (e) => failed((e && e.message) || e || 'OnePacs answered that it was not saved'));
+    return { ok: true, msg: '' };
+  }
+  // The user set (k) or cleared (null) the key of an OnePacs function in ⚙ > Keyboard.
+  function opSetKey(id, k) {
+    const L = opLive();
+    if (!L) return { ok: false, msg: 'OnePacs does not show its shortcut list on this page, so nothing was changed.' };
+    let str = '';
+    if (k && k.key) {
+      str = opKeyStr(k);
+      if (!str) return { ok: false, msg: 'OnePacs cannot use ' + opKeyLabel(k) + ' as a shortcut (its own Preferences refuse it too). Pick another key.' };
+      const other = opKeys().find((x) => x.id !== id && opSame(x.hk, k));
+      if (other) return { ok: false, msg: opKeyLabel(k) + ' is already “' + other.name + '” in OnePacs. Change or clear that one first.' };
+      const sk = SCRIPT_KEYS.find(([ck]) => cfg[ck] && cfg[ck].key && opSame(cfg[ck], k));
+      if (sk) return { ok: false, msg: opKeyLabel(k) + ' is already ' + sk[1] + ' in this script. Pick another key, or change that one first.' };
+    }
+    return opWrite({ [id]: str });
+  }
+  // Rows for ⚙ > Keyboard, made fresh each time the panel opens.
+  function opDynItems(kind) {
+    if (kind === 'opclash') {
+      return opClashes().map((c) => ({ id: 'clash:' + c.ck, type: 'opclash', c,
+        label: keyName(c.h) + ' is set twice: ' + c.nm.replace(/^./, (x) => x.toUpperCase()) + ' (this script) and ' + c.ops.map((o) => '“' + o.name + '”').join(', ') + ' (OnePacs)' }));
+    }
+    const L = kind === 'opkeys' ? opLive() : null;
+    if (!L) return [];
+    return Object.keys(L.defs).map((id) => {
+      const name = opName(L, id), v = L.defs[id];
+      if (Array.isArray(v)) return { id: 'op:' + id, label: name, type: 'info', text: () => v.join(', ') + ' (more than one key: change them in OnePacs Preferences)' };
+      const get = () => { const LL = opLive(); return LL ? opParseKey(LL.defs[id]) : null; };
+      return { id: 'op:' + id, label: name, type: 'key', allowNone: true, self: 'op:' + id, get, def: get, show: () => opKeyLabel(get()),
+        set: (k) => { const r = opSetKey(id, k && k.key ? k : null); if (r.msg) toast(r.msg, 6000); setTimeout(opPanelRefresh, 0); },
+        clash: () => { const h = get(); return h ? SCRIPT_KEYS.filter(([ck]) => cfg[ck] && cfg[ck].key && opSame(cfg[ck], h)).map(([, nm]) => nm + ' (this script)').join(', ') : ''; } };
+    });
+  }
+  const opStatusText = () => {
+    const L = opLive();
+    if (cfg.opKeysSync === false) return 'Off: the script uses the list it was built with, and changes nothing in OnePacs.';
+    if (!L) return 'OnePacs does not show its shortcut list on this page yet. Until it does, the script uses the list it was built with.';
+    const n = Object.keys(L.defs).length, k = Object.values(L.defs).filter((v) => (Array.isArray(v) ? v.length : v)).length;
+    return 'Read from your OnePacs Preferences: ' + n + ' functions, ' + k + ' with a key.' + (OPK.saveErr ? ' Last save: ' + OPK.saveErr + '.' : OPK.savedAt ? ' Last change saved into OnePacs at ' + new Date(OPK.savedAt).toLocaleTimeString() + '.' : '');
+  };
+  let panelScrollKeep = null;
+  // Redraw the open settings panel in place (the lists above changed).
+  function opPanelRefresh() {
+    if (!panelEl || capturingKey) return;
+    try { const b = panelEl.querySelector('.prv-body'); panelScrollKeep = b ? b.scrollTop : null; togglePanel(); togglePanel(); } catch (e) {}
+  }
+  function opKeysReport() {
+    OPK.at = 0;
+    const list = opKeys(), L = opLive();
+    const R = ['OnePacs shortcuts: ' + (L ? 'read from the viewer (context "' + L.name + '", ' + Object.keys(L.defs).length + ' functions)' : 'NOT read from the viewer, built-in list used' + (cfg.opKeysSync === false ? ' (the setting is off)' : ' (OHIF.hotkeys ' + (() => { try { const h = PAGE.OHIF && PAGE.OHIF.hotkeys; return h ? 'exists, current context "' + h.currentContextName + '", contexts ' + Object.keys(h.contexts || {}).join('/') : 'missing'; } catch (e) { return 'unreadable'; } })() + ')'))];
+    if (L) R.push('Save function: ' + (typeof L.hk.store === 'function' ? 'store' : 'none') + ', ' + (typeof L.hk.storeFunction === 'function' ? 'OnePacs storeFunction' : 'no storeFunction') + ', rebind ' + (typeof L.ctx.destroy === 'function' && typeof L.ctx.initialize === 'function' ? 'ok' : 'missing'));
+    for (const x of list) R.push('  ' + opKeyLabel(x.hk) + ' = ' + x.name + (/^(key|tool):/.test(x.id) ? '' : ' [' + x.id + ']'));
+    if (L) R.push('No key: ' + (Object.keys(L.defs).filter((id) => !L.defs[id] || (Array.isArray(L.defs[id]) && !L.defs[id].length)).join(', ') || 'none'));
+    const cl = opClashes();
+    R.push('Set twice: ' + (cl.length ? cl.map((c) => keyName(c.h) + ' = ' + c.nm + ' + ' + c.ops.map((o) => o.name).join('/') + (c.yields ? ' (OnePacs keeps it)' : ' (script uses it)')).join('; ') : 'none'));
+    R.push('Script keys: ' + SCRIPT_KEYS.map(([ck, nm]) => nm + ' ' + keyName(cfg[ck])).join('; '));
+    R.push('Tool keys followed: ' + (Object.entries(cfg.opFollowed || {}).map(([t, s]) => t + '=' + (s || 'none')).join(', ') || 'none yet'));
+    R.push('Last save: ' + (OPK.saveErr || (OPK.savedAt ? 'ok at ' + new Date(OPK.savedAt).toLocaleTimeString() : 'none this session')) + '. Last change seen from Preferences: ' + (OPK.changed ? new Date(OPK.changed).toLocaleTimeString() : 'none this session') + '.');
+    const notes = Object.values(cfg.opNotes || {});
+    if (notes.length) R.push('Given up: ' + notes.join(' '));
+    return R.join('\n');
+  }
+  function copyOpKeysReport() {
+    const t = opKeysReport();
+    try { navigator.clipboard.writeText(t).then(() => toast('OnePacs key check copied. Paste it to Claude.', 2500), () => prompt('Copy this:', t)); } catch (e) { prompt('Copy this:', t); }
+    console.log('[Pan-revert] ' + t);
+  }
+  try { (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window).__panRevertKeys = () => { const t = opKeysReport(); console.log(t); return t; }; } catch (e) {}
+
 
   // What the panel can change. get/set/def default to cfg[k] / DEFAULTS[k].
   //   when: 'now' (default) | text saying when it applies, shown under the label.
@@ -1929,6 +2293,11 @@
       { k: 'rotateMagnet', label: 'Stick to 0° / 90° / 180° / 270°', type: 'bool', help: 'Within 3° of a right angle it lands exactly on it.' },
       { k: 'rotateDblReset', label: 'Double-click an image while rotating = back to 0°', type: 'bool' },
       { label: 'Straighten every pane (0°)', type: 'action', run: () => { const n = rotateAll(0); toast(n ? n + ' pane' + (n > 1 ? 's' : '') + ' back to 0°' : 'No images found', 1800); } },
+      { h: 'Cobb angle' },
+      { k: 'cobbTool', label: 'Cobb angle tool (Cobb in the ring, key on the Keyboard page)', type: 'bool', help: 'Draw a line along each endplate: the angle between the lines shows beside them. A display aid you check yourself: the lines are not saved to the study.', set: (v) => { cfg.cobbTool = v; if (!v) { setCobbMode(false); cobbClearAll(); } } },
+      { k: 'cobbAfter', label: 'After the second line', type: 'select', opts: [['chain', 'Stay on: each further line is measured against the one before'], ['default', 'Back to the usual tool']] },
+      { k: 'cobbLook', label: 'How a Cobb measurement is drawn', type: 'select', opts: [['perp', 'Classic: perpendiculars that cross at the angle'], ['link', 'A dashed link between the lines'], ['none', 'The two lines only']], apply: () => { try { cobbRedrawAll(); } catch (e) {} } },
+      { label: 'Remove every Cobb line', type: 'action', run: () => { const n = cobbClearAll(); toast(n ? n + ' Cobb measurement' + (n === 1 ? '' : 's') + ' removed.' : 'There are no Cobb lines.', 1800); } },
       { h: 'Mouse chords' },
       chordItem('middle+right', 'Wheel + right drag'),
       chordItem('left+right', 'Left + right drag'),
@@ -1948,6 +2317,7 @@
       { k: 'layout4Key', label: '2x2 layout', type: 'key', allowNone: true, self: 'layout4Key' },
       { k: 'keepPanesOnGrow', label: 'Keep my panes when the layout grows (1×2 → 2×2)', type: 'bool', help: 'Panes 1 and 2 keep their series, slice, zoom and W/L; only the new panes get OnePacs\u2019s choice.' },
       { k: 'rotateKey', label: 'Free rotate on / off', type: 'key', allowNone: true, self: 'rotateKey' },
+      { k: 'cobbKey', label: 'Cobb angle tool on / off', type: 'key', allowNone: true, self: 'cobbKey' },
       { k: 'autoWlKey', label: 'Auto W/L (pane under the mouse)', type: 'key', allowNone: true, self: 'autoWlKey' },
       ...(CLAHE_ALLOWED ? [{ k: 'claheKey', label: 'CLAHE on / off (plain films)', type: 'key', allowNone: true, self: 'claheKey' }] : []),
       { k: 'impressionKey', label: 'Prior’s impression (pane under the mouse)', type: 'key', allowNone: true, self: 'impressionKey' },
@@ -1958,6 +2328,9 @@
       { k: 'priorsFollow', label: 'Priors follow Page Up/Down on the current study', type: 'select', opts: [['link', 'Only while Link is on'], ['always', 'Always'], ['off', 'Off']] },
       { k: 'wheelSeries', label: 'Mouse wheel steps series on one-image series (plain films)', type: 'bool', help: 'Wheel down = Page Down (next series), wheel up = Page Up, on a pane whose series has only one image. Stacks keep scrolling slices.' },
       { k: 'wheelSeriesMod', label: 'Hold this key + wheel to step series on any pane (CT/MR too)', type: 'select', opts: [['shift', 'Shift'], ['alt', 'Alt'], ['off', 'Off']] },
+      { h: 'Your OnePacs shortcuts' },
+      { k: 'opKeysSync', label: 'Keep keys in step with OnePacs Preferences', type: 'bool', help: 'The script reads your own shortcut list from OnePacs. A key you change for an OnePacs function on this page is saved into OnePacs Preferences, and a key you change there shows here.', apply: () => { OPK.at = 0; OPK.prev = null; OPK.first = null; delete cfg.opFollowed; save(); setTimeout(opPanelRefresh, 0); } },
+      { label: 'OnePacs shortcut list', type: 'info', text: () => opStatusText(), action: ['Copy the key check', () => copyOpKeysReport()] },
       { h: 'OnePacs tool shortcuts: must match OnePacs Preferences (the script sends them)' },
       { label: 'Keys switched off because they turned or flipped the image', type: 'info', text: () => { const l = cfg.keyGuardLog || []; return l.length ? l.map((x) => x.key + ' (sent for ' + x.tool + ', ' + x.at + ')').join('; ') : 'None'; },
         action: ['Clear list', () => { cfg.keyGuardLog = []; save(); }] },
@@ -2033,6 +2406,8 @@
       { k: 'colorListDate', label: 'Dates in the study list (left)', type: 'color', apply: recolor, help: 'Softer amber text by default.' },
       { k: 'colorTicked', label: 'Study-list row of a ticked prior NOT in a pane', type: 'color', apply: recolor, help: 'Faint lavender check and row; it turns purple once the prior is in a pane.' },
       { k: 'colorPriorRow', label: 'Study-list row of a prior shown in a pane', type: 'color', apply: recolor, help: 'Drawn at 20% strength.' },
+      { h: 'Measurements' },
+      { k: 'colorCobb', label: 'Cobb angle lines and number', type: 'color', apply: () => { try { cobbRedrawAll(); } catch (e) {} } },
       { h: 'Overlay text' },
       { k: 'colorAge', label: 'Patient age', type: 'color', apply: refreshPanes },
       { label: 'All colors back to the defaults', type: 'action', run: () => { for (const g of SETTINGS) if (g.id === 'colors') for (const it of g.items) if (it.k && it.type === 'color') cfg[it.k] = DEFAULTS[it.k]; save(); recolor(); togglePanel(); togglePanel(); toast('Colors back to the defaults.'); } },
@@ -2116,12 +2491,15 @@
       { t: 'Brightness/contrast presets', d: 'The W/L preset circle under the ring.', ids: ['wlPresetsOn', 'wlPresetModalities', 'wlPresets'] },
       { t: 'Two-button drags', d: 'Hold two mouse buttons on an image and drag.', ids: ['L:Wheel + right drag', 'L:Left + right drag', 'invertZoom'] },
       { t: 'Rotate', d: 'Turn an image freely with the mouse.', ids: ['freeRotate', 'rotateSnapDeg', 'rotateMagnet', 'rotateDblReset', 'L:Straighten every pane (0°)'] },
+      { t: 'Cobb angle', d: 'Lines along the endplates of a spine film, and the angle between them. A display aid: nothing is saved to the study.', ids: ['cobbTool', 'cobbAfter', 'cobbLook', 'L:Remove every Cobb line'] },
       { t: 'Scrolling and annotations', d: 'Backwards scrolling and easier right-clicks on measurements.', ids: ['L:Flip scroll', 'annotationHaloPx'] },
     ] },
-    { id: 'keys', icon: '⌨', name: 'Keyboard', desc: 'Keys this script adds, and the OnePacs keys it presses for you.', sections: [
-      { t: 'Keys this script adds', d: 'Click a box, then press the key you want.', ids: ['panelHotkey', 'layoutHotkey', 'layout1Key', 'layout4Key', 'rotateKey', 'autoWlKey', 'impressionKey', 'cadKey'] },
+    { id: 'keys', icon: '⌨', name: 'Keyboard', desc: 'Keys this script adds, and your own OnePacs shortcuts. The two lists are kept in step.', sections: [
+      { t: 'Keys set twice', d: 'The same key is set for a function of this script and for an OnePacs function. Choose who keeps it.', dyn: 'opclash', ids: [] },
+      { t: 'Keys this script adds', d: 'Click a box, then press the key you want.', ids: ['panelHotkey', 'layoutHotkey', 'layout1Key', 'layout4Key', 'rotateKey', 'cobbKey', 'autoWlKey', 'impressionKey', 'cadKey'] },
       { t: 'Page Up / Page Down and the wheel', d: 'Step through series, including on priors. The mouse wheel does the same on plain films.', ids: ['priorSeriesKeys', 'currentSeriesKeys', 'priorsFollow', 'wheelSeries', 'wheelSeriesMod'] },
-      { t: 'OnePacs tool keys', d: 'Must match OnePacs Preferences: the script presses these to switch tools.', ids: ['L:Pan', 'L:Stack', 'L:Zoom', 'L:Mag', 'L:W/L', 'L:Length', 'L:Angle', 'L:Ellipse', 'L:Rectangle', 'L:Probe', 'L:Arrow', 'L:Keys switched off because they turned or flipped the image'] },
+      { t: 'Your OnePacs shortcuts', d: 'The same list as OnePacs Preferences › Keyboard Shortcuts. A key changed here is saved there, and a key changed there shows here.', ids: ['opKeysSync', 'L:OnePacs shortcut list'], dyn: 'opkeys', tail: ['L:Keys switched off because they turned or flipped the image'] },
+      { t: 'OnePacs tool keys', d: 'Must match OnePacs Preferences: the script presses these to switch tools.', notLive: true, ids: ['L:Pan', 'L:Stack', 'L:Zoom', 'L:Mag', 'L:W/L', 'L:Length', 'L:Angle', 'L:Ellipse', 'L:Rectangle', 'L:Probe', 'L:Arrow', 'L:Keys switched off because they turned or flipped the image'] },
     ] },
     { id: 'display', icon: '◐', name: 'Image display', desc: 'How images and the text on them look. Display only: the images themselves never change.', sections: [
       { t: 'Brightness/contrast (W/L) across panes', d: 'Copy W/L between panes while OnePacs Link is on.', ids: ['wlSync', 'wlSyncScope', 'wlSyncToast'] },
@@ -2173,11 +2551,11 @@
     lightMode: 'Light mode (less background work on slow computers)',
   };
   // Extra words the search box understands for each page.
-  const NAV_KW = { layout: 'pane panes grid 2x2 1x2 split monitor screen window', mouse: 'click button right-click ring menu tool measure length drag rotate scroll zoom wheel', keys: 'key keys shortcut hotkey keyboard page up down', display: 'brightness contrast wl w/l window level xray x-ray plain film clahe frame border age date overlay text tomo tomosynthesis dbt memory slow loading cache', colors: 'color colour', sw: 'priors pop-out popout series thumbnails list map', reports: 'report impression comparison prior', pet: 'pet suv suvmax sphere', adv: 'timing debug help performance slow check status' };
+  const NAV_KW = { layout: 'pane panes grid 2x2 1x2 split monitor screen window', mouse: 'click button right-click ring menu tool measure length drag rotate scroll zoom wheel cobb angle spine scoliosis endplate', keys: 'key keys shortcut hotkey keyboard page up down onepacs preferences clash twice', display: 'brightness contrast wl w/l window level xray x-ray plain film clahe frame border age date overlay text tomo tomosynthesis dbt memory slow loading cache', colors: 'color colour', sw: 'priors pop-out popout series thumbnails list map', reports: 'report impression comparison prior', pet: 'pet suv suvmax sphere', adv: 'timing debug help performance slow check status' };
 
   // Everyday words → the words the settings use.
-  const SYN = { brightness: ['w/l', 'auto w/l'], contrast: ['w/l'], xray: ['plain film', 'x-ray'], 'x-ray': ['plain film'], colour: ['color'], screen: ['monitor'], monitors: ['monitor'], shortcut: ['key'], hotkey: ['key'], menu: ['ring'], priors: ['prior'], border: ['frame'], measure: ['length', 'measurement'], popout: ['series window'], 'pop-out': ['series window'], report: ['impression', 'reporting'] };
-  const itemId = (it) => (it.k ? it.k : 'L:' + it.label);
+  const SYN = { brightness: ['w/l', 'auto w/l'], contrast: ['w/l'], xray: ['plain film', 'x-ray'], 'x-ray': ['plain film'], colour: ['color'], screen: ['monitor'], monitors: ['monitor'], shortcut: ['key'], hotkey: ['key'], menu: ['ring'], priors: ['prior'], border: ['frame'], measure: ['length', 'measurement'], popout: ['series window'], 'pop-out': ['series window'], report: ['impression', 'reporting'], scoliosis: ['cobb'], spine: ['cobb'], endplate: ['cobb'], curve: ['cobb'] };
+  const itemId = (it) => (it.id ? it.id : it.k ? it.k : 'L:' + it.label);   // v3.87.0: rows made at run time (OnePacs shortcuts) carry their own id
   function navResolve() {
     const byId = new Map(); const order = [];
     for (const g of SETTINGS) for (const it of g.items) { if (it.h) continue; const id = itemId(it); if (!byId.has(id)) { byId.set(id, Object.assign(it, { __group: g.id })); order.push(id); } }
@@ -2189,7 +2567,14 @@
         let cur = null;
         for (const it of (g ? g.items : [])) { if (it.h) { cur = { t: it.h, items: [] }; sections.push(cur); continue; } if (!cur) { cur = { t: '', items: [] }; sections.push(cur); } cur.items.push(it); placed.add(itemId(it)); }
       } else {
-        sections = p.sections.map((s) => ({ t: s.t, d: s.d, other: s.other, items: s.ids.map((id) => byId.get(id)).filter(Boolean) }));
+        // v3.87.0: a section can also hold rows made at run time (dyn), rows that follow those (tail), and can step aside while the user's OnePacs list is readable (notLive)
+        sections = p.sections.map((s) => {
+          const pick = (ids) => (ids || []).map((id) => byId.get(id)).filter(Boolean);
+          const dyn = s.dyn ? opDynItems(s.dyn) : [];
+          const hide = !!s.notLive && !!opLive();
+          if (hide || s.tail) for (const id of (s.ids || []).concat(s.tail || [])) placed.add(id);
+          return { t: s.t, d: s.d, other: s.other, items: hide ? [] : pick(s.ids).concat(dyn, dyn.length ? pick(s.tail) : []) };
+        });
         if (p.id !== 'common') for (const s of sections) for (const it of s.items) placed.add(itemId(it));
       }
       return Object.assign({}, p, { sections });
@@ -2223,6 +2608,8 @@
 [data-prv-panel] .prv-lab .prv-t.prv-ch:before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#0a84ff;margin:0 6px 1px 0}
 [data-prv-panel] .prv-lab .prv-s{display:block;color:#8e8e93;font-size:11px;margin-top:1px}
 [data-prv-panel] .prv-lab .prv-w{color:#ff9f0a}
+[data-prv-panel] .prv-clash{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+[data-prv-panel] .prv-clash .prv-btn{min-width:0}
 [data-prv-panel] .prv-rs{border:0;background:none;color:#8e8e93;cursor:pointer;padding:0;font-size:14px;visibility:hidden}
 [data-prv-panel] .prv-row.prv-changed .prv-rs{visibility:visible}
 [data-prv-panel] .prv-rs:hover{color:#fff}
@@ -2434,6 +2821,7 @@
           if (it.help) parts.push(it.help);
           if (it.when) parts.push('Applies ' + it.when + '.');
           if (it.type !== 'info' && it.type !== 'action' && itemChanged(it)) parts.push('Default: ' + fmt(it, itemDef(it)) + '.');
+          if (it.type === 'key' && it.k && (cfg.opNotes || {})[it.k] && !(itemGet(it) && itemGet(it).key)) parts.push(cfg.opNotes[it.k]);   // v3.87.0: why this key is empty
           sub.textContent = parts.join(' ');
           if (warn) { const w = mk('span', 'prv-w', ' ⚠ Also used by ' + warn + '.'); sub.appendChild(w); }
           sub.style.display = sub.textContent ? '' : 'none';
@@ -2472,14 +2860,17 @@
         } else if (it.type === 'key') {
           const kb = mk('button', 'prv-kb'); kb.type = 'button';
           kb.title = 'Click, then press the key or combination.' + (it.allowNone ? ' Backspace = no key.' : '') + ' Escape cancels.';
-          draw = () => { kb.textContent = keyName(itemGet(it)); kb.classList.remove('prv-cap'); };
+          const clashOf = () => (it.clash ? it.clash() : keyClash(itemGet(it), it.self));
+          draw = () => { kb.textContent = it.show ? it.show() : keyName(itemGet(it)); kb.classList.remove('prv-cap'); };
           kb.onclick = (e) => {
             e.stopPropagation();
             kb.textContent = 'Press a key…'; kb.classList.add('prv-cap');
             captureKey((k) => {
               if (k && (k.key === 'Backspace' || k.key === 'Delete') && !k.ctrlKey && !k.altKey) { if (it.allowNone) itemSet(it, it.k ? { key: '' } : null); }
               else if (k) itemSet(it, it.k === 'panelHotkey' ? Object.assign(k, { key: k.key.length === 1 ? k.key.toUpperCase() : k.key }) : k);
-              draw(); mark(k ? keyClash(itemGet(it), it.self) : '');
+              if (k && it.k && (cfg.opNotes || {})[it.k]) { const nt = Object.assign({}, cfg.opNotes); delete nt[it.k]; cfg.opNotes = nt; save(); }
+              draw(); mark(k ? clashOf() : '');
+              if (k && it.k && SCRIPT_KEYS.some(([ck]) => ck === it.k)) { OPK.at = 0; setTimeout(opPanelRefresh, 0); }   // v3.87.0: the "Keys set twice" rows follow
               if (it.k === 'panelHotkey') hd.querySelector('.prv-v').textContent = 'v' + ver + frameTag + ' · ' + keyName(cfg.panelHotkey) + ' closes';
             });
           };
@@ -2522,6 +2913,29 @@
           row.appendChild(lab); row.appendChild(rs); row.appendChild(box);
           draw(); mark(); body.appendChild(row);
           continue;
+        } else if (it.type === 'opclash') {   // v3.87.0: a key set for a script function and for an OnePacs function
+          const c = it.c, op = c.ops[0];
+          row.style.gridTemplateColumns = 'minmax(0,1fr)';
+          t.classList.add('prv-w');
+          sub.textContent = c.yields ? 'For now OnePacs keeps ' + keyName(c.h) + ', so it does not start ' + c.nm + '.' : 'For now this script uses ' + keyName(c.h) + ', so OnePacs \u201c' + op.name + '\u201d does not get it.';
+          const box = mk('div', 'prv-clash');
+          const btn = (txt, title, fn) => { const b = mk('button', 'prv-btn', txt); b.type = 'button'; b.title = title; b.onclick = (e) => { e.stopPropagation(); fn(b); }; box.appendChild(b); return b; };
+          const done = (r) => { if (r && r.msg) toast(r.msg, 6000); OPK.at = 0; opPanelRefresh(); };
+          if (OPK.live && !/^(key|tool):/.test(op.id)) {
+            btn('Give \u201c' + op.name + '\u201d another key\u2026', 'Click, then press the new key for ' + op.name + '. It is saved into OnePacs Preferences.', (b) => {
+              const txt = b.textContent; b.textContent = 'Press the new key\u2026'; b.classList.add('prv-cap');
+              const back = () => { b.textContent = txt; b.classList.remove('prv-cap'); };
+              captureKey((k) => { back(); if (!k) return; done(opSetKey(op.id, (k.key === 'Backspace' || k.key === 'Delete') && !k.ctrlKey && !k.altKey ? null : k)); }, back);
+            });
+            btn('Turn off the key for \u201c' + op.name + '\u201d', op.name + ' will have no key. It is saved into OnePacs Preferences.', () => done(opSetKey(op.id, null)));
+            sub.textContent += ' Either choice below is saved into OnePacs Preferences. Or give ' + c.nm + ' another key in the list under this one.';
+          } else {
+            if (c.yields) btn('Use ' + keyName(c.h) + ' for ' + c.nm, 'The script takes the key in the viewer. OnePacs no longer gets it while the script is on.', () => { cfg.opTake = Object.assign({}, cfg.opTake || {}, { [c.ck]: opKeyId(c.h) }); save(); done(); });
+            sub.textContent += ' OnePacs does not show its shortcut list on this page, so its key cannot be changed from here: change it in OnePacs Preferences, or give ' + c.nm + ' another key in the list under this one.';
+          }
+          sub.style.display = '';
+          lab.appendChild(box); row.appendChild(lab); body.appendChild(row);
+          continue;
         } else if (it.type === 'info') {
           row.style.gridTemplateColumns = '1fr auto';
           draw = () => { sub.textContent = it.text(); sub.style.display = ''; };
@@ -2543,13 +2957,14 @@
         row.appendChild(lab); row.appendChild(ctl); row.appendChild(rs);
         draw();
         const ch = itemChanged(it); row.classList.toggle('prv-changed', !!ch); t.classList.toggle('prv-ch', !!ch);
-        setSub(it.type === 'key' ? keyClash(itemGet(it), it.self) : '');
+        setSub(it.type === 'key' ? (it.clash ? it.clash() : keyClash(itemGet(it), it.self)) : '');
         body.appendChild(row);
       }
-      if (panelTab === 'keys' && !panelQuery.trim() && !panelChangedOnly) body.appendChild(mk('p', 'prv-note', 'A key set here is taken by the script in the viewer only (never in the reporting window). ⚠ marks a key OnePacs, Chrome or another setting already uses.'));
+      if (panelTab === 'keys' && !panelQuery.trim() && !panelChangedOnly) body.appendChild(mk('p', 'prv-note', 'A key of this script is taken by the script in the viewer only (never in the reporting window). A key changed under \u201cYour OnePacs shortcuts\u201d is saved into OnePacs Preferences. ⚠ marks a key OnePacs, Chrome or another setting already uses.'));
     }
     drawTabs(); drawBody(); drawFoot();
     mountUi(el);
+    if (panelScrollKeep != null) { const st = panelScrollKeep; panelScrollKeep = null; try { body.scrollTop = st; } catch (e) {} }   // v3.87.0: redrawn in place
   }
   function fmt(it, v) {
     if (it.type === 'bool') return v === false || v == null ? 'off' : 'on';
@@ -2593,7 +3008,7 @@
   //   swOrders: series order by study date and description) were in the file until now, so
   //   the "no study ids" above was not true. They are working notes about single studies,
   //   not settings: they are no longer exported, and are skipped when an older file is imported.
-  const BACKUP_SKIP = new Set(['icons', 'iconsVer', 'iconTint', 'swHow', 'swExpandHow', 'flipSeries', 'swOrders']);
+  const BACKUP_SKIP = new Set(['icons', 'iconsVer', 'iconTint', 'swHow', 'swExpandHow', 'flipSeries', 'swOrders', 'opSeen', 'opFollowed', 'opNotes', 'opYieldHints', 'opTake']);   // v3.87.0: what was seen of one user's OnePacs keys is not a setting
   function exportSettings() {
     const out = { app: 'onepacs-pan-revert', version: (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '', saved: new Date().toISOString(), settings: {} };
     for (const k of Object.keys(cfg)) if (!BACKUP_SKIP.has(k)) out.settings[k] = cfg[k];
@@ -2634,6 +3049,7 @@
       const rerun = MIGRATION_FLAGS.filter((f) => !(f in st) && verLt(fv, MIGRATIONS[f]));
       if (rerun.length) { for (const f of rerun) delete cfg[f]; try { migrateCfg(); } catch (e) {} }
     }
+    delete cfg.opFollowed;   // v3.87.0: the tool keys are taken again from this user's own OnePacs list, not from the file
     // Numbers outside what the panel allows are pulled back into range.
     for (const g of SETTINGS) for (const it of g.items) if (it.type === 'num' && it.k && typeof cfg[it.k] === 'number') cfg[it.k] = Math.max(it.min, Math.min(it.max, cfg[it.k]));
     save();
@@ -2934,6 +3350,8 @@
     return true;
   }
   function ringPick(label) {
+    if (label === COBB_TOOL) { setCobbMode(true, 'ring'); return; }
+    setCobbMode(false);
     if (label === ROT_TOOL) { setRotateMode(true, 'ring'); return; }
     setRotateMode(false);
     if (cfg.ringOneShot !== false && RING_ONE_SHOT.test(label)) {
@@ -2974,8 +3392,9 @@
 
   function openRadial(x, y) {
     closeRadial();
-    const tools = cfg.radialTools.filter((t) => t !== ROT_TOOL || cfg.freeRotate !== false);
-    const more = (cfg.radialMore || []).filter((t) => !tools.includes(t) && (t !== ROT_TOOL || cfg.freeRotate !== false));
+    const ringHas = (t) => (t !== ROT_TOOL || cfg.freeRotate !== false) && (t !== COBB_TOOL || cfg.cobbTool !== false);
+    const tools = cfg.radialTools.filter(ringHas);
+    const more = (cfg.radialMore || []).filter((t) => !tools.includes(t) && ringHas(t));
     const arc = more.length ? tools.concat([MORE]) : tools.slice();
     const pane = paneOf(document.elementFromPoint(x, y) || document.body);
     const presets = wlPresetsFor(pane);
@@ -2994,7 +3413,7 @@
     radialEl.style.cssText = UI_BASE + `position:fixed;left:${ox - half}px;top:${oy - top}px;width:${W}px;height:${H}px;` +
       'background:transparent;border:0;padding:0;z-index:2147483647;pointer-events:none;';
     const cx = half, cy = top;                                   // ✕ inside the box
-    const curL = rot.on ? ROT_TOOL.toLowerCase() : (readTool(0) || '').toLowerCase();
+    const curL = COBB.on ? COBB_TOOL.toLowerCase() : rot.on ? ROT_TOOL.toLowerCase() : (readTool(0) || '').toLowerCase();
     const guard = (el) => { for (const t of ['pointerdown', 'mousedown', 'mouseup', 'contextmenu']) el.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'contextmenu') e.preventDefault(); }); el.addEventListener('click', (e) => e.stopPropagation()); };
     const onUp = (el, fn) => el.addEventListener('pointerup', (e) => { e.stopPropagation(); if (e.button !== 0 && e.button !== 2) return; if (e.button === 2) suppressMenuUntil = Date.now() + 600; fn(e); });
     const add = (el) => { guard(el); radialEl.appendChild(el); return el; };
@@ -3004,14 +3423,14 @@
       b.type = 'button';
       const isMore = label === MORE;
       if (!isMore) b.setAttribute('data-ring-tool', label); else b.setAttribute('data-ring-more', '1');
-      const ic = !isMore && cfg.radialIcons ? (label === ROT_TOOL ? rotIcon() : renderIcon((cfg.icons || {})[label])) : null;
+      const ic = !isMore && cfg.radialIcons ? (label === ROT_TOOL ? rotIcon() : label === COBB_TOOL ? cobbIcon() : renderIcon((cfg.icons || {})[label])) : null;
       const isL = !isMore && label.toLowerCase() === curL;
       if (ic && !isL && cfg.iconTint) ic.style.color = cfg.iconTint;
       if (ic) { b.appendChild(ic); const t = document.createElement('span'); t.textContent = label; t.style.cssText = 'display:block;font-size:9.5px;pointer-events:none;'; b.appendChild(t); }
       else if (isMore) { b.innerHTML = '<span style="display:block;font-size:16px;line-height:12px;pointer-events:none">⋯</span><span style="display:block;font-size:10px;pointer-events:none">More ▾</span>'; }
       else b.textContent = label;
       const base = isL ? '#4aa3df' : 'rgba(25,25,25,.92)';
-      b.title = isMore ? more.join(', ') : label === ROT_TOOL ? 'Free rotate: left drag on an image turns it to any angle' : (cfg.ringOneShot !== false && RING_ONE_SHOT.test(label) ? label + ' for one measurement, then back to the default tool' : 'Left button: ' + label);
+      b.title = isMore ? more.join(', ') : label === ROT_TOOL ? 'Free rotate: left drag on an image turns it to any angle' : label === COBB_TOOL ? 'Cobb angle: draw a line along each endplate, the angle shows beside them' : (cfg.ringOneShot !== false && RING_ONE_SHOT.test(label) ? label + ' for one measurement, then back to the default tool' : 'Left button: ' + label);
       b.style.cssText = `position:absolute;left:${px - 30}px;top:${py - 30}px;width:60px;height:60px;border-radius:50%;` +
         `pointer-events:auto;cursor:pointer;font:600 11px/1.1 system-ui,sans-serif;padding:2px;overflow:visible;` +
         `color:${isL ? '#000' : '#eee'};background:${base};border:1px solid #4aa3df;box-shadow:0 2px 8px rgba(0,0,0,.6);`;
@@ -3167,9 +3586,10 @@
   function radialPointerDown(e) {
     if (haloReplaying) { rDown = null; return; }
     if (radialEl && !e.target.closest('[data-pan-revert-ui]')) { closeRadial(); }
-    if (!cfg.radialMenu || !cfg.enabled || e.button !== 2 || !isViewport(e.target)) { rDown = null; return; }
-    if (cfg.radialModifier && !e[cfg.radialModifier + 'Key']) { rDown = null; return; }
-    rDown = { x: e.clientX, y: e.clientY, t: Date.now(), target: e.target };
+    const cobbHere = COBB.items.size > 0 && cfg.cobbTool !== false;   // v3.87.0: a right click on a Cobb line opens its Delete menu, ring or no ring
+    const ringOk = !!cfg.radialMenu && !(cfg.radialModifier && !e[cfg.radialModifier + 'Key']);
+    if ((!ringOk && !cobbHere) || !cfg.enabled || e.button !== 2 || !isViewport(e.target)) { rDown = null; return; }
+    rDown = { x: e.clientX, y: e.clientY, t: Date.now(), target: e.target, ring: ringOk };
     watchNativeMenu();
   }
   // Watch for OnePacs's own right-click menu (e.g. "Delete Length" on an annotation).
@@ -3217,6 +3637,8 @@
     // Give OnePacs a moment; if it showed its own menu here (on an annotation), stay out of the way.
     setTimeout(() => {
       if (nativeMenuNear(x, y, tgt)) { dbg('OnePacs menu shown: ring skipped'); return; }
+      if (cobbMenuAt(x, y, tgt)) return;
+      if (!rDown0.ring) return;
       openRadial(x, y);
     }, cfg.ringNativeMenuWaitMs);
   }
@@ -6655,6 +7077,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   function setRotateMode(on, why) {
     on = !!on && cfg.freeRotate !== false;
     if (rot.on === on) return;
+    if (on) setCobbMode(false);
     rot.on = on; rot.drag = null;
     rot.label = on ? (readTool(0) || '') : '';
     if (!rot.styleEl) {
@@ -6754,6 +7177,423 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     let n = 0;
     for (const p of enabledEls()) if (rotApply(p, deg)) n++;
     return n;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cobb angle (v3.87.0): draw lines on an image, read the angle between them.
+  //   Pick "Cobb" in the right-click ring, or press the Cobb key (cfg.cobbKey).
+  //   While it is on, a LEFT drag on an image draws a line (click, move, click
+  //   works too). The second line shows the angle between the two, and it follows
+  //   while the line is drawn. cfg.cobbAfter 'chain': the tool stays on and every
+  //   further line is measured against the one before (three lines = two curves);
+  //   Esc, the key again, a double-click or any other tool ends it. 'default': one
+  //   measurement, then the mouse is back on the usual tool.
+  //   Line ends can be dragged at any time. A right click on a line offers
+  //   "Delete Cobb angle"; Delete does the same for the line under the mouse.
+  //   A DISPLAY AID ONLY. The lines belong to this viewer window: they are not
+  //   saved to the study, not sent anywhere and gone when the window closes.
+  //   The radiologist places the lines and checks the number.
+  //   OnePacs never sees the drags, so the tool on its left button stays as it was.
+  // ---------------------------------------------------------------------------
+  const COBB_TOOL = 'Cobb';
+  const COBB = { on: false, items: new Map(), draft: null, drag: null, hover: null, label: '', hooked: new WeakSet(), styleEl: null, menu: null, eatClick: 0, hoverAt: 0, seq: 1 };
+  const COBB_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M3 5l18 4M3 19l18-4"/><path d="M18 9.5v5" stroke-width="1.4" stroke-dasharray="1.5 2.5"/></svg>';
+  function cobbIcon() {
+    const s = document.createElement('span');
+    s.innerHTML = COBB_ICON;
+    s.style.cssText = 'display:block;width:24px;height:24px;margin:0 auto;pointer-events:none;';
+    return s;
+  }
+  // Angle between two lines (image pixels; sx / sy = size of one pixel across / down, 1 and 1 when unknown).
+  // "deg" is the narrow angle between the lines (0-90). One exception, for curves past 90 degrees: when the
+  // lines are stacked so that the link between their middles runs inside the narrow angle, and that angle
+  // is 45 or more, "deg" is the wide angle and "other" the narrow one (shown in brackets).
+  function cobbCalc(a, b, sx, sy) {
+    const ax = (a.x2 - a.x1) * sx, ay = (a.y2 - a.y1) * sy, bx = (b.x2 - b.x1) * sx, by = (b.y2 - b.y1) * sy;
+    const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    if (!(la > 0 && lb > 0)) return null;
+    const acute = Math.acos(Math.min(1, Math.abs(ax * bx + ay * by) / (la * lb))) * 180 / Math.PI;
+    const mx = ((b.x1 + b.x2) - (a.x1 + a.x2)) / 2 * sx, my = ((b.y1 + b.y2) - (a.y1 + a.y2)) / 2 * sy;
+    let wide = false;
+    if (acute >= 45 && Math.hypot(mx, my) > 0) {
+      const s1 = Math.sign(mx * ay - my * ax) || 1, s2 = Math.sign(mx * by - my * bx) || 1;   // point both lines to the same side of the link
+      wide = s1 * s2 * (ax * bx + ay * by) < 0;
+    }
+    return { acute, deg: wide ? 180 - acute : acute, other: wide ? acute : null };
+  }
+  const cobbText = (r) => 'Cobb ' + r.deg.toFixed(1) + '°' + (r.other != null ? ' (' + r.other.toFixed(1) + '°)' : '');
+  // Canvas, image id, canvas-per-screen scale and pixel size of a pane (null while it shows no image).
+  function cobbPane(pane) {
+    try {
+      const en = cs().getEnabledElement(pane), cv = en && en.canvas, img = en && en.image;
+      if (!cv || !img) return null;
+      const r = cv.getBoundingClientRect();
+      if (!r.width || !r.height) return null;
+      const sq = !(+img.columnPixelSpacing > 0 && +img.rowPixelSpacing > 0);
+      return { cv, r, id: String(img.imageId || ''), k: (cv.width || r.width) / r.width, ky: (cv.height || r.height) / r.height, sx: sq ? 1 : +img.columnPixelSpacing, sy: sq ? 1 : +img.rowPixelSpacing };
+    } catch (e) { return null; }
+  }
+  const cobbToC = (pane) => (p) => cs().pixelToCanvas(pane, p);
+  // A mouse position as a canvas point and an image point of that pane.
+  function cobbPos(pane, e, clamp) {
+    const P = cobbPane(pane);
+    if (!P) return null;
+    let x = (e.clientX - P.r.left) * P.k, y = (e.clientY - P.r.top) * P.ky;
+    if (clamp) { x = Math.max(0, Math.min(P.cv.width, x)); y = Math.max(0, Math.min(P.cv.height, y)); }
+    let i = null; try { i = cs().canvasToPixel(pane, { x, y }); } catch (er) {}
+    if (!i || !isFinite(i.x) || !isFinite(i.y)) return null;
+    return { pane, id: P.id, c: { x, y }, i: { x: i.x, y: i.y }, k: P.k, P };
+  }
+  function cobbAt(e) {
+    if (!isViewport(e.target)) return null;
+    const pane = paneOf(e.target);
+    return pane ? cobbPos(pane, e) : null;
+  }
+  const cobbList = (id) => COBB.items.get(id) || [];
+  // What is under canvas point p: a line end (part 'h') or a line (part 'body').
+  function cobbHit(items, toC, p, k) {
+    let best = null;
+    for (const it of items) it.l.forEach((ln, li) => {
+      const a = toC({ x: ln.x1, y: ln.y1 }), b = toC({ x: ln.x2, y: ln.y2 });
+      [a, b].forEach((q, end) => { const d = Math.hypot(p.x - q.x, p.y - q.y); if (d <= 9 * k && (!best || best.part !== 'h' || d < best.d)) best = { it, li, end, part: 'h', d }; });
+      if (!best || best.part !== 'h') { const d = segDist(p, a, b).d; if (d <= 6 * k && (!best || d < best.d)) best = { it, li, part: 'body', d }; }
+    });
+    return best;
+  }
+  // The two line ends that face each other on the side where the lines converge.
+  function cobbNearEnds(A, B) {
+    const d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+    const straight = d(A[0], B[0]) + d(A[1], B[1]) <= d(A[0], B[1]) + d(A[1], B[0]);
+    const pairs = straight ? [[A[0], B[0]], [A[1], B[1]]] : [[A[0], B[1]], [A[1], B[0]]];
+    return d(pairs[0][0], pairs[0][1]) <= d(pairs[1][0], pairs[1][1]) ? pairs[0] : pairs[1];
+  }
+  // One or two lines, and for two the pairing and the number. Everything in canvas pixels; o.k scales
+  // widths and text when the canvas has more pixels than the screen.
+  function cobbDrawItem(ctx, toC, lines, o) {
+    const S = lines.map((ln) => [toC({ x: ln.x1, y: ln.y1 }), toC({ x: ln.x2, y: ln.y2 })]);
+    const k = o.k || 1;
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = o.color; ctx.fillStyle = o.color;
+    ctx.shadowColor = 'rgba(0,0,0,.9)'; ctx.shadowBlur = 2.5 * k;
+    ctx.lineWidth = 1.6 * k;
+    for (const s of S) { ctx.beginPath(); ctx.moveTo(s[0].x, s[0].y); ctx.lineTo(s[1].x, s[1].y); ctx.stroke(); }
+    if (o.handles) { ctx.lineWidth = 1.3 * k; for (const s of S) for (const q of s) { ctx.beginPath(); ctx.arc(q.x, q.y, 4.5 * k, 0, 7); ctx.stroke(); } }
+    const r = S.length === 2 ? cobbCalc(lines[0], lines[1], o.sx || 1, o.sy || 1) : null;
+    if (r) {
+      const [ea, eb] = cobbNearEnds(S[0], S[1]);
+      const cen = { x: (S[0][0].x + S[0][1].x + S[1][0].x + S[1][1].x) / 4, y: (S[0][0].y + S[0][1].y + S[1][0].y + S[1][1].y) / 4 };
+      let at = null, gapTxt = 10;                          // where the number goes, and how far from that point
+      ctx.lineWidth = 1.1 * k; ctx.setLineDash([4 * k, 4 * k]);
+      if (o.look === 'link') {
+        ctx.beginPath(); ctx.moveTo(ea.x, ea.y); ctx.lineTo(eb.x, eb.y); ctx.stroke();
+        at = { x: (ea.x + eb.x) / 2, y: (ea.y + eb.y) / 2 };
+      } else if (o.look === 'none') at = { x: eb.x, y: eb.y };
+      else {
+        // Classic drawing: a perpendicular from each facing end, toward the other line. They cross at the same angle.
+        const nrm = (s, toward) => { let nx = -(s[1].y - s[0].y), ny = s[1].x - s[0].x; const L = Math.hypot(nx, ny) || 1; nx /= L; ny /= L; return nx * toward.x + ny * toward.y < 0 ? { x: -nx, y: -ny } : { x: nx, y: ny }; };
+        const na = nrm(S[0], { x: eb.x - ea.x, y: eb.y - ea.y }), nb = nrm(S[1], { x: ea.x - eb.x, y: ea.y - eb.y });
+        const den = na.x * nb.y - na.y * nb.x, gap = Math.hypot(eb.x - ea.x, eb.y - ea.y);
+        let X = null;
+        if (Math.abs(den) > 1e-4) { const t = ((eb.x - ea.x) * nb.y - (eb.y - ea.y) * nb.x) / den, u = ((eb.x - ea.x) * na.y - (eb.y - ea.y) * na.x) / den; if (t > 0 && u > 0 && t < gap * 3 && u < gap * 3) X = { x: ea.x + na.x * t, y: ea.y + na.y * t }; }
+        if (X) {
+          const ext = 12 * k;                               // a little past the crossing, so the angle itself shows
+          ctx.beginPath(); ctx.moveTo(ea.x, ea.y); ctx.lineTo(X.x + na.x * ext, X.y + na.y * ext); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(eb.x, eb.y); ctx.lineTo(X.x + nb.x * ext, X.y + nb.y * ext); ctx.stroke();
+          ctx.setLineDash([]);
+          const a0 = r.other != null ? Math.atan2(-na.y, -na.x) : Math.atan2(na.y, na.x), a1 = Math.atan2(-nb.y, -nb.x);
+          let da = a1 - a0; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+          ctx.beginPath(); ctx.arc(X.x, X.y, 9 * k, a0, a0 + da, da < 0); ctx.stroke();
+          at = X; gapTxt = 16;
+        } else {
+          // Nearly parallel lines: the perpendiculars cross far away, so only their first part is drawn.
+          for (const [e, n] of [[ea, na], [eb, nb]]) { ctx.beginPath(); ctx.moveTo(e.x, e.y); ctx.lineTo(e.x + n.x * gap * 0.45, e.y + n.y * gap * 0.45); ctx.stroke(); }
+          at = { x: (ea.x + eb.x) / 2, y: (ea.y + eb.y) / 2 };
+        }
+      }
+      ctx.setLineDash([]);
+      let ox = at.x - cen.x, oy = at.y - cen.y; const L = Math.hypot(ox, oy) || 1; ox /= L; oy /= L;
+      const right = ox >= 0, txt = cobbText(r);
+      ctx.font = '600 ' + Math.round(13 * k) + 'px system-ui, -apple-system, "Segoe UI", Arial, sans-serif';
+      ctx.textAlign = right ? 'left' : 'right'; ctx.textBaseline = 'middle';
+      const tx = at.x + (right ? gapTxt : -gapTxt) * k, ty = at.y + oy * 6 * k;
+      ctx.shadowColor = 'transparent'; ctx.lineWidth = 2.5 * k; ctx.strokeStyle = 'rgba(0,0,0,.8)';
+      ctx.strokeText(txt, tx, ty); ctx.fillText(txt, tx, ty);
+    }
+    ctx.restore();
+    return r;
+  }
+  // Runs right after OnePacs has drawn a pane (cornerstone's "image rendered").
+  function cobbRendered(el, det) {
+    if (!cfg.enabled || cfg.cobbTool === false || !det || !det.canvasContext) return;
+    let d = COBB.draft && COBB.draft.pane === el ? COBB.draft : null;
+    if (!COBB.items.size && !d) return;
+    const P = cobbPane(el);
+    if (!P) return;
+    if (d && d.id !== P.id) { COBB.draft = null; d = null; }          // the pane moved on to another image: the unfinished pair is dropped
+    const list = COBB.items.get(P.id);
+    if (!(list && list.length) && !d) return;
+    const ctx = det.canvasContext, toC = cobbToC(el);
+    const o = { color: cfg.colorCobb || '#4dd2ff', look: cfg.cobbLook || 'perp', k: P.k, sx: P.sx, sy: P.sy };
+    ctx.save();
+    try {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      for (const it of list || []) {
+        const hot = (COBB.hover && COBB.hover.it === it) || (COBB.drag && COBB.drag.it === it);
+        cobbDrawItem(ctx, toC, it.l, Object.assign({ handles: COBB.on || hot }, o));
+      }
+      if (d) { const l = []; if (d.l0) l.push(d.l0); if (d.cur) l.push(d.cur); if (l.length) cobbDrawItem(ctx, toC, l, Object.assign({ handles: true }, o)); }
+    } finally { ctx.restore(); }
+  }
+  function cobbHookPane(el) {
+    if (!el || COBB.hooked.has(el) || !cs()) return;
+    COBB.hooked.add(el);
+    const ev = (cs().EVENTS && cs().EVENTS.IMAGE_RENDERED) || 'cornerstoneimagerendered';
+    el.addEventListener(ev, (e) => { try { cobbRendered(el, e.detail); } catch (er) {} });
+  }
+  function cobbRedraw(pane) { try { if (pane && pane.isConnected) { cobbHookPane(pane); cs().updateImage(pane); } } catch (e) {} }
+  function cobbRedrawAll() { for (const el of enabledEls()) cobbRedraw(el); }
+  function cobbCursor() {
+    const h = COBB.hover, g = COBB.drag;
+    const v = g && (g.kind === 'handle' || g.kind === 'body') ? 'grabbing' : h && h.part === 'h' ? 'grab' : COBB.on ? (h && !(COBB.draft && COBB.draft.l0) ? 'move' : 'on') : '';
+    if (!COBB.styleEl) {
+      const sel = (a) => 'html[data-prv-cobb="' + a + '"] canvas:not([data-pan-revert-ui] *), html[data-prv-cobb="' + a + '"] svg:not([data-pan-revert-ui] *)';
+      COBB.styleEl = document.createElement('style');
+      COBB.styleEl.textContent = sel('on') + ' { cursor: crosshair !important; } ' + sel('grab') + ' { cursor: grab !important; } ' + sel('grabbing') + ' { cursor: grabbing !important; } ' + sel('move') + ' { cursor: move !important; }';
+      (document.head || document.documentElement).appendChild(COBB.styleEl);
+    }
+    if (v) document.documentElement.setAttribute('data-prv-cobb', v);
+    else document.documentElement.removeAttribute('data-prv-cobb');
+  }
+  const cobbChained = (d) => !!(d && d.l0 && cobbList(d.id).some((it) => it.l.includes(d.l0)));
+  function setCobbMode(on, why) {
+    on = !!on && cfg.cobbTool !== false && cfg.enabled !== false;
+    if (COBB.on === on) return;
+    if (on) setRotateMode(false);
+    const d = COBB.draft;
+    COBB.on = on; COBB.drag = null; COBB.draft = null;
+    COBB.label = on ? (readTool(0) || '') : '';
+    cobbCursor();
+    if (on) {
+      for (const el of enabledEls()) cobbHookPane(el);
+      toast('Cobb angle: draw a line along each endplate (drag, or click, move, click).\n' +
+        (cfg.cobbAfter === 'default' ? 'Esc cancels.' : 'Every further line is measured against the one before.\nEsc or a double-click ends it.'), 3800);
+    } else if (why && why !== 'measured') {
+      const cut = d && (d.cur || (d.l0 && !cobbChained(d)));
+      toast((cut ? 'Cobb cancelled' : 'Cobb off') + (why === 'key' || why === 'ring' || why === 'Esc' || why === 'done' ? '' : ' (' + why + ')'), 1200);
+    }
+    cobbRedrawAll();
+    log('cobb ' + (on ? 'on' : 'off') + (why ? ' (' + why + ')' : ''));
+  }
+  function cobbScreenLen(pane, ln) {
+    try { const P = cobbPane(pane), a = cs().pixelToCanvas(pane, { x: ln.x1, y: ln.y1 }), b = cs().pixelToCanvas(pane, { x: ln.x2, y: ln.y2 }); return Math.hypot(a.x - b.x, a.y - b.y) / ((P && P.k) || 1); } catch (e) { return 0; }
+  }
+  // The line being drawn is finished (mouse released, or the second click).
+  function cobbFinishLine() {
+    const d = COBB.draft;
+    if (!d || !d.cur) return;
+    const line = d.cur; d.cur = null; d.mode = '';
+    if (cobbScreenLen(d.pane, line) < 10) {              // a click with no line: a double-click
+      if (cobbChained(d)) { setCobbMode(false, 'done'); return; }
+      if (!d.l0) COBB.draft = null;
+      cobbRedraw(d.pane); return;
+    }
+    if (!d.l0) { d.l0 = line; cobbRedraw(d.pane); return; }
+    const it = { n: COBB.seq++, l: [d.l0, line] };
+    COBB.items.set(d.id, cobbList(d.id).concat([it]));
+    if (cfg.cobbAfter === 'default') { COBB.draft = null; setCobbMode(false, 'measured'); }
+    else { COBB.draft = { pane: d.pane, id: d.id, l0: line }; cobbRedraw(d.pane); }
+  }
+  function cobbRemove(id, it) {
+    const list = cobbList(id).filter((x) => x !== it);
+    if (list.length) COBB.items.set(id, list); else COBB.items.delete(id);
+    if (COBB.hover && COBB.hover.it === it) COBB.hover = null;
+    cobbCursor(); cobbRedrawAll();
+  }
+  function cobbClearAll() {
+    const n = [...COBB.items.values()].reduce((s, l) => s + l.length, 0);
+    COBB.items.clear(); COBB.draft = null; COBB.hover = null;
+    cobbCursor(); cobbRedrawAll();
+    return n;
+  }
+  // Does this left press belong to the Cobb tool? (asked at pointerdown and again at mousedown)
+  function cobbWants(at) {
+    if (!at || cfg.cobbTool === false || !cfg.enabled) return null;
+    const d = COBB.draft;
+    if (d && d.cur && d.mode === 'rubber') return { kind: 'rubber' };
+    const hit = COBB.items.size ? cobbHit(cobbList(at.id), cobbToC(at.pane), at.c, at.k) : null;
+    if (hit && hit.part === 'h') return { kind: 'handle', hit };       // a line end can be dragged with any tool
+    if (!COBB.on) return null;
+    if (hit && !(d && d.l0)) return { kind: 'body', hit };
+    return { kind: 'line' };
+  }
+  function cobbMouseDown(e) {
+    if (!e.isTrusted || cfg.cobbTool === false) return;
+    if (COBB.drag) { block(e); return; }
+    if (e.button !== 0 || e.buttons !== 1) return;                     // right / middle presses stay with OnePacs and the ring
+    const at = cobbAt(e), w = cobbWants(at);
+    if (!w) return;
+    block(e);
+    let d = COBB.draft;
+    if (w.kind === 'rubber') {
+      COBB.drag = { kind: 'wait', pane: d.pane };
+      if (at.pane !== d.pane || at.id !== d.id) { d.cur = null; if (!d.l0) COBB.draft = null; cobbRedraw(d.pane); return; }   // clicked another image: that line is dropped
+      d.cur.x2 = at.i.x; d.cur.y2 = at.i.y;
+      cobbFinishLine(); return;
+    }
+    if (w.kind === 'handle') { COBB.drag = { kind: 'handle', pane: at.pane, id: at.id, it: w.hit.it, li: w.hit.li, end: w.hit.end }; cobbCursor(); return; }
+    if (w.kind === 'body') { COBB.drag = { kind: 'body', pane: at.pane, id: at.id, it: w.hit.it, li: w.hit.li, from: at.i, orig: Object.assign({}, w.hit.it.l[w.hit.li]), sx: e.clientX, sy: e.clientY, moved: false }; return; }
+    if (d && (d.pane !== at.pane || d.id !== at.id)) { const old = d.pane; COBB.draft = d = null; cobbRedraw(old); }           // a line on another image starts a new pair there
+    if (!d) d = COBB.draft = { pane: at.pane, id: at.id, l0: null };
+    d.cur = { x1: at.i.x, y1: at.i.y, x2: at.i.x, y2: at.i.y }; d.mode = 'drag'; d.sx = e.clientX; d.sy = e.clientY;
+    COBB.drag = { kind: 'draw', pane: at.pane };
+    cobbRedraw(at.pane);
+  }
+  function cobbEndDrag(e) {
+    const g = COBB.drag, d = COBB.draft;
+    COBB.drag = null; COBB.eatClick = Date.now() + 350;
+    if (g.kind === 'draw' && d && d.cur) {
+      if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) >= 6) cobbFinishLine();
+      else d.mode = 'rubber';                                          // a click: the line follows the mouse until the next click
+    } else if (g.kind === 'body' && !g.moved && COBB.on && !(d && d.l0)) {
+      COBB.draft = { pane: g.pane, id: g.id, l0: g.it.l[g.li] };       // a click on a line: it becomes the first line of a new pair
+      toast('Cobb: that line is the first of a new pair. Draw the next line.', 2000);
+    }
+    cobbCursor();
+    if (g.kind === 'handle' || g.kind === 'body') cobbRedrawAll(); else cobbRedraw(g.pane);
+  }
+  function cobbMouseMove(e) {
+    if (!e.isTrusted) return;
+    const g = COBB.drag, d = COBB.draft;
+    if (g) {
+      block(e);
+      if (!(e.buttons & 1)) { cobbEndDrag(e); return; }               // the release happened outside the window
+      if (g.kind === 'wait') return;
+      const at = cobbPos(g.pane, e, g.kind !== 'body');
+      if (!at) return;
+      if (g.kind === 'draw' && d && d.cur) { d.cur.x2 = at.i.x; d.cur.y2 = at.i.y; }
+      else if (g.kind === 'handle') { const ln = g.it.l[g.li]; if (g.end) { ln.x2 = at.i.x; ln.y2 = at.i.y; } else { ln.x1 = at.i.x; ln.y1 = at.i.y; } }
+      else if (g.kind === 'body') {
+        if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) < 4) return;
+        g.moved = true;
+        const ln = g.it.l[g.li], dx = at.i.x - g.from.x, dy = at.i.y - g.from.y;
+        ln.x1 = g.orig.x1 + dx; ln.y1 = g.orig.y1 + dy; ln.x2 = g.orig.x2 + dx; ln.y2 = g.orig.y2 + dy;
+      }
+      cobbRedraw(g.pane); return;
+    }
+    if (d && d.cur && d.mode === 'rubber') {                           // between the two clicks of a clicked line
+      const at = cobbPos(d.pane, e, true);
+      if (at) { d.cur.x2 = at.i.x; d.cur.y2 = at.i.y; cobbRedraw(d.pane); }
+      return;
+    }
+    if (!COBB.items.size || cfg.cobbTool === false || !cfg.enabled) { if (COBB.hover) { COBB.hover = null; cobbCursor(); } return; }
+    if (e.buttons) return;
+    const now = Date.now();
+    if (now - COBB.hoverAt < 30) return;
+    COBB.hoverAt = now;
+    const at = cobbAt(e), was = COBB.hover;
+    const h = at ? cobbHit(cobbList(at.id), cobbToC(at.pane), at.c, at.k) : null;
+    COBB.hover = h ? Object.assign({ pane: at.pane, id: at.id }, h) : null;
+    if ((was && was.it) !== (h && h.it) || (was && was.part) !== (h && h.part)) {
+      cobbCursor();
+      if (!COBB.on && (was && was.it) !== (h && h.it)) { if (was) cobbRedraw(was.pane); if (h) cobbRedraw(at.pane); }   // show / hide the grab circles
+    }
+  }
+  function cobbMouseUp(e) {
+    if (!COBB.drag || !e.isTrusted) return;
+    block(e);
+    if (e.button === 0) cobbEndDrag(e);
+  }
+  // Pointer events of our presses never reach OnePacs either (no preventDefault on them).
+  function cobbPointer(e) {
+    if (!e.isTrusted || cfg.cobbTool === false) return;
+    if (COBB.menu && e.type === 'pointerdown' && !(e.target.closest && e.target.closest('[data-prv-cobb-menu]'))) cobbCloseMenu();
+    if (COBB.drag) { block(e); return; }
+    if (e.type === 'pointerdown' && e.button === 0 && e.buttons === 1 && cobbWants(cobbAt(e))) block(e);
+  }
+  function cobbClick(e) {
+    if (!e.isTrusted || e.button !== 0 || !isViewport(e.target)) return;
+    if (Date.now() < COBB.eatClick || (COBB.on && cfg.enabled && paneOf(e.target))) block(e);   // no single / double-click actions from OnePacs (pane maximise) while measuring
+  }
+  function cobbKey(e) {
+    if (!e.isTrusted || capturingKey || recording || isTyping(e.target) || !cfg.enabled) return;
+    if (COBB.menu && e.key === 'Escape') { cobbCloseMenu(); block(e); return; }
+    if (keyIs(e, cfg.cobbKey)) {
+      if (!COBB.on && opKeyYield('cobbKey', 'Cobb')) return;           // also one of the user's OnePacs keys, not sorted out in ⚙ yet: OnePacs keeps it
+      block(e);
+      if (e.repeat) return;
+      if (cfg.cobbTool === false) { toast('The Cobb angle tool is off in ⚙ settings.', 1800); return; }
+      setCobbMode(!COBB.on, 'key');
+      return;
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && COBB.hover && !COBB.drag && cfg.cobbTool !== false) { block(e); cobbRemove(COBB.hover.id, COBB.hover.it); return; }
+    if (!COBB.on) return;
+    if (e.key === 'Escape') { block(e); setCobbMode(false, 'Esc'); return; }   // this Esc only ends Cobb (it does not reach OnePacs's "Default Toolset")
+    for (const hk of Object.values(cfg.toolHotkeys || {})) if (hk && keyIs(e, Object.assign({ ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }, hk))) { setCobbMode(false, 'tool key'); return; }
+  }
+  function cobbWatch() {
+    if (!COBB.on && !COBB.items.size) return;
+    for (const el of enabledEls()) if (!COBB.hooked.has(el)) { cobbHookPane(el); const P = cobbPane(el); if (P && COBB.items.has(P.id)) cobbRedraw(el); }   // a pane made by a layout change
+    if (!COBB.on || COBB.drag) return;
+    const d = COBB.draft;
+    if (d && !d.pane.isConnected) COBB.draft = null;
+    const t = readTool(0) || '';
+    if (t && COBB.label && t !== COBB.label) setCobbMode(false, 'tool picked');
+  }
+  // Right click on a Cobb line: a small menu of our own instead of the ring.
+  function cobbCloseMenu() { if (COBB.menu) { COBB.menu.remove(); COBB.menu = null; } }
+  function cobbMenuAt(x, y, target) {
+    if (cfg.cobbTool === false || !cfg.enabled || !COBB.items.size) return false;
+    const pane = paneOf(target) || paneOf(document.elementFromPoint(x, y) || document.body);
+    const at = pane ? cobbPos(pane, { clientX: x, clientY: y }) : null;
+    if (!at) return false;
+    const list = cobbList(at.id), hit = cobbHit(list, cobbToC(pane), at.c, at.k * 1.5);
+    if (!hit) return false;
+    cobbCloseMenu();
+    const m = document.createElement('div');
+    m.setAttribute('data-prv-cobb-menu', '1');
+    m.style.cssText = UI_BASE + `position:fixed;left:${Math.max(4, Math.min(x, innerWidth - 230))}px;top:${Math.max(4, Math.min(y, innerHeight - 70))}px;z-index:2147483647;` +
+      'background:rgba(22,22,22,.97);border:1px solid #4aa3df;border-radius:8px;padding:4px 0;box-shadow:0 4px 14px rgba(0,0,0,.7);';
+    const row = (txt, fn) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = txt;
+      b.style.cssText = 'display:block;width:100%;text-align:left;padding:6px 14px;margin:0;border:0;cursor:pointer;font:12px system-ui,sans-serif;color:#eee;background:transparent;white-space:nowrap;';
+      b.onmouseenter = () => { b.style.background = '#2f5f80'; };
+      b.onmouseleave = () => { b.style.background = 'transparent'; };
+      for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click', 'contextmenu']) b.addEventListener(t, (ev) => { ev.stopPropagation(); if (t === 'contextmenu') ev.preventDefault(); });
+      b.addEventListener('pointerup', (ev) => { ev.stopPropagation(); if (ev.button !== 0 && ev.button !== 2) return; if (ev.button === 2) suppressMenuUntil = Date.now() + 600; cobbCloseMenu(); fn(); });
+      m.appendChild(b);
+    };
+    row('Delete Cobb angle', () => cobbRemove(at.id, hit.it));
+    if (list.length > 1) row('Delete all ' + list.length + ' on this image', () => { for (const it of list.slice()) cobbRemove(at.id, it); });
+    COBB.menu = m;
+    mountUi(m);
+    return true;
+  }
+  // Console: __panRevertCobb() -> what the Cobb tool holds (send this if the lines or the number look wrong).
+  try {
+    (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window).__panRevertCobb = () => {
+      const L = ['Cobb tool ' + (cfg.cobbTool === false ? 'OFF in settings' : COBB.on ? 'on' : 'ready') + ', look ' + (cfg.cobbLook || 'perp') + ', after ' + (cfg.cobbAfter || 'chain') + ', images with lines: ' + COBB.items.size];
+      enabledEls().forEach((el, i) => {
+        const P = cobbPane(el);
+        if (!P) { L.push('pane ' + (i + 1) + ': no image'); return; }
+        const list = cobbList(P.id);
+        L.push('pane ' + (i + 1) + ': canvas ' + P.cv.width + 'x' + P.cv.height + ' on ' + Math.round(P.r.width) + 'x' + Math.round(P.r.height) + ' px, pixel size ' + (P.sx === 1 && P.sy === 1 ? 'square or unknown' : P.sx + ' x ' + P.sy) + ', hooked ' + COBB.hooked.has(el) + ', pairs ' + list.length +
+          (list.length ? ': ' + list.map((it) => { const r = cobbCalc(it.l[0], it.l[1], P.sx, P.sy); return r ? cobbText(r) : '?'; }).join(', ') : ''));
+      });
+      return L.join('\n');
+    };
+  } catch (e) {}
+  function activateCobb() {
+    window.addEventListener('mousedown', cobbMouseDown, true);
+    window.addEventListener('mousemove', cobbMouseMove, true);
+    window.addEventListener('mouseup', cobbMouseUp, true);
+    for (const t of ['pointerdown', 'pointermove', 'pointerup']) window.addEventListener(t, cobbPointer, true);
+    for (const t of ['click', 'dblclick']) window.addEventListener(t, cobbClick, true);
+    window.addEventListener('keydown', cobbKey, true);
+    window.addEventListener('wheel', () => cobbCloseMenu(), { capture: true, passive: true });
+    window.addEventListener('blur', () => { if (COBB.drag) { COBB.drag = null; cobbCursor(); } cobbCloseMenu(); });
+    every(500, 'cobb watch', cobbWatch);
   }
 
   // ---------------------------------------------------------------------------
@@ -9573,5 +10413,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.86.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.87.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
