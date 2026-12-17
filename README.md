@@ -7,7 +7,8 @@ Internal use only. Each radiologist validates the tools before diagnostic use.
 
 ## Before a release
 
-1. Bump the version in the script's `// @version` line and in its `[Pan-revert] vX loaded` log line.
+1. Bump the version in the script's `// @version` line and in its `SCRIPT_VERSION` constant (since v3.88.0 the
+   "loaded" log line and the Chrome extension copy take it from there).
 2. Run the mock checks: `node tests/run-all.cjs`. The total line must show 0 fail. See
    [tests/README.md](tests/README.md) for what they cover and how to add one.
 3. `node --check onepacs-length-to-pan.user.js`.

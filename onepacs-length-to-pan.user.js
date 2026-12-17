@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.87.2
+// @version      3.88.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -65,6 +65,10 @@
 
 (function () {
   'use strict';
+  // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
+  // changes it together with the @version line above and the extension's manifest.json.
+  const SCRIPT_VERSION = '3.88.0';
+  function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
   // dormant; to bring it back, set this to true in a new release.
@@ -331,7 +335,53 @@
   }
   migrateCfg();
   const RING_TOOLS_ALL = ['Length', 'Angle', 'Cobb', 'Ellipse', 'ROI', 'Rotate', 'Arrow', 'Freehand', 'Polygon', 'Rectangle', 'Crosshairs', 'Probe', 'Stack', 'Zoom', 'Mag', 'W/L', 'Pan'];
-  const save = () => GM_setValue(KEY, JSON.stringify(cfg));
+  // v3.88.0: settings safety. Each open window (viewer, reporting window, a second viewer, a frame)
+  // keeps its own copy of the settings. save() used to write that whole copy, so a window opened
+  // earlier could put back a setting that had been changed since in another window. Now a window
+  // writes only what IT changed since it last read or wrote the settings, merged into the latest
+  // saved copy, and takes over what other windows changed. Nested settings (key lists, colors) are
+  // merged one entry at a time. Reset and Import write everything (that is their job), after first
+  // taking over the latest copy. The viewer also takes over other windows' changes every 2 s.
+  const cfgCopy = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+  const cfgSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const cfgIsObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  let cfgBase = cfgCopy(cfg);                               // the settings as this window last read or wrote them
+  let cfgSeen = (() => { try { return GM_getValue(KEY, '{}'); } catch (e) { return ''; } })();   // the saved text at that moment
+  function cfgMerge(into, base, cur) {                      // what changed from base to cur, written into `into`
+    for (const k of new Set([...Object.keys(base), ...Object.keys(cur)])) {
+      if (!(k in cur)) { delete into[k]; continue; }
+      if (k in base && cfgSame(base[k], cur[k])) continue;
+      if (k in base && cfgIsObj(base[k]) && cfgIsObj(cur[k]) && cfgIsObj(into[k])) { cfgMerge(into[k], base[k], cur[k]); continue; }
+      into[k] = cfgCopy(cur[k]);
+    }
+    return into;
+  }
+  function cfgAdopt(latest) {                               // latest saved copy + this window's unsaved changes -> cfg
+    let changed = false;
+    for (const k of Object.keys(latest)) if (!cfgSame(cfg[k], latest[k])) { cfg[k] = cfgCopy(latest[k]); changed = true; }
+    return changed;
+  }
+  function cfgPull() {                                      // take over what other windows saved; true if anything changed
+    let s; try { s = GM_getValue(KEY, '{}'); } catch (e) { return false; }
+    if (s === cfgSeen) return false;
+    const latest = safeParse(s);
+    const changed = cfgAdopt(cfgMerge(cfgCopy(latest), cfgBase, cfg));
+    cfgBase = Object.assign(cfgCopy(cfgBase), latest);
+    cfgSeen = s;
+    return changed;
+  }
+  function cfgWrite(out) {
+    const text = JSON.stringify(out);
+    GM_setValue(KEY, text);
+    cfgBase = cfgCopy(cfg); cfgSeen = text;
+  }
+  function save() {
+    let s = '{}'; try { s = GM_getValue(KEY, '{}'); } catch (e) {}
+    const out = s === cfgSeen ? cfgCopy(cfg) : cfgMerge(safeParse(s), cfgBase, cfg);
+    cfgAdopt(out);
+    cfgWrite(out);
+  }
+  function saveAll() { cfgWrite(cfgCopy(cfg)); }            // Reset and Import: this window's settings, whole
   const isTop = window.top === window;
   const frameTag = isTop ? '' : ' (frame)';
 
@@ -467,6 +517,17 @@
   }
   const UI_BASE = 'margin:0;inset:auto;overflow:visible;';
   let toastEl = null, toastTimer = null;
+  // v3.88.0: say "copied" only when the copy worked. Chrome refuses the clipboard when the page
+  // doesn't have the focus; the message then says so.
+  function copyText(text, okMsg, ms, failMsg) {
+    const fail = () => toast(failMsg || 'Not copied: Chrome blocked the clipboard. Click the page and try again.', Math.max(ms || 0, 4000));
+    try {
+      const p = navigator.clipboard && navigator.clipboard.writeText(String(text));
+      if (!p || typeof p.then !== 'function') { fail(); return; }
+      p.then(() => { if (okMsg) toast(okMsg, ms || 2500); }, fail);
+    } catch (e) { fail(); }
+  }
+  const NOT_COPIED = '\n(not copied: Chrome blocked the clipboard; click the page and try again)';
   function toast(msg, ms = 1200) {
     if (!toastEl) {
       toastEl = document.createElement('div');
@@ -1425,7 +1486,7 @@
   }
   // ⚙ "Copy the CAD check": what the script sees (no names, IDs or dates).
   function cadCheck() {
-    const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
+    const ver = scriptVersion() || '';
     const L = ['CAD check v' + ver + frameTag + ' · CAD ' + (CAD.on ? 'ON' : 'off')];
     const panes = cadPanes();
     L.push('Mammo panes on screen: ' + panes.length + ' (of ' + enabledEls().length + ' panes)');
@@ -1536,6 +1597,7 @@
     activateWindowPlacement();
     every(400, 'default tool watch', watchLeftLabel);
     every(2000, 'OnePacs keys', opTick);   // v3.87: the user's own OnePacs shortcut list
+    every(2000, 'settings from other windows', () => { if (!capturingKey) cfgPull(); });   // v3.88.0
     window.addEventListener('keydown', (e) => {
       if (!e.isTrusted || capturingKey || e.repeat) return;
       const h = cfg.layoutHotkey;
@@ -1580,7 +1642,7 @@
   }
   function perfReport() {
     const mins = Math.max(0.1, (Date.now() - PERF.since) / 60000);
-    const L = ['v' + ((typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '?') + ' performance, ' + mins.toFixed(1) + ' min, light mode ' + (cfg.lightMode ? 'ON' : 'off') + ', page ' + (document.hidden ? 'hidden' : 'visible'),
+    const L = ['v' + (scriptVersion() || '?') + ' performance, ' + mins.toFixed(1) + ' min, light mode ' + (cfg.lightMode ? 'ON' : 'off') + ', page ' + (document.hidden ? 'hidden' : 'visible'),
       'DOM nodes: ' + document.getElementsByTagName('*').length + ', panes: ' + (() => { try { return bigPanes().length; } catch (e) { return '?'; } })() + ', pop-out: ' + (swDoc() ? 'open' : 'closed'),
       'watchers: list ' + (swObs ? 'on' : 'off') + ', right-click menu ' + (nativeWatch ? 'ON (should be off)' : 'off') + ', tool row ' + (hideObs ? 'ON' : 'off') + ', shifted overlays ' + shifted.size,
       'job: runs, avg ms, max ms, ms per minute'];
@@ -2154,15 +2216,15 @@
       { k: 'cadTomoNear', label: 'Tomo: dashed outline on nearby slices', type: 'num', min: 0, max: 10, step: 1, unit: 'slices', apply: () => { try { cadRedraw(); } catch (e) {} }, help: 'Solid on the slice the CAD marked, dashed this many slices either side. 0 = marked slice only.' },
       { k: 'cadMatchView', label: 'When the CAD marked an image the viewer doesn’t have, show its marks on the same side and view', type: 'bool', apply: () => { try { cadRedraw(); } catch (e) {} }, help: 'CAD often runs on the “For Processing” copy of each view. Its marks go on the shown image of the same laterality and view (e.g. R CC), scaled by pixel spacing.' },
       { k: 'cadModalities', label: 'CAD works on', type: 'select', opts: [['MG', 'MG (mammograms and tomo)'], ['MG,OT,SC', 'MG, plus tomo saved as OT/SC']], apply: () => { try { cadChipRender(); cadRedraw(); } catch (e) {} } },
-      { label: 'Copy the CAD check (mammograms)', type: 'action', run: () => { const t = cadCheck(); try { navigator.clipboard.writeText(t); } catch (e) {} toast(t, 8000); } },
+      { label: 'Copy the CAD check (mammograms)', type: 'action', run: () => { const t = cadCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { h: 'Mammograms: tomo loading and memory (v3.71.0)' },
       { k: 'tomoNearOnly', label: 'Tomo: load only the slices near the one on screen', type: 'bool', apply: () => { try { tomoTick(); } catch (e) {} }, help: 'OnePacs loads every slice of every tomo pane at once. With this on, only the slices either side of the shown one load ahead; the window follows as you scroll, and slices further away load when you reach them. Other images go back to OnePacs’s own loading when no tomo is on screen.' },
       { k: 'tomoNearSlices', label: 'Tomo: slices to load ahead, each side', type: 'num', min: 2, max: 60, step: 1, unit: 'slices', apply: () => { try { tomoTick(); } catch (e) {} } },
       { k: 'tomoAhead', label: 'Tomo: extra slices to load ahead in the scroll direction', type: 'num', min: 0, max: 60, step: 2, unit: 'slices', help: 'Fewer “Decompressing…” waits while stacking. Loads one at a time and waits while the slice you’re on is still loading. Each slice is about 19 MB in memory, so 20 ahead is about 370 MB per pane. 0 = off.' },
       { k: 'tomoFreeHidden', label: 'Free the memory of a tomo series 15 s after it leaves the screen', type: 'bool', help: 'Its slices load again if you show it again.' },
       { k: 'tomoCacheMB', label: 'Image memory limit (0 = OnePacs’s own)', type: 'num', min: 0, max: 4096, step: 128, unit: 'MB', apply: () => { try { tomoApplyCache(); } catch (e) {} }, help: 'How much decoded image data the viewer keeps. Images share the browser tab’s memory (about 4 GB), so the script never sets more than about 1.8 GB. Suggested: 1536 MB.' },
-      { label: 'Copy the tomo memory check', type: 'action', run: () => { const t = tomoCheck(); try { navigator.clipboard.writeText(t); } catch (e) {} toast(t, 8000); } },
-      { label: 'Free images and measure (10 s test)', type: 'action', run: async () => { toast('Freeing images not on screen and measuring for 10 s…', 3000); const t = await tomoFreeTest(); try { navigator.clipboard.writeText(t); } catch (e) {} toast(t + '\n(copied)', 10000); } },
+      { label: 'Copy the tomo memory check', type: 'action', run: () => { const t = tomoCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
+      { label: 'Free images and measure (10 s test)', type: 'action', run: async () => { toast('Freeing images not on screen and measuring for 10 s…', 3000); const t = await tomoFreeTest(); copyText(t, t + '\n(copied)', 10000, t + NOT_COPIED); } },
       { h: 'Pane frames (never drawn over the image: the image area shrinks to fit)' },
       { k: 'paneBorders', label: 'Colored frame: current vs prior', type: 'bool', apply: refreshPanes },
       { k: 'paneFramePx', label: 'Frame width', type: 'num', min: 1, max: 6, step: 1, unit: 'px', apply: refreshPanes, help: 'Colors: Colors page.' },
@@ -2177,8 +2239,8 @@
       { k: 'suvVolume', label: 'Ellipse on a PET pane → SUVmax in a sphere around it (one numbered chip per ellipse)', type: 'bool', apply: suvApply, help: 'Draw OnePacs’s Ellipse on a PET (PT) pane. The highest SUVbw in a sphere centred on it (radius = the ellipse’s mean radius, through every slice it reaches) shows in a chip on the toolbar; click it to go to that slice. Validate against a reference workstation before any diagnostic use.' },
       { k: 'suvShowSphere', label: 'Show the sphere while stacking', type: 'bool', apply: () => suvRedraw(), help: 'A thin dashed circle on each slice the sphere reaches; solid orange with “max” on the slice with the highest value. Drawn on the image (an agreed exception, like the label line).' },
       { k: 'suvLabelLine', label: 'Also show it under the ellipse’s own label', type: 'bool', apply: () => suvRedraw(), help: 'One line in the label’s font and color. It is drawn on the image, like OnePacs’s label (an agreed exception to the never-cover-pixels rule).' },
-      { label: 'Copy the SUV check (send it if the number looks wrong)', type: 'action', run: () => { const t = suvCheck(); try { navigator.clipboard.writeText(t); } catch (e) {} toast(t, 8000); } },
-      { label: 'Copy the last SUV details', type: 'action', run: () => { const t = suvReport(); try { navigator.clipboard.writeText(t); } catch (e) {} toast(t, 6000); } },
+      { label: 'Copy the SUV check (send it if the number looks wrong)', type: 'action', run: () => { const t = suvCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
+      { label: 'Copy the last SUV details', type: 'action', run: () => { const t = suvReport(); copyText(t, t + '\n(copied)', 6000, t + NOT_COPIED); } },
     ] },
     { id: 'colors', name: 'Colors', items: [
       { h: 'Dates (viewer panes and series window)' },
@@ -2489,7 +2551,7 @@
     for (const t of ['keydown', 'keyup', 'keypress']) el.addEventListener(t, (e) => e.stopPropagation());
     for (const t of ['wheel', 'contextmenu']) el.addEventListener(t, (e) => e.stopPropagation());
     const mk = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt != null) n.textContent = txt; return n; };
-    const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
+    const ver = scriptVersion() || '';
 
     const hd = mk('div', 'prv-hd');
     hd.appendChild(mk('b', '', 'OnePacs helper settings'));
@@ -2783,12 +2845,13 @@
   // Learned facts about the viewer itself, not choices: kept by Reset.
   const RESET_KEEP = ['lastLeftTool', 'panelW', 'panelH', 'icons', 'iconsVer', 'iconTint', 'paletteSel', 'swHow', 'swExpandHow', 'swPos', 'swOn', 'wlScope31'];
   function resetAll() {
+    try { cfgPull(); } catch (e) {}   // v3.88.0: keep what Reset keeps from the latest saved copy
     const prevLayout = !!cfg.customLayout;
     const keep = {}; for (const k of RESET_KEEP) if (k in cfg) keep[k] = cfg[k];
     for (const k of Object.keys(cfg)) delete cfg[k];
     Object.assign(cfg, clone(DEFAULTS), keep);
     for (const f of MIGRATION_FLAGS) cfg[f] = true;   // v3.86.0: the defaults already include every one-time move
-    save();
+    saveAll();
     liveApplyAll(prevLayout);
     toast('All settings are back to the defaults.', 2500);
     if (panelEl) { togglePanel(); togglePanel(); }
@@ -2805,7 +2868,7 @@
   //   not settings: they are no longer exported, and are skipped when an older file is imported.
   const BACKUP_SKIP = new Set(['icons', 'iconsVer', 'iconTint', 'swHow', 'swExpandHow', 'flipSeries', 'swOrders', 'opSeen', 'opFollowed', 'opNotes', 'opYieldHints', 'opTake']);   // v3.87.0: what was seen of one user's OnePacs keys is not a setting
   function exportSettings() {
-    const out = { app: 'onepacs-pan-revert', version: (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '', saved: new Date().toISOString(), settings: {} };
+    const out = { app: 'onepacs-pan-revert', version: scriptVersion() || '', saved: new Date().toISOString(), settings: {} };
     for (const k of Object.keys(cfg)) if (!BACKUP_SKIP.has(k)) out.settings[k] = cfg[k];
     const text = JSON.stringify(out, null, 1);
     try {
@@ -2814,8 +2877,7 @@
       a.download = 'onepacs-helper-settings-' + new Date().toISOString().slice(0, 10) + '.json';
       document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     } catch (e) {}
-    try { navigator.clipboard.writeText(text); } catch (e) {}
-    toast('Settings saved to Downloads (and copied).', 2500);
+    copyText(text, 'Settings saved to Downloads (and copied).', 2500, 'Settings saved to Downloads. (Not copied: Chrome blocked the clipboard.)');
   }
   // v3.23: every key is checked against the defaults before anything is applied;
   // unknown keys and wrong types are skipped and counted. Applied live.
@@ -2824,6 +2886,7 @@
     let o; try { o = JSON.parse(text); } catch (e) { toast('That isn\u2019t a settings file.', 2500); return; }
     const st = o && o.app === 'onepacs-pan-revert' && o.settings ? o.settings : null;
     if (!st || typeof st !== 'object' || Array.isArray(st)) { toast('That isn\u2019t a settings file.', 2500); return; }
+    try { cfgPull(); } catch (e) {}   // v3.88.0: start from the latest saved copy
     const prevLayout = !!cfg.customLayout;
     let ok = 0, skipped = 0;
     for (const k of Object.keys(st)) {
@@ -2847,7 +2910,7 @@
     delete cfg.opFollowed;   // v3.87.0: the tool keys are taken again from this user's own OnePacs list, not from the file
     // Numbers outside what the panel allows are pulled back into range.
     for (const g of SETTINGS) for (const it of g.items) if (it.type === 'num' && it.k && typeof cfg[it.k] === 'number') cfg[it.k] = Math.max(it.min, Math.min(it.max, cfg[it.k]));
-    save();
+    saveAll();
     liveApplyAll(prevLayout);
     toast('Settings imported: ' + ok + ' applied' + (skipped ? ', ' + skipped + ' skipped (unknown or wrong type)' : '') + (o.version ? '\nFrom v' + o.version + '.' : '') + '\nWindow placement settings apply the next time a window opens.', 4500);
     if (panelEl) { togglePanel(); togglePanel(); }
@@ -3500,6 +3563,12 @@
     return null;
   }
 
+  // v3.88.0: a chord reads the tools to put back when it starts. If the previous chord's put-back
+  // had not finished, it read the chord's own tool (W/L, Zoom) and left that on the button. Each
+  // chord now waits (at most 1.5 s) for the previous put-back, and an old chord's late answer can no
+  // longer take over a newer chord.
+  let chordRestoreP = Promise.resolve();
+  const chordRestore = (drive) => { chordRestoreP = Promise.resolve().then(() => drive.restore()).catch(() => {}); };
   function startChord(e, name, firstReachedViewer = true) {
     const tool = cfg.chords[name];
     const first = name === 'left+right'
@@ -3512,8 +3581,9 @@
     rDown = null; down = null; closeRadial();
     if (nativeWatch) { nativeWatch.obs.disconnect(); nativeWatch = null; }
     dbg('Chord ' + name + ': ' + tool);
-    prepareDrive(tool).then((drive) => {
-      if (!chord || chord.done) { if (drive && drive.restore) drive.restore(); return; }
+    const me = chord;
+    Promise.race([chordRestoreP, new Promise((r) => setTimeout(r, 1500))]).then(() => (chord === me && !me.done ? prepareDrive(tool) : null)).then((drive) => {
+      if (chord !== me || me.done) { if (drive && drive.restore) chordRestore(drive); return; }
       if (!drive) { toast('Chord: could not switch to ' + tool, 2500); chord.done = true; return; }
       chord.drive = drive;
       // Start where the chord began, then catch up with any movement made while switching.
@@ -3530,7 +3600,7 @@
     const c = chord;
     if (c.ready && c.drive) {
       synthMouse('mouseup', c.drive.button, c.x, chordY(c, c.y), 0);
-      if (c.drive.restore) setTimeout(() => c.drive.restore(), 60);
+      if (c.drive.restore) chordRestoreP = new Promise((res) => setTimeout(() => { chordRestore(c.drive); chordRestoreP.then(res); }, 60));
     }
   }
 
@@ -7798,10 +7868,11 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       if (info.current === true) return;
       if (info.current === null && !(info.uid && curUid && info.uid !== curUid)) return;   // from OnePacs's records: must be another study
       if (!info.stamp) return;
-      const key = curInfo.desc + '|' + JSON.stringify(curInfo.stamp) + '>' + info.desc + '|' + JSON.stringify(info.stamp);
+      const key = curInfo.desc + '|' + JSON.stringify(curInfo.stamp) + '>' + info.desc + '|' + JSON.stringify(info.stamp) + '|' + (info.uid || '') + '|' + (curUid || '');   // v3.88.0: + study ids
       if (cmpSent.has(key)) return;
       cmpSent.add(key); capMap(cmpSent, 500);
-      const msg = { type: 'prior-viewed', host: location.host, t: Date.now(), current: curInfo, prior: Object.assign({ stamp: info.stamp }, split(info.desc, info.mod)) };
+      // v3.88.0: each study's UID goes along, so the reporting window can match OnePacs's own records.
+      const msg = { type: 'prior-viewed', host: location.host, t: Date.now(), current: Object.assign({ uid: curUid || '' }, curInfo), prior: Object.assign({ stamp: info.stamp, uid: info.uid ? String(info.uid) : '' }, split(info.desc, info.mod)) };
       try { if (!cmpBc) cmpBc = new BroadcastChannel(CMP_CHANNEL_()); cmpBc.postMessage(msg); } catch (e) {}
       try {
         const list = JSON.parse(localStorage.getItem(CMP_STORE_()) || '[]').filter((m) => Date.now() - m.t < 2 * 3600e3).slice(-30);
@@ -7845,8 +7916,8 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       let mine = ''; try { mine = JSON.stringify(JSON.parse(localStorage.getItem(CMP_STORE_()) || '[]').slice(-3)); } catch (e) {}
       const text = replies.length ? replies.join('\n---\n') + '\n--- viewer sent: ' + mine
         : 'NO ANSWER from the reporting window: the script is not running there (not updated, or Tampermonkey not allowed on /web/). Viewer sent: ' + mine;
-      try { navigator.clipboard.writeText(text); } catch (e) {}
-      toast(replies.length ? 'Check copied: paste it to Claude.' : 'The reporting window did not answer (script not running there).\nDetails copied.', 4000);
+      copyText(text, replies.length ? 'Check copied: paste it to Claude.' : 'The reporting window did not answer (script not running there).\nDetails copied.', 4000,
+        (replies.length ? 'Check ready' : 'The reporting window did not answer (script not running there)') + NOT_COPIED);
     }, 1500);
   }
 
@@ -8491,7 +8562,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     const B = [];          // last 30 minutes of this page
     const peers = new Map();   // other pages: id -> { kind, t, heap }
     let cur = null, wasHidden = document.hidden, last = performance.now();
-    const ver = () => (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '?';
+    const ver = () => scriptVersion() || '?';
     const heapMB = () => { try { const m = performance.memory; return m ? Math.round(m.usedJSHeapSize / 1048576) : 0; } catch (e) { return 0; } };
     const limitMB = () => { try { const m = performance.memory; return m ? Math.round(m.jsHeapSizeLimit / 1048576) : 0; } catch (e) { return 0; } };
     function tabs() {
@@ -8620,7 +8691,10 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       if (!rs.some((r) => findToggle(r.row))) return 'study history not loaded yet';
       if (!reportIsFor(rs, msg.current)) return 'this report is for another study';
       const want = normDesc(msg.prior.desc), mod = priorMod(msg.prior);
-      const hits = rs.filter((r) => sameStamp(r.stamp, msg.prior.stamp) && !sameStamp(r.stamp, msg.current.stamp) || (sameStamp(r.stamp, msg.prior.stamp) && normDesc(r.text).includes(want)))
+      // v3.88.0: OnePacs's own study id first: where the grid's records can be read and one row
+      // carries the prior's UID, that row is the one. Otherwise date, time and description, as before.
+      const byUid = rowOfUid(rs, msg.prior.uid);
+      const hits = byUid ? [{ r: byUid, score: 99 }] : rs.filter((r) => sameStamp(r.stamp, msg.prior.stamp) && !sameStamp(r.stamp, msg.current.stamp) || (sameStamp(r.stamp, msg.prior.stamp) && normDesc(r.text).includes(want)))
         .map((r) => ({ r, score: rowScore(want, mod, r.text) }))
         .sort((a, b) => b.score - a.score);
       if (!hits.length) return 'prior not in Study History';
@@ -8692,7 +8766,17 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       const i = row.querySelector('.x-action-col-7'); const c = i ? String(i.className) : '';
       return /op-study-unlinked/.test(c) ? false : /op-study-/.test(c) ? true : undefined;
     }
+    function rowOfUid(rs, uid) {   // v3.88.0: the drawn row whose OnePacs record has this study UID
+      if (!uid) return null;
+      const P = priorsRecords();
+      if (!P) return null;
+      for (const r of rs) { const rec = recOfRow(P, r.row); if (rec && String(rec.get('studyInstanceUID') || '') === String(uid)) return r; }
+      return null;
+    }
     function reportIsFor(rs, cur) {
+      // v3.88.0: by OnePacs's own study id first, where OnePacs marks a current row: the viewer's
+      // study must be that row, or linked to this report.
+      if (cur.uid && rs.some((r) => rowIsCur(r.row))) { const u = rowOfUid(rs, cur.uid); if (u) return rowIsCur(u.row) || linkState(u.row) === true; }
       const cand = rs.filter((r) => sameStamp(r.stamp, cur.stamp));
       if (!cand.length) return false;
       if (!rs.some((r) => rowIsCur(r.row))) return true;
@@ -8776,7 +8860,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     function diag() {
       const rs = rows();
       return JSON.stringify({
-        script: (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '?', page: location.pathname + location.hash.replace(/\d{4,}/g, '#'),
+        script: scriptVersion() || '?', page: location.pathname + location.hash.replace(/\d{4,}/g, '#'),
         frame: window.top === window ? 'top' : 'frame', on: cfg.reportCompare !== false, lastNote,
         rowsFound: rs.length,
         rows: rs.slice(0, 6).map((r) => { const tg = findToggle(r.row); return { stamp: r.stamp, text: r.text.slice(0, 60), toggle: tg ? tg.outerHTML.slice(0, 400) : null, on: tg ? isOn(tg) : null, html: r.row.outerHTML.replace(/\s+/g, ' ').slice(0, 900) }; }),
@@ -8852,7 +8936,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
       try { if (rec && rec.get('hasAddenda') === true) p.addendum = true; } catch (e) {}
       return Object.assign({ ok: true, url: location.origin + url }, p);
     }
-    const msgKey = (m) => { try { return JSON.stringify([(m.prior || {}).stamp, normDesc((m.prior || {}).desc), (m.current || {}).stamp]); } catch (e) { return String(m.t); } };   // v3.82.2: same prior + same current = one entry
+    const msgKey = (m) => { try { return JSON.stringify([(m.prior || {}).stamp, normDesc((m.prior || {}).desc), (m.current || {}).stamp, (m.prior || {}).uid || '', (m.current || {}).uid || '']); } catch (e) { return String(m.t); } };   // v3.82.2: same prior + same current = one entry
     const queue = (msg) => { const k = msgKey(msg); if (pending.some((p) => p.k === k)) return false; pending.push({ msg, k, t0: Date.now() }); if (pending.length > 60) pending.splice(0, pending.length - 60); return true; };
     const take = (msg) => { if (msg && msg.type === 'prior-viewed') { reportCfgRefresh(); if (queue(msg)) run(); } };   // v3.86.0: with the settings as they are now
     try {
@@ -9244,7 +9328,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     const red = (t) => t.replace(/[A-Za-z]+/g, (w) => /^(Acq|Loc|CST|CDT|EST|EDT|PST|PDT|MST|MDT)$/.test(w) ? w : 'w' + w.length).replace(/\d/g, '#');
     const cssOf = (el) => { const c = getComputedStyle(el); return 'pos=' + c.position + ' top=' + c.top + ' right=' + c.right + ' tf=' + c.transform + ' tr=' + (c.translate || '') + ' disp=' + c.display + ' ovf=' + c.overflow + ' z=' + c.zIndex + ' pe=' + c.pointerEvents; };
     const nm = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 4).join('.') : '');
-    const L = ['v' + ((typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '?') + ' overlay check, ' + innerWidth + 'x' + innerHeight];
+    const L = ['v' + (scriptVersion() || '?') + ' overlay check, ' + innerWidth + 'x' + innerHeight];
     const panes = bigPanes();
     L.push('panes: ' + panes.length + ', own pills: ' + ownPills.size + ', shifted: ' + shifted.size);
     try { L.push(ageDiag()); } catch (e) { L.push('age diag err ' + e.message); }
@@ -9568,8 +9652,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
         b.addEventListener('click', () => {
           // v3.64: copy just this one, report style, then go to the slice with the max.
           const t = 'SUVmax ' + r.suv.toFixed(1) + ' ('   /* v3.66: SUVmean stays on screen only (owner) */ + (r.series ? 'series ' + r.series + ', ' : '') + 'image ' + (r.index + 1) + ')';
-          try { navigator.clipboard.writeText(t); } catch (e) {}
-          toast('Copied: ' + t, 2500);
+          copyText(t, 'Copied: ' + t, 2500, t + NOT_COPIED);
           try { PAGE.cornerstoneTools.scrollToIndex(it.el, r.index); } catch (e) {}
         });
       }
@@ -9578,7 +9661,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     }
     into = box;
     const cp = chip('Copy', 'Copy every value, for the report', '#888');
-    cp.addEventListener('click', () => { const t = suvCopyText(); if (!t) return; try { navigator.clipboard.writeText(t); } catch (e) {} toast('Copied: ' + t, 3000); });
+    cp.addEventListener('click', () => { const t = suvCopyText(); if (!t) return; copyText(t, 'Copied: ' + t, 3000, t + NOT_COPIED); });
     mountUi(box); box.style.display = 'flex';
     sc.scrollLeft = grew ? sc.scrollWidth : keepX;   // a new measurement scrolls into view
     const link = document.getElementById('linkStackScroll');
@@ -9742,7 +9825,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   }
   // ⚙ "Copy the SUV check": what the tool sees right now (no names, IDs or dates).
   function suvCheck() {
-    const L = ['Volume SUV check, v' + ((typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '?') + ', setting ' + (cfg.suvVolume ? 'ON' : 'OFF')];
+    const L = ['Volume SUV check, v' + (scriptVersion() || '?') + ', setting ' + (cfg.suvVolume ? 'ON' : 'OFF')];
     const c = cs(), ct = PAGE.cornerstoneTools;
     L.push('cornerstone ' + (c ? 'yes' : 'NO') + ', tools ' + (ct ? (ct.version || 'yes') : 'NO') + ', WADO loader ' + (PAGE.cornerstoneWADOImageLoader ? 'yes' : 'not global'));
     let i = 0;
@@ -9975,7 +10058,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   // ⚙ "Copy the tomo memory check": sizes, counts and times only (no names, IDs or dates).
   function tomoCheck() {
     const MB = (b) => (b / 1048576).toFixed(0) + ' MB', c = cs(), ct = tomoCt(), S = TOMO.st;
-    const L = ['Tomo memory check, v' + ((typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '?') + ', ' + ((Date.now() - S.since) / 60000).toFixed(1) + ' min since the page opened'];
+    const L = ['Tomo memory check, v' + (scriptVersion() || '?') + ', ' + ((Date.now() - S.since) / 60000).toFixed(1) + ' min since the page opened'];
     L.push('settings: near-only ' + (cfg.tomoNearOnly ? 'ON ±' + cfg.tomoNearSlices + ' +' + (+cfg.tomoAhead || 0) + ' ahead' : 'off') + ', free hidden ' + (cfg.tomoFreeHidden ? 'ON' : 'off') + ', cache limit ' + (+cfg.tomoCacheMB ? cfg.tomoCacheMB + ' MB' : 'OnePacs’s own'));
     try { const m = performance.memory; if (m) L.push('tab memory (JS heap) ' + MB(m.usedJSHeapSize) + ' used of ' + MB(m.totalJSHeapSize) + ', hard limit ' + MB(m.jsHeapSizeLimit) + (m.usedJSHeapSize > 0.8 * m.jsHeapSizeLimit ? '  << NEAR THE LIMIT: the tab will stall' : '') + '; cache limit cap ' + tomoCacheCapMB() + ' MB'); } catch (e) {}
     L.push('computer: ' + (navigator.deviceMemory ? '≥' + navigator.deviceMemory + ' GB RAM (browser rounds down, max 8)' : 'RAM ?') + ', ' + (navigator.hardwareConcurrency || '?') + ' CPU threads');
@@ -10076,7 +10159,7 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
     const samples = [];
     for (let i = 0; i < 5; i++) { await sleep(2000); samples.push(tomoHeapMB().toFixed(0)); }
     const after = tomoHeapMB();
-    return 'Free-and-measure test, v' + ((typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '?') + ': removed ' + n + ' cached images (' + mb.toFixed(0) + ' MB by their own count) and ' + ds + ' loader files; kept ' + keep.size + ' on screen.\n' +
+    return 'Free-and-measure test, v' + (scriptVersion() || '?') + ': removed ' + n + ' cached images (' + mb.toFixed(0) + ' MB by their own count) and ' + ds + ' loader files; kept ' + keep.size + ' on screen.\n' +
       'heap before ' + before.toFixed(0) + ' MB, every 2 s after: ' + samples.join(', ') + ' MB; change ' + (after - before).toFixed(0) + ' MB.\n' +
       'If the heap fell by much more than ' + mb.toFixed(0) + ' MB, each slice costs more memory than it reports. If it hardly fell, the memory is held outside the image cache.';
   }
@@ -10217,5 +10300,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   else menu('Not the viewer page (inactive)', togglePanel);
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.87.2 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v' + SCRIPT_VERSION + ' loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();

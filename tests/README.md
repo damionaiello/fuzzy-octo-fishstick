@@ -37,7 +37,7 @@ are run from; it is ignored by git.
 
 ## What is covered
 
-`review/` (115 checks): a hand-built fake viewer and a fake reporting window on the real host names.
+`review/` (134 checks): a hand-built fake viewer and a fake reporting window on the real host names.
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -48,6 +48,7 @@ are run from; it is ignored by git.
 | `t4-viewer.cjs` | 33 | Key boxes, Reset, backup export and import with the one-time moves, W/L sync during a long drag, tool-key guard |
 | `t7-geom-popout.cjs` | 27 | Viewer size memory, series-window drags that lose their mouse release, pane colors when the side list is unreadable |
 | `t12-cleanup.cjs` | 16 | The settings panel opens by key, by event and from the Tampermonkey menu; all ten pages draw; an unknown site stays inactive until the user says "this page is the viewer"; saved pan steps and label still load; the removed old button list, step recorder and test hook are gone from the release file |
+| `t13-settings.cjs` | 19 | Two windows saving settings no longer undo each other's changes (also inside key lists, removals kept, Reset still resets all); a window picks up other windows' changes by itself; the version shows without GM_info; "copied" only when the copy worked; the comparison toggle goes by OnePacs's study id when the grid's records can be read |
 
 `cobb/` (78 checks): a mock viewer with the real cornerstone, a copy of the viewer's hotkey manager and a fake preferences server.
 
