@@ -50,7 +50,7 @@ are run from; it is ignored by git.
 | `t12-cleanup.cjs` | 16 | The settings panel opens by key, by event and from the Tampermonkey menu; all ten pages draw; an unknown site stays inactive until the user says "this page is the viewer"; saved pan steps and label still load; the removed old button list, step recorder and test hook are gone from the release file |
 | `t13-settings.cjs` | 19 | Two windows saving settings no longer undo each other's changes (also inside key lists, removals kept, Reset still resets all); a window picks up other windows' changes by itself; the version shows without GM_info; "copied" only when the copy worked; the comparison toggle goes by OnePacs's study id when the grid's records can be read |
 | `t14-speed.cjs` | 11 | The viewer's jobs share one clock, keep running, can be stopped, two slow jobs don't starve each other, and jobs slow down after a minute without mouse or keyboard and wake on the first touch (this suite takes about 90 s) |
-| `t15-ring.cjs` | 9 | The right-click ring marks the right-button tool with an orange R (on the ring and in More), a right click on Stack goes to the right button, and a right click on a measuring tool still picks it for the left button |
+| `t15-ring.cjs` | 9 | The right-click ring marks the right-button tool with an orange R (on the ring and in More), and a ring pick, left or right click, still sets the left button (the mouse-button menu sets the right one) |
 
 `cobb/` (78 checks): a mock viewer with the real cornerstone, a copy of the viewer's hotkey manager and a fake preferences server.
 
@@ -67,7 +67,7 @@ are run from; it is ignored by git.
 - The pages are mocks built from the project notes. A pass shows the script's logic is right. It
   does not show that the real OnePacs pages look the way the notes say, so a feature still needs a
   look on a test study in the real viewer.
-- Not covered at all: most of the right-click ring (only its L/R marks and right-click picks are), mouse chords, Length to default tool, PET SUV,
+- Not covered at all: most of the right-click ring (only its L/R marks and which button a pick sets are), mouse chords, Length to default tool, PET SUV,
   CAD marks, tomo loading, Auto W/L, the impression box, hanging on open, Page Up/Down stepping.
   Add a suite when one of those is changed.
 

@@ -3229,10 +3229,9 @@
 
   // v3.43 ring: measuring tools on an arc above, W/L preset circle below, rarely used tools
   // in "More ▾", and the mouse-button assignment in its own 🖱 menu (left/right per tool).
-  // Picking a tool in the ring sets the LEFT button. v3.89.1 (owner): a RIGHT click on a ring tool that
-  // OnePacs allows on the right button (Stack, Zoom, Mag, W/L, Pan) puts it on the RIGHT button, and
-  // the tool now on the right button carries an orange R, as before v3.43. A right click on any other
-  // ring tool still picks it for the left button.
+  // Picking a tool in the ring always sets the LEFT button (the radiologist, 2026-12-16: the ring is for
+  // quick functions; the mouse-button menu assigns buttons). v3.89.1 (owner): the tool now on the RIGHT
+  // button carries an orange R in the ring and in More, as before v3.43.
   const RING_ONE_SHOT = /^(angle|ellipse|roi|rectangle|probe)$/i;
   var oneShot = null;   // { tool, ups, drags }: a ring-picked measuring tool waiting for one measurement
   function oneShotActive() {
@@ -3307,8 +3306,7 @@
     const cx = half, cy = top;                                   // ✕ inside the box
     const curL = COBB.on ? COBB_TOOL.toLowerCase() : rot.on ? ROT_TOOL.toLowerCase() : (readTool(0) || '').toLowerCase();
     const curR = (readTool(1) || '').toLowerCase();   // v3.89.1
-    const rightOk = (t) => t !== ROT_TOOL && t !== COBB_TOOL && (cfg.rightTools || []).some((r) => r.toLowerCase() === t.toLowerCase());
-    const pick = (label, e) => { closeRadial(); if (e && e.button === 2 && rightOk(label)) selectTool(label, 1); else ringPick(label); };
+    const pick = (label) => { closeRadial(); ringPick(label); };
     const rBadge = () => { const s = document.createElement('span'); s.textContent = 'R'; s.setAttribute('data-ring-r', '1'); s.style.cssText = 'position:absolute;top:-4px;right:-4px;width:18px;height:18px;border-radius:50%;background:#f0a030;color:#000;font:700 11px/18px system-ui,sans-serif;text-align:center;pointer-events:none;'; return s; };
     const guard = (el) => { for (const t of ['pointerdown', 'mousedown', 'mouseup', 'contextmenu']) el.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'contextmenu') e.preventDefault(); }); el.addEventListener('click', (e) => e.stopPropagation()); };
     const onUp = (el, fn) => el.addEventListener('pointerup', (e) => { e.stopPropagation(); if (e.button !== 0 && e.button !== 2) return; if (e.button === 2) suppressMenuUntil = Date.now() + 600; fn(e); });
@@ -3332,13 +3330,12 @@
         `pointer-events:auto;cursor:pointer;font:600 11px/1.1 system-ui,sans-serif;padding:2px;overflow:visible;` +
         `color:${isL ? '#000' : '#eee'};background:${base};border:${isR ? '2px solid #f0a030' : '1px solid #4aa3df'};box-shadow:0 2px 8px rgba(0,0,0,.6);`;
       if (isR) b.appendChild(rBadge());
-      if (!isMore && rightOk(label)) b.title += '\nRight-click: put it on the right mouse button';
       if (isL) { const s = document.createElement('span'); s.textContent = 'L'; s.style.cssText = 'position:absolute;top:-4px;left:-4px;width:18px;height:18px;border-radius:50%;background:#bfe3ff;color:#000;font:700 11px/18px system-ui,sans-serif;text-align:center;pointer-events:none;'; b.appendChild(s); }
       b.onmouseenter = () => { if (!isL) b.style.background = '#2f5f80'; };
       b.onmouseleave = () => { b.style.background = base; };
-      onUp(b, (e) => {
+      onUp(b, () => {
         if (isMore) { if (moreEl) { moreEl.remove(); moreEl = null; } else openMore(px, py); return; }
-        pick(label, e);
+        pick(label);
       });
       add(b);
     };
@@ -3356,7 +3353,7 @@
         if (curR && t.toLowerCase() === curR) { it.style.position = 'relative'; it.style.boxShadow = 'inset 3px 0 0 #f0a030'; const r = rBadge(); r.style.top = '3px'; r.style.right = '6px'; it.appendChild(r); }   // v3.89.1
         it.onmouseenter = () => { if (!isL) it.style.background = '#2f5f80'; };
         it.onmouseleave = () => { it.style.background = isL ? '#4aa3df' : 'transparent'; };
-        guard(it); onUp(it, (e) => pick(t, e));
+        guard(it); onUp(it, () => pick(t));
         moreEl.appendChild(it);
       }
       add(moreEl);

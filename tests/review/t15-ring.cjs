@@ -1,5 +1,5 @@
 // v3.89.1: the right-click ring marks the right-button tool with an orange R (on the ring and in More),
-// and a right click on a ring tool that the right button allows puts it on the right button.
+// and a ring pick, left or right click, still sets the LEFT button (the radiologist's Dec 16 decision).
 const fs = require('fs');
 const { launch, newContext, sleep, results, HOST } = require('./harness.cjs');
 const script = process.argv[2];
@@ -50,7 +50,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     R.check('T15b no ring button has an R', !(await vp.evaluate(() => [...document.querySelectorAll('button[data-ring-tool]')].some((b) => !b.closest('[data-ring-morelist]') && b.querySelector('[data-ring-r]')))));
   }
 
-  console.log('T15c a right click on Stack goes to the right button; on a measuring tool, to the left button');
+  console.log('T15c a right click on a ring tool still sets the left button (the mouse-button menu sets the right one)');
   {
     await vp.mouse.click(5, 5); await sleep(200);
     await setButtons('Length', 'Pan');
@@ -58,7 +58,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     await vp.evaluate(() => { const b = document.querySelector('button[data-ring-tool="Stack"]'); b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 2 })); });
     await sleep(1600);
     let t = await toasts();
-    R.check('T15c right click on Stack tries the right-button tool box', /right/i.test(t) && !/left/i.test(t), t);
+    R.check('T15c right click on Stack picks it for the left button', /left/i.test(t) && !/right-button/i.test(t), t);
     await sleep(3200);
     await openRing();
     await vp.evaluate(() => { const b = document.querySelector('button[data-ring-tool="Angle"]'); b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 2 })); });
