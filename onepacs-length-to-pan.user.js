@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.78.0
+// @version      3.79.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -181,7 +181,7 @@
     reportCompare: true,        // viewing a prior switches on its comparison toggle in the reporting window (only that)
     swAsideW: 260,              // pop-out: width of the study list (drag the divider)
     swShowSelected: false,      // pop-out map: white ring on the selected pane (the radiologist is trying it without)
-    swTimeColor: '#64e0c8',
+    swTimeColor: '#c47f36',     // v3.79: muted orange (the radiologist's pick: secondary to the date, same family); was mint #64e0c8
     swDayBracket: true,         // v3.39: bracket + count beside studies from the same day in the pop-out list
     colorDayBracket: '#ff9f0a', // v3.39: that bracket's color (orange, like the pill outline)
     swListDate: 'soft',         // v3.46: left-list dates: 'soft' (amber text, chosen Dec 16), 'text' (bold orange), 'rect' (orange box, no outline), 'pill'
@@ -208,7 +208,7 @@
     colorYear: '#8fd0ff',       // year of an earlier-calendar-year prior
     swColorCur: '#0a84ff',      // series window: current-study panes on the map, its thumbnail rings/badges
     swColorPrior: '#9b4dca',    // series window: prior panes on the map, their thumbnail rings/badges
-    swColorCurStudy: '#30d158', // series window: CURRENT badge, brackets and outline of the current study     // v3.23.3: same-day time left of the list's date pill (soft mint; was white)
+    swColorCurStudy: '#0a84ff', // v3.79: blue like the viewer and linked studies (was green #30d158); // series window: CURRENT badge, brackets and outline of the current study     // v3.23.3: same-day time left of the list's date pill (soft mint; was white)
     swThumbNum: 'images',       // v3.78: number in a thumbnail's corner: 'images' (image count), 'both' (count + series #) or 'series' (OnePacs's series #)
     swDateStyle: 'big',         // pop-out study dates: 'big' (larger orange/gray pill before the name) or 'pill' (pill after the name)
     priorsFollow: 'link',       // Page Up/Down on the current study also moves panes showing a prior: 'link' (only while Link is on), 'always', 'off'
@@ -251,6 +251,8 @@
   // Settings saved by older versions only knew the P shortcut: add the new defaults.
   cfg.toolHotkeys = Object.assign({}, DEFAULTS.toolHotkeys, cfg.toolHotkeys || {});
   // v3.33: R (Ellipse) also rotates the image in OnePacs. Drop that old default once; a key set in ⚙ later stays.
+  // v3.79: new color defaults move over unless the radiologist had picked their own.
+  if (!cfg.colors379) { if (String(cfg.swTimeColor || '').toLowerCase() === '#64e0c8') cfg.swTimeColor = '#c47f36'; if (String(cfg.swColorCurStudy || '').toLowerCase() === '#30d158') cfg.swColorCurStudy = '#0a84ff'; cfg.colors379 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (er) {} }
   if (!cfg.ellipseR333) { const e = cfg.toolHotkeys.Ellipse; if (e && (typeof e === 'string' ? e : e.key || '').toLowerCase() === 'r') delete cfg.toolHotkeys.Ellipse; cfg.ellipseR333 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (er) {} }
   // v3.47: lung-window group; the radiologist's order is axial, sagittal, lung windows, then the rest.
   if (!cfg.lungOrder347) { if (!cfg.swGroupOrder || cfg.swGroupOrder === 'asc') cfg.swGroupOrder = 'aslc'; cfg.lungOrder347 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (er) {} }
@@ -4120,13 +4122,13 @@
   function swColorVars(doc) {
     const st = doc.documentElement.style;
     const set = (k, v) => { if (v) st.setProperty(k, v); else st.removeProperty(k); };
-    set('--timeC', cfg.swTimeColor || '#64e0c8');
+    set('--timeC', cfg.swTimeColor || '#c47f36');
     set('--dayb', cfg.colorDayBracket || '#ff9f0a');
     set('--ldate', cfg.colorListDate || '#e0a050'); set('--dtxt', cfg.colorDateText || '#ff9f0a');
     try { doc.body && doc.body.classList.toggle('dtext', (cfg.dateStyle || 'text') !== 'pill'); } catch (e) {} set('--prow', cfg.colorPriorRow || '#bf5af2');
     set('--pillFill', pillFill()); set('--pillLine', cfg.colorPillLine || '#ff9f0a'); set('--pillTxt', cfg.colorPillText || '#fff'); set('--yr', cfg.colorYear || '#8fd0ff');
     set('--cur', cfg.swColorCur || '#0a84ff'); set('--purple', cfg.swColorPrior || '#9b4dca');
-    const g = cfg.swColorCurStudy || '#30d158', own = g.toLowerCase() !== '#30d158';
+    const g = cfg.swColorCurStudy || '#0a84ff', own = true;   // v3.79: tints always follow the setting
     set('--green', g);
     set('--g10', own ? hexRgba(g, 0.1) : ''); set('--g13', own ? hexRgba(g, 0.13) : ''); set('--g16', own ? hexRgba(g, 0.16) : ''); set('--g25', own ? hexRgba(g, 0.25) : '');
     set('--gTxt', own ? 'color-mix(in srgb, ' + g + ' 65%, #fff)' : '');
@@ -8902,5 +8904,5 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
   if (window.__PAN_REVERT_TEST__) window.__PAN_REVERT_TEST__({ selectTool, readTool, selectLeftTool, readLeftTool, togglePanel, markViewerPage, onViewerPage, active: () => active, cfg, save, startRecording, stopRecording, pickLabel, switchToPan, switchToDefault, returnToolName, lengthIsActive, swOpen, swClose, swFindRoot, swPanes, swLoad, seriesEntryOf, swSetLayout, isFlipped, toggleFlip, regionsOf, nearestAnnotation, viewOf, seriesStepPlan, swStudies, swState: () => ({ win: swWin, sel: swSel && [...swSel] }) });
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.
-  console.log('[Pan-revert] v3.78.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
+  console.log('[Pan-revert] v3.79.0 loaded' + frameTag + ' — ' + (active ? 'ACTIVE (viewer page). Setup panel: Ctrl+Alt+Shift+P, or type  dispatchEvent(new Event(\'pan-revert-setup\'))' : 'inactive (not the viewer page: ' + location.host + location.pathname.replace(/[^/]{6,}/g, '*') + ')'));
 })();
