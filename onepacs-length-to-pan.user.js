@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.89.2
+// @version      3.90.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.89.2';
+  const SCRIPT_VERSION = '3.90.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -187,6 +187,8 @@
     ringNativeMenuWaitMs: 150,
     // Custom 2x2: right half as two side-by-side columns. Toggle key: Q (change it in the settings panel).
     customLayout: false,
+    // v3.90.0: viewer across 2+ monitors: double-click fills only the monitor under the mouse.
+    monitorMax: true,
     // Window/level sync to the linked prior (same modality only). Display setting only.
     wlSync: true,
     wlSyncScope: 'all',         // 'all' = every displayed pane of the same modality; 'priors' = only panes of other studies
@@ -1595,6 +1597,7 @@
     every(1000, 'pane borders', paneBorderTick);
     every(700, 'patient age', ageTick);   // v3.46
     activateWindowPlacement();
+    activateMonitorFill();   // v3.90.0: double-click fills only its own monitor
     every(400, 'default tool watch', watchLeftLabel);
     every(2000, 'OnePacs keys', opTick);   // v3.87: the user's own OnePacs shortcut list
     every(2000, 'settings from other windows', () => { if (!capturingKey) cfgPull(); });   // v3.88.0
@@ -2146,6 +2149,7 @@
         set: (v) => { if (!!cfg.customLayout !== v) toggleLayout(); } },
       { k: 'splitLeftPct', label: 'Split: left column width', type: 'num', min: 30, max: 70, step: 5, unit: '%', help: 'The right part is split into two equal columns.', apply: relayout },
       { h: 'Windows and monitors' },
+      { k: 'monitorMax', label: 'Double-click fills only its own monitor', type: 'bool', help: 'When the viewer is stretched over two or more monitors, a double-click on a pane fills just the monitor it is on; the other monitor keeps its panes. Double-click again to put it back.' },
       { k: 'winPlace', label: 'Open windows on set monitors', type: 'bool', help: 'Viewer fills its monitor; the series window takes half of another. Needs Chrome’s Window management permission.', when: 'next window open' },
       { k: 'reportRemember', label: 'Reporting window opens where I last left it', type: 'bool', help: 'The reporting/dictation window goes back to the size and place you last left it. Applies the next time it opens.', when: 'next window open' },
       { k: 'viewerSize', label: 'Viewer window size', type: 'select', opts: [['remember', 'Remember where I leave it (can span monitors)'], ['monitor', 'Fill the viewer monitor'], ['span', 'Stretch across all monitors'], ['leave', 'Don\u2019t move or resize it']], help: 'Remember: the viewer reopens at the size and place you last left it, even stretched over several screens. Until you move it, it fills the viewer monitor.', when: 'next window open' },
@@ -2372,7 +2376,7 @@
       { t: 'When a study opens', d: 'What the viewer shows first.', ids: ['openCurrentOnly', 'openLayoutCtMr', 'openLayoutOther', 'openExtraPanes', 'L:Last study opened'] },
       { t: 'Split layout', d: 'A 2×2 with the right half as two tall columns.', ids: ['customLayout', 'splitLeftPct'] },
       { t: 'Layout keys', d: 'One key to switch layouts.', ids: ['layoutHotkey', 'layout1Key', 'layout4Key', 'keepPanesOnGrow'] },
-      { t: 'Monitors', d: 'Where the viewer and the series window open.', ids: ['winPlace', 'viewerSize', 'reportRemember', 'viewerScreen', 'swScreen', 'swHalf', 'L:Put the windows on their monitors now', 'L:Forget the remembered viewer size'] },
+      { t: 'Monitors', d: 'Where the viewer and the series window open.', ids: ['monitorMax', 'winPlace', 'viewerSize', 'reportRemember', 'viewerScreen', 'swScreen', 'swHalf', 'L:Put the windows on their monitors now', 'L:Forget the remembered viewer size'] },
     ] },
     { id: 'mouse', icon: '⌖', name: 'Mouse & tools', desc: 'What the mouse buttons do, and the right-click tool menu.', sections: [
       { t: 'After measuring', d: 'Go back to your usual tool after a measurement.', ids: ['lengthToPan', 'returnTool', 'completion', 'ringOneShot'] },
@@ -3832,6 +3836,7 @@
     const box = commonAncestor(q.tiles);
     if (!box) return false;
     box.setAttribute('data-prv-grid', '');
+    if (getComputedStyle(box).position === 'static') box.setAttribute('data-prv-grel', '');   // v3.90.0: an absolutely placed grid keeps its place
     for (const t of q.tiles) for (let p = t.parentElement; p && p !== box; p = p.parentElement) p.setAttribute('data-prv-mid', '');
     tl.setAttribute('data-prv-tile', 'tl'); bl.setAttribute('data-prv-tile', 'bl');
     tr.setAttribute('data-prv-tile', 'tr'); br.setAttribute('data-prv-tile', 'br');
@@ -3841,7 +3846,7 @@
       const L = Math.max(20, Math.min(80, +cfg.splitLeftPct || 50)), R = (100 - L) / 2;   // v3.23: left column width is a setting (default 50)
       const pos = (l, t, w, h) => `left:${l}% !important;top:${t}% !important;width:${w}% !important;height:${h}% !important;`;
       st.textContent =
-        '[data-prv-grid]{position:relative !important;}' +
+        '[data-prv-grid][data-prv-grel]{position:relative !important;}' +
         '[data-prv-mid]{position:static !important;overflow:visible !important;}' +
         '[data-prv-tile]{position:absolute !important;box-sizing:border-box !important;margin:0 !important;right:auto !important;bottom:auto !important;max-width:none !important;max-height:none !important;flex:none !important;}' +
         '[data-prv-tile="tl"]{' + pos(0, 0, L, 50) + '}' +
@@ -3856,7 +3861,7 @@
   }
 
   function clearLayoutTags() {
-    for (const a of ['data-prv-grid', 'data-prv-mid', 'data-prv-tile']) document.querySelectorAll('[' + a + ']').forEach((e) => e.removeAttribute(a));
+    for (const a of ['data-prv-grid', 'data-prv-grel', 'data-prv-mid', 'data-prv-tile']) document.querySelectorAll('[' + a + ']').forEach((e) => e.removeAttribute(a));
   }
   function removeLayout() {
     clearLayoutTags();
@@ -3884,6 +3889,162 @@
     } else {
       stopEvery(layoutTimer); removeLayout(); toast('Custom 2x2 layout OFF', 1500);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // v3.90.0: double-click fills only its own monitor.
+  //   With the viewer window stretched over two or more monitors, OnePacs's own
+  //   double-click blows a pane up over the whole window, across every screen. With
+  //   cfg.monitorMax on, a double-click on a pane makes it fill only the image area of
+  //   the monitor under the mouse; panes on the other monitor(s) stay as they were.
+  //   Double-click it again to put it back. Each monitor can hold one enlarged pane.
+  //   OnePacs's layout itself is not changed: the pane tiles are pinned in place with
+  //   CSS (as the split layout does) and the enlarged one is drawn on top of its
+  //   neighbours. It is undone when OnePacs redraws its layout, when the window is
+  //   moved or resized (and then put back on the same monitor), or when it is switched off.
+  //   Left to OnePacs: a window on one monitor, a one-pane layout, a double-click on a
+  //   measurement, and anything while free rotate or Cobb is on (they take the double-click).
+  //   Monitor edges come from Chrome's Window management permission (the one window
+  //   placement asks for). Without it, the monitors are taken to be the same width as the
+  //   one the window is on, side by side.
+  // ---------------------------------------------------------------------------
+  const MON_STYLE_ID = 'pan-revert-monmax';
+  const MON = { on: [], box: null, tiles: [], nat: [], n: 0, key: '', bx: null, by: null, toast: false };
+  const monZoom = () => { const z = window.outerWidth / (window.innerWidth || 1); return z > 0.25 && z < 5 && Math.abs(z - 1) > 0.06 ? z : 1; };
+  function monScreens() {
+    const d = typeof screensCache !== 'undefined' ? screensCache : null;
+    if (d && d.screens && d.screens.length > 0) return { how: 'chrome', list: [...d.screens].map((s) => ({ x: s.left, y: s.top, w: s.width, h: s.height })) };
+    const s = window.screen, x0 = s.left ?? s.availLeft ?? 0, y0 = s.top ?? s.availTop ?? 0, list = [];
+    for (let k = -3; k <= 3; k++) list.push({ x: x0 + k * s.width, y: y0, w: s.width, h: s.height });
+    return { how: 'guess', list };
+  }
+  // Where the page's top-left corner is on the desktop (screen pixels). From a real mouse
+  // event when there is one (exact), else from the window frame offsets noted then.
+  function monOrigin(e) {
+    const z = monZoom();
+    if (e && e.isTrusted) { const ox = e.screenX - e.clientX * z, oy = e.screenY - e.clientY * z; MON.bx = ox - window.screenX; MON.by = oy - window.screenY; return { x: ox, y: oy, z }; }
+    const bx = MON.bx ?? (window.outerWidth - window.innerWidth * z) / 2, by = MON.by ?? (window.outerHeight - window.innerHeight * z);
+    return { x: window.screenX + bx, y: window.screenY + by, z };
+  }
+  // A monitor's part of the image area, in the box's own pixels (null if too small).
+  function monRegion(scr, o, br) {
+    const l = Math.max((scr.x - o.x) / o.z, br.left), t = Math.max((scr.y - o.y) / o.z, br.top);
+    const r = Math.min((scr.x + scr.w - o.x) / o.z, br.right), b = Math.min((scr.y + scr.h - o.y) / o.z, br.bottom);
+    if (r - l < 120 || b - t < 120) return null;
+    return { l: l - br.left, t: t - br.top, w: r - l, h: b - t };
+  }
+  function monTileOf(pane, panes) {
+    let el = pane;
+    while (el.parentElement && el.parentElement !== document.body && !panes.some((q) => q !== pane && el.parentElement.contains(q))) el = el.parentElement;
+    return el;
+  }
+  function monWinKey() { return [window.screenX, window.screenY, window.innerWidth, window.innerHeight, !!cfg.customLayout].join(','); }
+  function monClear(why) {
+    for (const a of ['data-prv-mon', 'data-prv-mbox', 'data-prv-mrel', 'data-prv-mmid']) document.querySelectorAll('[' + a + ']').forEach((x) => x.removeAttribute(a));
+    const st = document.getElementById(MON_STYLE_ID); if (st) st.remove();
+    const had = MON.on.length;
+    MON.on = []; MON.box = null; MON.tiles = []; MON.nat = [];
+    if (had) { nudgeResize(); if (why) log('monitor fill: put back (' + why + ')'); }
+  }
+  // Pin every pane tile where it is now, so one can be enlarged without the others moving.
+  function monFreeze() {
+    const panes = swPanes();
+    if (panes.length < 2) return false;
+    const tiles = panes.map((p) => monTileOf(p, panes));
+    if (new Set(tiles).size !== tiles.length) return false;
+    const box = commonAncestor(tiles);
+    if (!box || box === document.body) return false;
+    const br = box.getBoundingClientRect();
+    MON.box = box; MON.tiles = tiles; MON.n = panes.length; MON.key = monWinKey();
+    MON.nat = tiles.map((t) => { const r = t.getBoundingClientRect(); return { l: r.left - br.left - box.clientLeft, t: r.top - br.top - box.clientTop, w: r.width, h: r.height }; });
+    MON.boxSize = { w: br.width, h: br.height };
+    box.setAttribute('data-prv-mbox', '');
+    if (getComputedStyle(box).position === 'static') box.setAttribute('data-prv-mrel', '');
+    tiles.forEach((t, i) => { t.setAttribute('data-prv-mon', String(i)); for (let p = t.parentElement; p && p !== box; p = p.parentElement) p.setAttribute('data-prv-mmid', ''); });
+    return true;
+  }
+  function monRender() {
+    let st = document.getElementById(MON_STYLE_ID);
+    if (!st) { st = document.createElement('style'); st.id = MON_STYLE_ID; document.head.appendChild(st); }
+    const px = (v) => Math.round(v * 10) / 10 + 'px !important;';
+    const rule = (i, g, top) => '[data-prv-mbox] [data-prv-mon="' + i + '"]{position:absolute !important;box-sizing:border-box !important;margin:0 !important;right:auto !important;bottom:auto !important;float:none !important;flex:none !important;max-width:none !important;max-height:none !important;min-width:0 !important;min-height:0 !important;transform:none !important;' +
+      'left:' + px(g.l) + 'top:' + px(g.t) + 'width:' + px(g.w) + 'height:' + px(g.h) + (top ? 'z-index:30 !important;background:#000 !important;' : '') + '}';
+    let css = '[data-prv-mbox][data-prv-mrel]{position:relative !important;}' +
+      '[data-prv-mbox]{min-width:' + px(MON.boxSize.w) + 'min-height:' + px(MON.boxSize.h) + '}' +
+      '[data-prv-mmid]{position:static !important;overflow:visible !important;transform:none !important;}';
+    MON.tiles.forEach((t, i) => { const e = MON.on.find((o) => o.tile === t); css += rule(i, e ? e.reg : MON.nat[i], !!e); });
+    st.textContent = css;
+    nudgeResize();
+  }
+  // Enlarge `pane` over the monitor `scr` (desktop rect). Returns false when that makes no sense.
+  function monEnlarge(pane, scr, o) {
+    if (!MON.box || !MON.box.isConnected) { monClear(); if (!monFreeze()) return false; }
+    const i = MON.tiles.findIndex((t) => t.contains(pane));
+    if (i < 0) return false;
+    const br = MON.box.getBoundingClientRect();
+    const inner = { left: br.left + MON.box.clientLeft, top: br.top + MON.box.clientTop, right: br.left + MON.box.clientLeft + MON.box.clientWidth, bottom: br.top + MON.box.clientTop + MON.box.clientHeight };
+    const reg = monRegion(scr, o, inner);
+    if (!reg) return false;
+    const key = [scr.x, scr.y, scr.w, scr.h].join(',');
+    MON.on = MON.on.filter((x) => x.key !== key && x.tile !== MON.tiles[i]);
+    MON.on.push({ tile: MON.tiles[i], key, scr, reg });
+    monRender();
+    return true;
+  }
+  // The monitors the image area is on (each holding a real part of it).
+  function monSpan(o, inner) {
+    const S = monScreens();
+    const hit = S.list.filter((s) => monRegion(s, o, inner));
+    return { how: S.how, list: S.list, hit };
+  }
+  function monDbl(e) {
+    if (!e.isTrusted || !cfg.enabled || cfg.monitorMax === false || e.button !== 0) return;
+    if (!isViewport(e.target)) return;
+    const pane = paneOf(e.target);
+    if (!pane) return;
+    const own = MON.on.find((x) => x.tile.contains(pane));
+    if (own) {   // enlarged by us: a double-click puts it back
+      block(e);
+      MON.on = MON.on.filter((x) => x !== own);
+      if (MON.on.length) monRender(); else monClear('double-click');
+      return;
+    }
+    try { const n = nearestAnnotation(pane, e.clientX, e.clientY); if (n && n.d <= 8) return; } catch (er) {}
+    const panes = swPanes();
+    if (panes.length < 2) return;
+    const box = commonAncestor(panes.map((p) => monTileOf(p, panes)));
+    if (!box) return;
+    const br = box.getBoundingClientRect();
+    const o = monOrigin(e);
+    const sp = monSpan(o, br);
+    if (sp.hit.length < 2) return;   // the image area is on one monitor: OnePacs's own double-click
+    const scr = sp.hit.find((s) => e.screenX >= s.x && e.screenX < s.x + s.w && e.screenY >= s.y && e.screenY < s.y + s.h)
+      || sp.hit.slice().sort((a, b) => Math.hypot(a.x + a.w / 2 - e.screenX, a.y + a.h / 2 - e.screenY) - Math.hypot(b.x + b.w / 2 - e.screenX, b.y + b.h / 2 - e.screenY))[0];
+    if (MON.box && MON.box !== box) monClear('layout changed');
+    if (!monEnlarge(pane, scr, o)) return;
+    block(e);
+    log('monitor fill: pane ' + (panes.indexOf(pane) + 1) + ' fills monitor at ' + scr.x + ',' + scr.y + ' (' + scr.w + 'x' + scr.h + ', ' + sp.how + ')');
+    if (!MON.toast) { MON.toast = true; toast('▣ Filled this monitor only.\nDouble-click again to put it back.', 1800); }
+  }
+  function monTick() {
+    if (!MON.on.length) return;
+    if (!cfg.enabled || cfg.monitorMax === false) return monClear('switched off');
+    const panes = swPanes();
+    if (!MON.box || !MON.box.isConnected || panes.length !== MON.n || MON.tiles.some((t) => !t.isConnected) || MON.on.some((x) => !x.tile.isConnected)) return monClear('OnePacs changed the layout');
+    if (monWinKey() === MON.key) return;
+    // The window was moved or resized: measure again and put each pane back on its monitor.
+    const keep = MON.on.map((x) => ({ idx: MON.tiles.indexOf(x.tile), scr: x.scr }));
+    monClear('window moved or resized');
+    if (!monFreeze()) return;
+    const o = monOrigin(null), now = swPanes();
+    for (const k of keep) if (now[k.idx]) monEnlarge(now[k.idx], k.scr, o);
+    if (!MON.on.length) monClear();
+  }
+  function activateMonitorFill() {
+    window.addEventListener('dblclick', monDbl, true);
+    every(700, 'monitor fill', monTick);
+    setTimeout(() => { try { if (typeof screenList === 'function') screenList(false); } catch (e) {} }, 1500);
+    try { PAGE.__panRevertMonitorFill = () => { const o = monOrigin(null); return { on: cfg.monitorMax !== false, enlarged: MON.on.map((x) => ({ pane: MON.tiles.indexOf(x.tile) + 1, monitor: x.scr, area: x.reg })), origin: o, monitors: monScreens() }; }; } catch (e) {}
   }
 
   // ---------------------------------------------------------------------------
