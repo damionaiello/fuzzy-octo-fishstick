@@ -8831,15 +8831,34 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const panes = swPanes();
     const i = panes.indexOf(pane);
     if (i < 0) return null;
-    const info = studyInfoOfPane(pane, i, studies);
+    let info = studyInfoOfPane(pane, i, studies);
     if (!info) return null;
+    // v3.94.2 (owner: "no study date" on a prior the reporting window does list): a list row with
+    // no readable date gave no date, and its series could be counted under the study above it.
+    // OnePacs's own study record for the pane's study UID now fills in a missing date, and wins
+    // when it names another study than the list row did. The reporting window matches by study
+    // UID first, so a prior with a UID and no date can still be looked up.
+    if (info.uid) {
+      try {
+        const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === String(info.uid));
+        const dat = st && (st._data || (typeof st.getData === 'function' ? st.getData() : null)) || {};
+        if (st) {
+          const os = stampOfDicom(st.studyDate || dat.studyDate, st.studyTime || dat.studyTime) || null;
+          const od = normDesc(st.studyDescription || dat.studyDescription || ''), ld = normDesc(info.desc);
+          const descFits = !od || !ld || od === ld || ld.endsWith(' ' + od) || od.endsWith(' ' + ld);
+          const dayFits = !os || !info.stamp || (os.mo === info.stamp.mo && os.d === info.stamp.d && (os.y == null || info.stamp.y == null || os.y === info.stamp.y));
+          if (!descFits || !dayFits) info = { current: null, stamp: os, desc: st.studyDescription || dat.studyDescription || '', mod: String(st.modalities || st.modality || dat.modalities || ''), uid: info.uid };
+          else if (!info.stamp) info.stamp = os;
+        }
+      } catch (e) {}
+    }
     const cur = studies.find((s) => s.current);
     let isCur = info.current === true;
     if (info.current === null && cur) {   // from OnePacs's records: compare with the current study's stamp
       const cs0 = stampOf(cur.key);
       isCur = !!(cs0 && info.stamp && sameStamp(cs0, info.stamp) && normDesc(cur.desc) === normDesc(info.desc));
     }
-    return { prior: { stamp: info.stamp, desc: info.desc, mod: info.mod, uid: info.uid || '' }, current: cur ? { stamp: stampOf(cur.key), desc: cur.desc, mod: cur.mod } : null, isCurrent: isCur, key: info.desc + '|' + JSON.stringify(info.stamp) };
+    return { prior: { stamp: info.stamp, desc: info.desc, mod: info.mod, uid: info.uid || '' }, current: cur ? { stamp: stampOf(cur.key), desc: cur.desc, mod: cur.mod } : null, isCurrent: isCur, key: info.desc + '|' + JSON.stringify(info.stamp) + '|' + (info.uid || '') };   // v3.94.2: + study UID, so two studies can never share a cached impression
   }
   function impClose() {
     if (IMP.el) { try { IMP.el.remove(); } catch (e) {} }
@@ -8878,7 +8897,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const inf = impPaneInfo(pane);
     if (!inf) { toast('Impression: could not tell which study this pane shows.', 2200); return; }
     if (inf.isCurrent) { toast('This pane shows the current study. Point at a prior’s pane for its impression.', 2400); return; }
-    if (!inf.prior.stamp) { toast('Impression: this prior has no study date to match in Study History.', 2400); return; }
+    if (!inf.prior.stamp && !inf.prior.uid) { toast('Impression: this prior has no study date or study ID to match in Study History.', 2400); return; }
     impBox(pane, inf, opts);
     const hit = IMP.cache.get(inf.key);
     if (hit) { impFill(hit); return; }
@@ -9152,7 +9171,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         const r = pane.getBoundingClientRect();
         if (r.width < 160 || r.height < 120) continue;
         let inf = null; try { inf = impPaneInfo(pane); } catch (e) {}
-        if (!inf || inf.isCurrent || !inf.prior.stamp) continue;
+        if (!inf || inf.isCurrent || (!inf.prior.stamp && !inf.prior.uid)) continue;
         const b = impBtnFor(pane);
         impBtnState(b, inf);
         const onLeft = cfg.impressionSide !== 'right';   // v3.94.0: bottom left by default, above OnePacs's text there
