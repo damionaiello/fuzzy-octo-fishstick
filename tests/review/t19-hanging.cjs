@@ -174,7 +174,7 @@ const SHOTS = process.env.SHOTS || '';
     console.log('T19g the 4x2 quick button under 2x2 in the pop-out');
     await pop.mouse.click(5, 5); await sleep(200);
     const q = await pop.evaluate(() => { const bs = [...document.querySelectorAll('#qlay button')]; return bs.map((b) => b.textContent.trim()); });
-    R.check('T19g buttons read 1×2, 2×2, 4×2 in that order', q.length === 3 && /^1×2/.test(q[0]) && /^2×2/.test(q[1]) && /^4×2/.test(q[2]), q);
+    R.check('T19g buttons read 1×2, 2×2, 4×2, Split in that order', q.length === 4 && /^1×2/.test(q[0]) && /^2×2/.test(q[1]) && /^4×2/.test(q[2]) && /^Split/.test(q[3]), q);
     await pop.click('#qlay button[data-g="8"]'); await sleep(1500);
     const lay = await T(() => window.OHIF.viewerbase.layoutManager.layoutProps);
     R.check('T19g it asks OnePacs for 2 rows x 4 across', lay.rows === 2 && lay.columns === 4, lay);

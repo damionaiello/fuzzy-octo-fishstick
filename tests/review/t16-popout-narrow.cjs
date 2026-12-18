@@ -1,5 +1,6 @@
 // v3.89.2: the series pop-out fits any width. Nothing runs off the right edge when the window is made narrow:
-// the map's layout buttons move above/below the map, and below 560 px the study list sits above the cards.
+// below 560 px the study list sits above the cards. v4.0.0: the four layout buttons stay in one column on the
+// map's LEFT at every width (labels drop to icon + key when narrow), so they never cost a row of thumbnails.
 const fs = require('fs');
 const { launch, newContext, sleep, results, HOST } = require('./harness.cjs');
 const script = process.argv[2];
@@ -26,7 +27,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     const clippedByParent = (e) => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const cs = getComputedStyle(p); if (cs.overflowX !== 'visible' && p.getBoundingClientRect().right <= W + 1) return true; } return false; };
     const over = [...document.querySelectorAll('body *')].filter((e) => vis(e) && e.getBoundingClientRect().right > W + 1 && !clippedByParent(e))
       .map((e) => (e.id ? '#' + e.id : e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0]));
-    const btns = [...document.querySelectorAll('#qlay button,#qlayR button')].filter(vis);
+    const btns = [...document.querySelectorAll('#qlay button')].filter(vis);
     const map = document.querySelector('#mapwrap canvas, #mapwrap svg, #map');
     const dates = [...document.querySelectorAll('.strip .h .d')].filter(vis);
     return {
@@ -35,6 +36,10 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
       mapIn: !map || map.getBoundingClientRect().right <= W + 1,
       dates: dates.length, datesIn: dates.every((d) => d.getBoundingClientRect().right <= W + 1),
       narrow: document.body.classList.contains('mapnarrow'),
+      // v4.0.0: every button left of the map, stacked top to bottom, none below the map's bottom edge
+      leftOfMap: (() => { const m = document.querySelector('#map').getBoundingClientRect(); return btns.every((b) => b.getBoundingClientRect().right <= m.left + 1); })(),
+      stacked: btns.every((b, i) => !i || b.getBoundingClientRect().top >= btns[i - 1].getBoundingClientRect().bottom - 1),
+      noRow: (() => { const m = document.querySelector('#map').getBoundingClientRect(); return btns.every((b) => b.getBoundingClientRect().bottom <= m.bottom + 1 && b.getBoundingClientRect().top >= m.top - 1); })(),
     };
   });
   const widths = [1100, 800, 600, 450, 320, 200];
@@ -46,10 +51,14 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     R.check('T16 ' + w + ' px: page is no wider than the window', m.scrollW <= m.W + 1, m);
     R.check('T16 ' + w + ' px: nothing runs off the right edge', m.over.length === 0 || (w <= 200 && m.over.every((x) => /tag/.test(x))), m.over);
     R.check('T16 ' + w + ' px: layout buttons inside the window', m.btns > 0 && m.btnsIn, m);
+    R.check('T16 ' + w + ' px: all four layout buttons in one column left of the map', m.btns === 4 && m.leftOfMap && m.stacked && m.noRow, m);
     R.check('T16 ' + w + ' px: map and card dates inside the window', m.mapIn && m.dates > 0 && m.datesIn, m);
   }
   R.check('T16 wide window keeps the buttons beside the map', !seen[1100].narrow, seen[1100]);
-  R.check('T16 narrow window moves the buttons off the map\'s sides', seen[450].narrow && seen[320].narrow, seen[450]);
+  R.check('T16 narrow window switches the buttons to icon + key only', seen[320].narrow && seen[200].narrow, seen[320]);
+  if (process.env.SHOTS) {
+    for (const w of [1100, 800, 450]) { await pop.setViewportSize({ width: w, height: 760 }); await sleep(900); await pop.screenshot({ path: process.env.SHOTS + '/layout-buttons-left-v4.0.0-' + w + '.png' }); }
+  }
   await pop.setViewportSize({ width: 1100, height: 900 }); await sleep(900);
   const back = await measure();
   R.check('T16 widening again restores the side buttons', !back.narrow && back.scrollW <= back.W + 1, back);

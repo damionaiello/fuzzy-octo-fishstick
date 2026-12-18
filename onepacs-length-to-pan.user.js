@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.99.0
+// @version      4.0.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.99.0';
+  const SCRIPT_VERSION = '4.0.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -5629,25 +5629,23 @@ header{position:relative;display:flex;flex-direction:column;gap:10px;padding:10p
 #bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-width:0;min-height:26px;flex:none}
 #bar .t{font-size:15px;font-weight:600;letter-spacing:-.01em}
 #bar .s{flex:1 1 0;min-width:0;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
-#mapwrap{position:relative;display:grid;grid-template-columns:minmax(132px,1fr) auto minmax(0,1fr);column-gap:16px;align-items:start;min-width:0}
-#mapwrap{grid-template-columns:minmax(150px,1fr) auto minmax(150px,1fr)}
-#qlay,#qlayR{justify-self:start;display:flex;flex-direction:column;gap:10px;z-index:2}
-#qlayR{justify-self:end}
-#qlay button,#qlayR button{display:flex;align-items:center;gap:12px;min-width:132px;padding:12px 16px;border:0;border-radius:12px;background:rgba(118,118,128,.24);color:var(--txt);font:600 17px/1 inherit;font-family:inherit;cursor:pointer;transition:background .15s,transform .12s var(--ease)}
-#qlay button:hover,#qlayR button:hover{background:rgba(118,118,128,.38)}
-#qlay button:active,#qlayR button:active{transform:scale(.96)}
-#qlay button.on,#qlayR button.on{background:rgba(10,132,255,.28);box-shadow:inset 0 0 0 1.5px var(--blue)}
-#qlayR .g{display:grid;gap:2px;width:44px;height:22px;margin:2px 0;flex:none;grid-template-columns:22px 1fr 1fr;grid-template-rows:1fr 1fr}
-#qlayR .g i{background:currentColor;border-radius:2px;opacity:.9}
-#qlayR .g i:nth-child(3),#qlayR .g i:nth-child(4){grid-row:1 / span 2}
-#qlayR .g i:nth-child(3){grid-column:2}
-#qlayR .g i:nth-child(4){grid-column:3}
-#qlayR kbd{margin-left:auto;font:600 11px/1 inherit;font-family:inherit;color:var(--sub);border:1px solid rgba(255,255,255,.18);border-radius:4px;padding:3px 5px}
+#mapwrap{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:16px;align-items:start;min-width:0}
+#map{justify-self:start}
+#qlay{justify-self:start;display:flex;flex-direction:column;gap:8px;z-index:2}
+#qlay button{display:flex;align-items:center;gap:12px;min-width:132px;padding:10px 14px;border:0;border-radius:12px;background:rgba(118,118,128,.24);color:var(--txt);font:600 17px/1 inherit;font-family:inherit;cursor:pointer;transition:background .15s,transform .12s var(--ease)}
+#qlay button:hover{background:rgba(118,118,128,.38)}
+#qlay button:active{transform:scale(.96)}
+#qlay button.on{background:rgba(10,132,255,.28);box-shadow:inset 0 0 0 1.5px var(--blue)}
+#qlay .lt{font-weight:inherit}
 #qlay .g{display:grid;gap:2px;width:26px;height:26px;flex:none}
 #qlay .g i{background:currentColor;border-radius:2px;opacity:.9}
 #qlay .g1{grid-template-columns:1fr 1fr;height:20px;margin:3px 0}
 #qlay .g4{grid-template-columns:1fr 1fr}
 #qlay .g8{grid-template-columns:repeat(4,1fr);gap:1.5px;height:16px;margin:5px 0}
+#qlay .gc{width:30px;height:20px;margin:3px 0;grid-template-columns:10px 1fr 1fr;grid-template-rows:1fr 1fr;gap:1.5px}
+#qlay .gc i:nth-child(3),#qlay .gc i:nth-child(4){grid-row:1 / span 2}
+#qlay .gc i:nth-child(3){grid-column:2}
+#qlay .gc i:nth-child(4){grid-column:3}
 #qlay kbd{margin-left:auto;font:600 11px/1 inherit;font-family:inherit;color:var(--sub);border:1px solid rgba(255,255,255,.18);border-radius:4px;padding:3px 5px}
 #grip{position:absolute;left:0;right:0;bottom:-5px;height:12px;cursor:ns-resize;z-index:6;display:flex;align-items:center;justify-content:center}
 #grip::after{content:"";width:44px;height:5px;border-radius:3px;background:rgba(255,255,255,.22);transition:background .15s,width .15s}
@@ -5745,9 +5743,11 @@ body.dtext .strip.bigdate .h .d.pill{text-align:right}
 .strip .h .d{color:var(--sub);font-size:12px}
 .strip .h .x{margin-left:auto;color:var(--sub);cursor:pointer;padding:0 4px;border-radius:4px}
 .strip .h .x:hover{color:var(--txt);background:rgba(255,255,255,.08)}
-body.mapnarrow #mapwrap{grid-template-columns:minmax(0,1fr);row-gap:10px}
-body.mapnarrow #qlay,body.mapnarrow #qlayR{flex-direction:row;flex-wrap:wrap;justify-self:start;gap:8px}
-body.mapnarrow #qlay button,body.mapnarrow #qlayR button{min-width:0;padding:8px 12px;font-size:15px}
+body.mapnarrow #mapwrap{column-gap:10px}
+body.mapnarrow #qlay{gap:6px}
+body.mapnarrow #qlay button{min-width:0;padding:10px 8px;gap:6px}
+body.mapnarrow #qlay button .lt{display:none}
+body.mapnarrow #qlay kbd{margin-left:0}
 .th{max-width:100%}.th .im{max-width:100%}
 .strip .h{min-width:0;flex-wrap:wrap}
 @media (max-width:560px){
@@ -5811,7 +5811,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       doc.head.appendChild(s);
     } catch (e) {}
     doc.body.innerHTML =
-      '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay"><button data-g="1" title="1 x 2 layout (two side by side)"><span class="g g1"><i></i><i></i></span>1×2<kbd></kbd></button><button data-g="2" title="2 x 2 layout"><span class="g g4"><i></i><i></i><i></i><i></i></span>2×2<kbd></kbd></button><button data-g="8" title="4 x 2 layout: 4 across, 2 rows (a 2 x 2 on each of two monitors)"><span class="g g8"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>4×2<kbd></kbd></button></div><div id="map"></div><div id="qlayR"><button data-g="c" title="Custom layout: left column stacked, right half split into two tall columns"><span class="g"><i></i><i></i><i></i><i></i></span>Split<kbd></kbd></button></div></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
+      '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay"><button data-g="1" title="1 x 2 layout (two side by side)"><span class="g g1"><i></i><i></i></span><b class="lt">1×2</b><kbd></kbd></button><button data-g="2" title="2 x 2 layout"><span class="g g4"><i></i><i></i><i></i><i></i></span><b class="lt">2×2</b><kbd></kbd></button><button data-g="8" title="4 x 2 layout: 4 across, 2 rows (a 2 x 2 on each of two monitors)"><span class="g g8"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><b class="lt">4×2</b><kbd></kbd></button><button data-g="c" title="Split: custom layout, left column stacked, right half split into two tall columns"><span class="g gc"><i></i><i></i><i></i><i></i></span><b class="lt">Split</b><kbd></kbd></button></div><div id="map"></div></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
       '<main><aside><div class="ah"><span>Studies</span><button id="rbtn" title="Show only priors of the same body region as the current study"><span class="sw"></span>Relevant only</button></div><div id="list"></div></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
       '<section id="strips"></section></main></div><div id="toast"></div>';
     swSel = null; swExpandedByUs = new Set();
@@ -5875,10 +5875,10 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       setTimeout(() => swMapRender(true), 350); setTimeout(() => swMapRender(true), 900);
     }, true);
     // v3.16: big 1x2 / 2x2 buttons beside the map, and their keys.
-    for (const b of doc.querySelectorAll('#qlay button')) {
+    for (const b of doc.querySelectorAll('#qlay button:not([data-g="c"])')) {
       b.addEventListener('click', () => { const g = +b.dataset.g; (g === 8 ? swSetLayout(2, 4, false) : qlSet(g)).then(() => swQlayMark()); });   // v3.92: 4x2 = 4 across, 2 rows
     }
-    const cb = doc.querySelector('#qlayR button');
+    const cb = doc.querySelector('#qlay button[data-g="c"]');
     if (cb) cb.addEventListener('click', () => {
       // Toggle: on -> back to plain 2x2; off -> custom layout.
       swSetLayout(2, 2, !cfg.customLayout).then(() => { swQlayMark(); setTimeout(() => swMapRender(true), 350); setTimeout(() => swMapRender(true), 900); });
@@ -6318,12 +6318,13 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (!rs.length) { map.replaceChildren(); map.style.width = '176px'; return; }
     const L = Math.min(...rs.map((r) => r.left)), T = Math.min(...rs.map((r) => r.top));
     const W = Math.max(...rs.map((r) => r.right)) - L || 1, H = Math.max(...rs.map((r) => r.bottom)) - T || 1;
-    // v3.89.2: when the map and the two button columns beside it don't fit the window, the buttons
-    // move above and below the map (body.mapnarrow) and the map takes the window's width.
+    // v4.0.0 (the radiologist): all four layout buttons sit in ONE column on the map's left, so they no longer
+    // take a row above or below the map. When the window is too narrow for the labelled column
+    // (body.mapnarrow) the buttons keep their place but show only the icon and key, and the map shrinks.
     const mh = cfg.swMapH || DEFAULTS.swMapH, room = Math.max(120, swWin.innerWidth - 36), want = Math.max(120, mh * W / H);
-    const narrow = room < want + 2 * 150 + 32;
+    const narrow = room - 148 < Math.min(want, 200);
     try { doc.body.classList.toggle('mapnarrow', narrow); } catch (e) {}
-    const mw = Math.round(Math.min(narrow ? room : room - 2 * 150 - 32, want));
+    const mw = Math.round(Math.max(60, Math.min(room - (narrow ? 90 : 148), want)));
     map.style.width = mw + 'px'; map.style.height = mh + 'px';
     const key = rs.map((r) => [r.left, r.top, r.width, r.height].map(Math.round).join(',')).join(';') + '|' + mw + 'x' + mh;
     if (force || map.dataset.key !== key || map.children.length !== rs.length) {
@@ -7358,13 +7359,13 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   function swQlayMark() {
     const doc = swDoc(); if (!doc) return;
     const n = (() => { try { return swPanes().length; } catch (e) { return 0; } })();
-    for (const b of doc.querySelectorAll('#qlay button')) {
+    for (const b of doc.querySelectorAll('#qlay button:not([data-g="c"])')) {
       const g = +b.dataset.g;
       b.classList.toggle('on', n === (g === 1 ? 2 : g === 8 ? 8 : 4) && !cfg.customLayout);
       const k = b.querySelector('kbd'); const h = g === 1 ? cfg.layout1Key : g === 8 ? null : cfg.layout4Key;
       if (k) { k.textContent = h && h.key ? keyName(h) : ''; k.style.display = h && h.key ? '' : 'none'; }
     }
-    const cb = doc.querySelector('#qlayR button');
+    const cb = doc.querySelector('#qlay button[data-g="c"]');
     if (cb) {
       cb.classList.toggle('on', !!cfg.customLayout);
       const k = cb.querySelector('kbd'), h = cfg.layoutHotkey;
