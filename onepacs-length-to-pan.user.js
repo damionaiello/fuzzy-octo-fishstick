@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.96.1
+// @version      3.98.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.96.1';
+  const SCRIPT_VERSION = '3.98.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -93,6 +93,9 @@
     showToast: true,            // brief "Pan" toast when the switch happens
     // Tool names that count as "Length". Matched case-insensitively.
     lengthPattern: 'length|ruler|distance',
+    // v3.98.0 (owner, Dec 18): other tools that go back to the default tool after one measurement,
+    // however they were picked (shortcut key, toolbar, ring), exactly like Length.
+    returnAfterTools: ['Ellipse'],
     // Element(s) that are the image viewports. Empty = any <canvas> or <svg> on the page.
     viewportSelector: '',
     // CSS selector of the toolbar element showing the left-button tool's name.
@@ -343,6 +346,7 @@
   if (!cfg.cobbRing387) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Cobb') && !(Array.isArray(cfg.radialMore) && cfg.radialMore.includes('Cobb'))) { const i = rt.indexOf('Angle'); rt.splice(i >= 0 ? i + 1 : rt.length, 0, 'Cobb'); } cfg.radialTools = rt; cfg.cobbRing387 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   }
   migrateCfg();
+  const RETURN_AFTER_ALL = ['Ellipse', 'ROI', 'Rectangle', 'Angle', 'Probe', 'Arrow', 'Freehand', 'Polygon'];   // v3.98.0
   const RING_TOOLS_ALL = ['Length', 'Angle', 'Cobb', 'Ellipse', 'ROI', 'Rotate', 'Arrow', 'Freehand', 'Polygon', 'Rectangle', 'Crosshairs', 'Probe', 'Stack', 'Zoom', 'Mag', 'W/L', 'Pan'];
   // v3.88.0: settings safety. Each open window (viewer, reporting window, a second viewer, a frame)
   // keeps its own copy of the settings. save() used to write that whole copy, so a window opened
@@ -512,6 +516,21 @@
     return;
   }
   const lengthRe = () => new RegExp(cfg.lengthPattern, 'i');
+  // v3.98.0: Length plus cfg.returnAfterTools (Ellipse by default): the tools that send the left
+  // button back to the default tool after one measurement. "Ellipse" also matches "Elliptical ROI".
+  const RA_ALIAS = { ellipse: 'ellip(?:se|tical)' };
+  let raMemo = { k: null, re: null };
+  function returnRe() {
+    const ra = cfg.returnAfterTools, k = cfg.lengthPattern + '\u0000' + (Array.isArray(ra) ? ra.join(',') : String(ra || ''));
+    if (raMemo.k === k) return raMemo.re;
+    const extra = (Array.isArray(ra) ? ra : String(ra || '').split(/[,;]+/)).map((x) => String(x).trim().toLowerCase()).filter(Boolean)
+      .map((x) => RA_ALIAS[x] || x.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'));
+    let re;
+    try { re = new RegExp(extra.length ? '(?:' + cfg.lengthPattern + ')|\\b(?:' + extra.join('|') + ')\\b' : cfg.lengthPattern, 'i'); }
+    catch (e) { re = lengthRe(); }
+    raMemo = { k, re };
+    return re;
+  }
 
   // ---------------------------------------------------------------------------
   // Toast
@@ -778,7 +797,7 @@
   // v3.25.2: ANY left-button tool except Length counts (Angle, Crosshairs, Probe… too).
   function noteLeftTool(t) {
     t = (t || '').trim();
-    if (!t || !TOOL_NAMES.test(t) || lengthRe().test(t)) return;
+    if (!t || !TOOL_NAMES.test(t) || returnRe().test(t)) return;
     if (oneShot && t.toLowerCase() === oneShot.tool.toLowerCase()) return;   // v3.43: a one-measurement tool is not a default
     if (cfg.lastLeftTool !== t) { cfg.lastLeftTool = t; save(); }
   }
@@ -803,7 +822,7 @@
     const item = paletteItems().find((it) => { if (it === e.target || it.contains(e.target)) return true; const c = clickableAncestor(it); return !!(c && c.contains(e.target) && c.contains(it)); });
     if (!item) return;
     const picked = ownText(item);
-    if (lengthRe().test(picked)) noteLeftTool(readLeftTool());
+    if (returnRe().test(picked)) noteLeftTool(readLeftTool());
     else noteLeftTool(picked);
   }
   function returnToolName() {
@@ -928,7 +947,7 @@
 
   function lengthIsActive() {
     const t = readLeftTool();
-    if (t !== null) return lengthRe().test(t);
+    if (t !== null) return returnRe().test(t);
     return armedFallback;
   }
 
@@ -939,8 +958,8 @@
     if (isViewport(e.target)) return;
     const txt = labelOf(clickableAncestor(e.target));
     if (!txt) return;
-    if (lengthRe().test(txt)) {
-      if (e.button === 0) { armedFallback = true; dbg('Length selected (left button)'); }
+    if (returnRe().test(txt)) {
+      if (e.button === 0) { armedFallback = true; dbg(txt.split(' | ')[0] + ' selected (left button)'); }
     } else if (OTHER_TOOLS.test(txt) && e.button === 0) {
       if (armedFallback) dbg('Other tool selected: ' + txt.split(' | ')[0]);
       armedFallback = false;
@@ -2367,6 +2386,7 @@
     { id: 'mouse', name: 'Mouse & tools', items: [
       { h: 'Length → default tool' },
       { k: 'lengthToPan', label: 'After a Length measurement, go back to the default tool', type: 'bool' },
+      { k: 'returnAfterTools', label: 'These tools also go back after one measurement (like Length, however they were picked: key, toolbar or ring)', type: 'tools', all: RETURN_AFTER_ALL, min: 0 },
       { k: 'returnTool', label: 'Default tool for the left button', type: 'select', opts: [['auto', 'Automatic: whatever tool was on before Length'], ['Pan', 'Pan'], ['Stack', 'Stack'], ['W/L', 'W/L'], ['Zoom', 'Zoom'], ['Mag', 'Mag']], help: 'Automatic: the left button goes back to the tool it had right before Length (any tool). When the viewer opens, that is your OnePacs Preferences default.' },
       { k: 'delayMs', label: 'Wait before switching back', type: 'num', min: 0, max: 1000, step: 25, unit: 'ms' },
       { k: 'completion', label: 'A measurement ends with', type: 'select', opts: [['auto', 'A drag or two clicks'], ['drag', 'A drag only'], ['clicks', 'Two clicks only']] },
@@ -2377,7 +2397,7 @@
       { k: 'radialIcons', label: 'Use the viewer’s own tool icons', type: 'bool' },
       { k: 'radialTools', label: 'Tools on the ring (they set the left button)', type: 'tools', all: RING_TOOLS_ALL },
       { k: 'radialMore', label: 'Tools in the ring’s More ▾ list', type: 'tools', all: RING_TOOLS_ALL, min: 0 },
-      { k: 'ringOneShot', label: 'Ring measuring tools: one measurement, then back to the default tool', type: 'bool', help: 'Angle, Ellipse, ROI, Rectangle, Probe (Length always does this). Needs "go back to the default tool" on.' },
+      { k: 'ringOneShot', label: 'Ring measuring tools: one measurement, then back to the default tool', type: 'bool', help: 'Angle, Ellipse, ROI, Rectangle, Probe picked from the ring. Length and the tools ticked under "go back" do this however they are picked. Needs "go back to the default tool" on.' },
       { k: 'radialMaxMovePx', label: 'Movement that still counts as a click', type: 'num', min: 1, max: 15, step: 1, unit: 'px' },
       { k: 'radialMaxClickMs', label: 'Longest press that counts as a click', type: 'num', min: 150, max: 1000, step: 50, unit: 'ms' },
       { k: 'ringNativeMenuWaitMs', label: 'Wait for OnePacs’s own annotation menu', type: 'num', min: 0, max: 500, step: 25, unit: 'ms', help: 'The ring stays closed if "Delete Length" opens.' },
@@ -2595,7 +2615,7 @@
       { t: 'When a study opens', ids: ['openCurrentOnly', 'openExtraPanes', 'L:Last study opened'] },
     ] },
     { id: 'mouse', icon: '⌖', name: 'Mouse & tools', desc: 'What the mouse buttons do, and the right-click tool menu.', sections: [
-      { t: 'After measuring', d: 'Go back to your usual tool after a measurement.', ids: ['lengthToPan', 'returnTool', 'completion', 'ringOneShot'] },
+      { t: 'After measuring', d: 'Go back to your usual tool after a measurement.', ids: ['lengthToPan', 'returnAfterTools', 'returnTool', 'completion', 'ringOneShot'] },
       { t: 'Right-click tool menu (the ring)', d: 'A right click without dragging opens a ring of tools.', ids: ['radialMenu', 'radialModifier', 'radialIcons', 'radialTools', 'radialMore'] },
       { t: 'Brightness/contrast presets', d: 'The W/L preset circle under the ring.', ids: ['wlPresetsOn', 'wlPresetModalities', 'wlPresets'] },
       { t: 'Two-button drags', d: 'Hold two mouse buttons on an image and drag.', ids: ['L:Wheel + right drag', 'L:Left + right drag', 'invertZoom'] },
@@ -3643,7 +3663,7 @@
       }
       if (cfg.closeDropdown) await closeDropdown();
     } finally { replaying = false; radialBusy = false; hidePalette(false); }
-    if (side === 0) armedFallback = lengthRe().test(name);
+    if (side === 0) armedFallback = returnRe().test(name);
     if (cfg.showToast && !(quiet && ok)) toast(ok ? btn + ' click: ' + name : 'Tool menu: ' + btn.toLowerCase() + ' button shows "' + (readTool(side) || '?') + '"', ok ? 700 : 3000);
     return ok;
   }
@@ -3666,7 +3686,9 @@
     setCobbMode(false);
     if (label === ROT_TOOL) { setRotateMode(true, 'ring'); return; }
     setRotateMode(false);
-    if (cfg.ringOneShot !== false && RING_ONE_SHOT.test(label)) {
+    if (cfg.lengthToPan !== false && returnRe().test(label)) {   // v3.98.0: Length, Ellipse…: the usual switch back handles it
+      noteLeftTool(readLeftTool()); oneShot = null;
+    } else if (cfg.ringOneShot !== false && RING_ONE_SHOT.test(label)) {
       noteLeftTool(readLeftTool());              // the tool to come back to
       oneShot = { tool: label, ups: 0, drags: 0 };
     } else { oneShot = null; noteLeftTool(label); }

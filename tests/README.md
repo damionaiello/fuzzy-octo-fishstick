@@ -64,6 +64,7 @@ are run from; it is ignored by git.
 | `t-cobb.js` | 23 | Cobb angle: drawing by drag and by clicks, chaining, moving ends, the angle shown, delete, Esc |
 | `t-rclick.js` | 7 | Right click near a Cobb line, its dashed lines or its number offers "Delete Cobb angle" |
 | `t-rclick2.js` | 2 | Right click while a line still follows the mouse drops that line instead of opening the ring |
+| `t-ellipse.js` | 13 | Ellipse (and any tool ticked under "go back") returns to the default tool after one drag or two clicks, however it was picked; never noted as the default; Length still returns; unticked it stays |
 | `t-firstpress.js` | 25 | OnePacs shortcuts work on the first press: an image click takes the keyboard back from a checkbox, dropdown, slider, text box or ⚙ panel button; a letter key on a non-text control still reaches OnePacs; typing in a text box is untouched; a tool key right after a measurement is not undone by the switch back; the setting turns it all off |
 
 ## What it is not
