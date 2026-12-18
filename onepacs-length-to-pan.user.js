@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.91.0
+// @version      3.93.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.91.0';
+  const SCRIPT_VERSION = '3.93.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -137,6 +137,7 @@
     tomoAhead: 20,              // v3.72.0: plus this many more in the scroll direction (0 = off)
     tomoFreeHidden: false,      // v3.71.0: drop a tomo series' slices from memory 15 s after it leaves every pane
     tomoCacheMB: 0,             // v3.71.0: cornerstone image cache limit in MB (0 = OnePacs's own)
+    stackAhead: 0,              // v3.93.0: CT/MR etc.: load this many slices ahead in the scroll direction (0 = off)
     autoWlOnOpen: false,        // Auto W/L whenever a plain film first shows in a pane
     autoWlLowPct: 1,            // % of pixels left black / white by Auto W/L
     autoWlHighPct: 0.5,         // v3.75: was 1 (bone was clipping white)
@@ -2367,8 +2368,10 @@
       { k: 'tomoNearSlices', label: 'Tomo: slices to load ahead, each side', type: 'num', min: 2, max: 60, step: 1, unit: 'slices', apply: () => { try { tomoTick(); } catch (e) {} } },
       { k: 'tomoAhead', label: 'Tomo: extra slices to load ahead in the scroll direction', type: 'num', min: 0, max: 60, step: 2, unit: 'slices', help: 'Fewer “Decompressing…” waits while stacking. Loads one at a time and waits while the slice you’re on is still loading. Each slice is about 19 MB in memory, so 20 ahead is about 370 MB per pane. 0 = off.' },
       { k: 'tomoFreeHidden', label: 'Free the memory of a tomo series 15 s after it leaves the screen', type: 'bool', help: 'Its slices load again if you show it again.' },
-      { k: 'tomoCacheMB', label: 'Image memory limit (0 = OnePacs’s own)', type: 'num', min: 0, max: 4096, step: 128, unit: 'MB', apply: () => { try { tomoApplyCache(); } catch (e) {} }, help: 'How much decoded image data the viewer keeps. Images share the browser tab’s memory (about 4 GB), so the script never sets more than about 1.8 GB. Suggested: 1536 MB.' },
-      { label: 'Copy the tomo memory check', type: 'action', run: () => { const t = tomoCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
+      { h: 'Image loading and memory: all studies, CT and MR too (v3.93.0)' },
+      { k: 'stackAhead', label: 'CT / MR: extra slices to load ahead in the scroll direction', type: 'num', min: 0, max: 120, step: 10, unit: 'slices', help: 'Fewer “Decompressing…” waits while scrolling a CT or MR. OnePacs loads slices nearest-first in both directions; this also asks for the next slices in the direction you are scrolling, 2 at a time, and waits while the slice you are on is still loading. A CT slice is about 0.5 MB in memory, so 40 ahead is about 20 MB. 0 = off. Suggested: 40.' },
+      { k: 'tomoCacheMB', label: 'Image memory limit (0 = OnePacs’s own)', type: 'num', min: 0, max: 4096, step: 128, unit: 'MB', apply: () => { try { tomoApplyCache(); } catch (e) {} }, help: 'How much decoded image data the viewer keeps, for every study. When it is full, the oldest slices are thrown away and must be downloaded and unpacked again (“Decompressing…” when you scroll back). Images share the browser tab’s memory (about 4 GB), so the script never sets more than about 1.8 GB. Suggested: 1536 MB.' },
+      { label: 'Copy the image loading check (CT, MR and tomo)', type: 'action', run: () => { const t = tomoCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { label: 'Free images and measure (10 s test)', type: 'action', run: async () => { toast('Freeing images not on screen and measuring for 10 s…', 3000); const t = await tomoFreeTest(); copyText(t, t + '\n(copied)', 10000, t + NOT_COPIED); } },
       { h: 'Pane frames (never drawn over the image: the image area shrinks to fit)' },
       { k: 'paneBorders', label: 'Colored frame: current vs prior', type: 'bool', apply: refreshPanes },
@@ -2507,7 +2510,8 @@
       { t: 'Brightness/contrast (W/L) across panes', d: 'Copy W/L between panes while OnePacs Link is on.', ids: ['wlSync', 'wlSyncScope', 'wlSyncToast'] },
       { t: 'X-rays (plain films)', d: 'One-click Auto W/L.', ids: ['plainFilmModalities', 'plainFilmRing', 'autoWlRemember', 'autoWlOnOpen', 'autoWlLowPct', 'autoWlHighPct'] },
       { t: 'Mammograms: CAD marks', d: 'Show or hide the marks from the study’s CAD report (key K, toolbar chip, ring).', ids: ['cadOnOpen', 'cadChip', 'cadRing', 'cadTomoNear', 'cadMatchView', 'cadModalities', 'cadKey', 'L:Copy the CAD check (mammograms)'] },
-      { t: 'Mammograms: tomo loading and memory', d: 'Make tomosynthesis load faster and use less memory. Off until you switch them on.', ids: ['tomoNearOnly', 'tomoNearSlices', 'tomoAhead', 'tomoFreeHidden', 'tomoCacheMB', 'L:Copy the tomo memory check', 'L:Free images and measure (10 s test)'] },
+      { t: 'Mammograms: tomo loading and memory', d: 'Make tomosynthesis load faster and use less memory. Off until you switch them on.', ids: ['tomoNearOnly', 'tomoNearSlices', 'tomoAhead', 'tomoFreeHidden', 'L:Free images and measure (10 s test)'] },
+      { t: 'Image loading and memory (all studies)', d: 'Fewer “Decompressing…” waits when scrolling CT and MR, and a bigger image memory. Off until you switch them on.', ids: ['stackAhead', 'tomoCacheMB', 'L:Copy the image loading check (CT, MR and tomo)'] },
       { t: 'Current vs prior frames', d: 'A colored frame round each image. It never covers the image.', ids: ['paneBorders', 'paneFramePx', 'paneFrameRadius'] },
       { t: 'Text on the image', d: 'Patient age and study date in each pane.', ids: ['ageHighlight', 'cueFontPx', 'dateStyle', 'paneDatePill'] },
     ] },
@@ -10351,8 +10355,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   }
   function tomoAheadPlan(el) {
     const n = Math.round(+cfg.tomoAhead || 0);
+    const sd = tomoStack(el); if (!sd) return;
+    if (!tomoIs(el, sd)) { stackAheadPlan(el, sd); return; }
     if (!cfg.enabled || !cfg.tomoNearOnly || n <= 0) return;
-    const sd = tomoStack(el); if (!sd || !tomoIs(el, sd)) return;
     const cur = sd.currentImageIdIndex || 0, prev = AHEAD.last.get(el);
     AHEAD.last.set(el, cur);
     if (prev == null || prev === cur) return;
@@ -10379,11 +10384,42 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       Promise.resolve(p).catch(() => {}).then(() => { AHEAD.busy--; tomoAheadRun(); });
     }
   }
+  // v3.93.0 (owner, Dec 18: CT scrolling slow with OnePacs's "Decompressing" across the screen, also
+  // without the script): the same read-ahead for any other stack (CT, MR, PET…). OnePacs's prefetch
+  // goes nearest-first in BOTH directions, so half of it is behind him; this asks for the next
+  // cfg.stackAhead slices in the direction he is scrolling, 2 at a time, through the same image cache
+  // (a slice OnePacs already asked for is not loaded twice). Waits while the shown slice is loading.
+  const SAHEAD = { last: new WeakMap(), queue: [], busy: 0, el: null, wait: 0, n: 0 };
+  function stackAheadPlan(el, sd) {
+    const n = Math.round(+cfg.stackAhead || 0);
+    if (!cfg.enabled || n <= 0 || !sd || sd.imageIds.length < 20) return;
+    const cur = sd.currentImageIdIndex || 0, prev = SAHEAD.last.get(el);
+    SAHEAD.last.set(el, cur);
+    if (prev == null || prev === cur) return;
+    const dir = cur > prev ? 1 : -1, ic = cs().imageCache, q = [];
+    for (let k = 1; k <= n; k++) { const i = cur + dir * k; if (i < 0 || i >= sd.imageIds.length) break; const id = sd.imageIds[i]; try { if (!ic.getImageLoadObject(id)) q.push(id); } catch (e) {} }
+    SAHEAD.queue = q; SAHEAD.el = el;
+    stackAheadRun();
+  }
+  function stackShownPending(el) {
+    try { const sd = tomoStack(el); const id = sd.imageIds[sd.currentImageIdIndex || 0]; const en = cs().getEnabledElement(el); return !cs().imageCache.getImageLoadObject(id) || !en.image || en.image.imageId !== id; } catch (e) { return false; }
+  }
+  function stackAheadRun() {
+    if (SAHEAD.queue.length && !SAHEAD.busy && SAHEAD.el && stackShownPending(SAHEAD.el)) { clearTimeout(SAHEAD.wait); SAHEAD.wait = setTimeout(stackAheadRun, 150); return; }
+    while (SAHEAD.busy < 2 && SAHEAD.queue.length) {
+      const id = SAHEAD.queue.shift();
+      try { if (cs().imageCache.getImageLoadObject(id)) continue; } catch (e) {}
+      SAHEAD.busy++; SAHEAD.n++;
+      let p; try { p = cs().loadAndCacheImage(id); } catch (e) { SAHEAD.busy--; continue; }
+      Promise.resolve(p).catch(() => {}).then(() => { SAHEAD.busy--; stackAheadRun(); });
+    }
+  }
   function tomoTick() {
     if (!cs() || !tomoCt()) return;
     tomoHookEvents();
     const panes = tomoPanes();
     for (const p of panes) tomoAheadHook(p.el);
+    if (+cfg.stackAhead > 0) for (const el of enabledEls()) { const sd = tomoStack(el); if (sd && sd.imageIds.length >= 20) tomoAheadHook(el); }
     try { tomoPrefetchTick(panes); } catch (e) { log('tomo prefetch: ' + e.message); }
     try { tomoFreeTick(panes); } catch (e) { log('tomo free: ' + e.message); }
   }
@@ -10391,6 +10427,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   function tomoCheck() {
     const MB = (b) => (b / 1048576).toFixed(0) + ' MB', c = cs(), ct = tomoCt(), S = TOMO.st;
     const L = ['Tomo memory check, v' + (scriptVersion() || '?') + ', ' + ((Date.now() - S.since) / 60000).toFixed(1) + ' min since the page opened'];
+    L.push('CT/MR read-ahead: ' + (+cfg.stackAhead > 0 ? cfg.stackAhead + ' slices, ' + SAHEAD.n + ' asked for so far' : 'off'));
     L.push('settings: near-only ' + (cfg.tomoNearOnly ? 'ON ±' + cfg.tomoNearSlices + ' +' + (+cfg.tomoAhead || 0) + ' ahead' : 'off') + ', free hidden ' + (cfg.tomoFreeHidden ? 'ON' : 'off') + ', cache limit ' + (+cfg.tomoCacheMB ? cfg.tomoCacheMB + ' MB' : 'OnePacs’s own'));
     try { const m = performance.memory; if (m) L.push('tab memory (JS heap) ' + MB(m.usedJSHeapSize) + ' used of ' + MB(m.totalJSHeapSize) + ', hard limit ' + MB(m.jsHeapSizeLimit) + (m.usedJSHeapSize > 0.8 * m.jsHeapSizeLimit ? '  << NEAR THE LIMIT: the tab will stall' : '') + '; cache limit cap ' + tomoCacheCapMB() + ' MB'); } catch (e) {}
     L.push('computer: ' + (navigator.deviceMemory ? '≥' + navigator.deviceMemory + ' GB RAM (browser rounds down, max 8)' : 'RAM ?') + ', ' + (navigator.hardwareConcurrency || '?') + ' CPU threads');

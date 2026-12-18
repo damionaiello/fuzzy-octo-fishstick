@@ -16,7 +16,7 @@ const GROUPS = [
     suites: ['smoke.cjs', 'smoke-viewer.cjs', 't1-compare.cjs', 't2-report-settings.cjs', 't4-viewer.cjs', 't7-geom-popout.cjs', 't12-cleanup.cjs', 't13-settings.cjs', 't14-speed.cjs', 't15-ring.cjs', 't16-popout-narrow.cjs', 't17-monitor-fill.cjs', 't18-popout-keys.cjs'],
     run: (file) => spawnSync(process.execPath, [file, script], OPTS) },
   { name: 'cobb', dir: 'cobb', passRe: /^\s*ok {3}/gm, failRe: /^\s*FAIL /gm,
-    suites: ['t-start.js', 't-keys.js', 't-cobb.js', 't-rclick.js', 't-rclick2.js', 't-firstpress.js'],
+    suites: ['t-start.js', 't-keys.js', 't-cobb.js', 't-rclick.js', 't-rclick2.js', 't-firstpress.js', 't-stackahead.js'],
     run: (file) => spawnSync(process.execPath, [file], Object.assign({}, OPTS, { env: Object.assign({}, process.env, { SCRIPT: script }) })) },
 ];
 const OPTS = { encoding: 'utf8', timeout: 20 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 };
