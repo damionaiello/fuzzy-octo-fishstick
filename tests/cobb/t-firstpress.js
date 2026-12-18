@@ -1,4 +1,4 @@
-// v3.90.0: OnePacs shortcuts work on the first press (Dec 18 feedback: "D for Length took several presses").
+// v3.91.0: OnePacs shortcuts work on the first press (Dec 18 feedback: "D for Length took several presses").
 // The mock gets what the real viewer has and the plain mock lacks: image tools that cancel the mouse press
 // (cornerstoneTools pauseEvent), a checkbox and a dropdown in the toolbar, and a tool label that follows
 // OnePacs's tool commands. The user's own list here has D = Length (as the radiologist's does).
@@ -86,7 +86,7 @@ const { open, check, summary } = require('./harness');
 
   // ---- 5) the switch can be turned off, and the key check reports it ---------------------------
   const rep = await page.evaluate(() => window.__panRevertKeys());
-  check('the key check reports first-press keys', /First-press keys \(v3\.90\): on .*taken back on image click [1-9].*from a control [1-9].*cancelled by a key [1-9]/.test(rep), rep.split('\n').slice(-1)[0]);
+  check('the key check reports first-press keys', /First-press keys \(v3\.91\): on .*taken back on image click [1-9].*from a control [1-9].*cancelled by a key [1-9]/.test(rep), rep.split('\n').slice(-1)[0]);
   await page.evaluate(() => { const c = JSON.parse(localStorage.getItem('gm:onepacs-pan-revert-config')); c.keyRescue = false; localStorage.setItem('gm:onepacs-pan-revert-config', JSON.stringify(c)); });
   await page.waitForTimeout(2600);   // settings from storage are picked up every 2 s
   await page.click('#cb'); await page.mouse.click(mid.x, mid.y); await clear();

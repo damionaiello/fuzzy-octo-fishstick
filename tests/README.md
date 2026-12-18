@@ -37,7 +37,7 @@ are run from; it is ignored by git.
 
 ## What is covered
 
-`review/` (182 checks): a hand-built fake viewer and a fake reporting window on the real host names.
+`review/` (188 checks): a hand-built fake viewer and a fake reporting window on the real host names.
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -52,8 +52,10 @@ are run from; it is ignored by git.
 | `t14-speed.cjs` | 11 | The viewer's jobs share one clock, keep running, can be stopped, two slow jobs don't starve each other, and jobs slow down after a minute without mouse or keyboard and wake on the first touch (this suite takes about 90 s) |
 | `t15-ring.cjs` | 9 | The right-click ring marks the right-button tool with an orange R (on the ring and in More), and a ring pick, left or right click, still sets the left button (the mouse-button menu sets the right one) |
 | `t16-popout-narrow.cjs` | 28 | The series pop-out fits any width (1100 down to 200 px): nothing runs off the right edge, the layout buttons move off the map's sides when narrow and come back when wide, and below 560 px the study list sits above the cards |
+| `t17-monitor-fill.cjs` | 40 | With the viewer over two monitors, a double-click fills only the monitor under the mouse (edge between or inside a column, both monitors at once, back on a second double-click, re-fitted after a window resize, let go when OnePacs redraws its layout, with the split layout on); one monitor or the setting off leaves OnePacs's own double-click alone; works without the monitor permission |
+| `t18-popout-keys.cjs` | 6 | OnePacs shortcut letters pressed while the series pop-out has the keyboard go to the viewer once; other keys and Page Up/Down keep their pop-out meaning; counted in the key check |
 
-`cobb/` (78 checks): a mock viewer with the real cornerstone, a copy of the viewer's hotkey manager and a fake preferences server.
+`cobb/` (103 checks): a mock viewer with the real cornerstone, a copy of the viewer's hotkey manager and a fake preferences server.
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -62,6 +64,7 @@ are run from; it is ignored by git.
 | `t-cobb.js` | 23 | Cobb angle: drawing by drag and by clicks, chaining, moving ends, the angle shown, delete, Esc |
 | `t-rclick.js` | 7 | Right click near a Cobb line, its dashed lines or its number offers "Delete Cobb angle" |
 | `t-rclick2.js` | 2 | Right click while a line still follows the mouse drops that line instead of opening the ring |
+| `t-firstpress.js` | 25 | OnePacs shortcuts work on the first press: an image click takes the keyboard back from a checkbox, dropdown, slider, text box or ⚙ panel button; a letter key on a non-text control still reaches OnePacs; typing in a text box is untouched; a tool key right after a measurement is not undone by the switch back; the setting turns it all off |
 
 ## What it is not
 
