@@ -216,6 +216,7 @@
     wheelSeriesMod: 'shift',    // v3.69: hold this key + wheel to step series on ANY pane (stacks too): 'shift' | 'alt' | 'off'
     paneDatePill: true,         // orange pill on the study date in each viewer pane's overlay
     swDragToViewer: true,       // v3.73: drag a thumbnail out of the series window onto a viewer pane
+    swQBtn1: '1', swQBtn2: '2', swQBtn3: '8', swQBtn4: 'c',   // v4.1.0: what each of the four layout-button spaces left of the pop-out map shows ('' = blank space)
     swPaneDrag: 'swap',         // v3.82: drag one map pane onto another: 'swap' (the two trade places), 'copy' (both show it) or 'off'
     swRaise: true,              // clicking in the viewer brings the series window to the front (focus stays in the viewer)
     reportCompare: true,        // viewing a prior switches on its comparison toggle in the reporting window (only that)
@@ -2260,6 +2261,20 @@
   // What the panel can change. get/set/def default to cfg[k] / DEFAULTS[k].
   //   when: 'now' (default) | text saying when it applies, shown under the label.
   const refreshPanes = () => { try { paneBorderTick(); } catch (e) {} try { paneDateTick(); } catch (e) {} try { ageTick(); } catch (e) {} };
+  // v4.1.0: the layout buttons left of the pop-out map. Each of four spaces shows one of these, or stays blank.
+  const QBTN_OPTS = [['1', '1\u00d72'], ['2', '2\u00d72'], ['8', '4\u00d72'], ['c', 'Split'], ['', 'Blank space']];
+  const QBTN_HTML = {
+    '1': '<button data-g="1" title="1 x 2 layout (two side by side)"><span class="g g1"><i></i><i></i></span><b class="lt">1\u00d72</b><kbd></kbd></button>',
+    '2': '<button data-g="2" title="2 x 2 layout"><span class="g g4"><i></i><i></i><i></i><i></i></span><b class="lt">2\u00d72</b><kbd></kbd></button>',
+    '8': '<button data-g="8" title="4 x 2 layout: 4 across, 2 rows (a 2 x 2 on each of two monitors)"><span class="g g8"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><b class="lt">4\u00d72</b><kbd></kbd></button>',
+    'c': '<button data-g="c" title="Split: custom layout, left column stacked, right half split into two tall columns"><span class="g gc"><i></i><i></i><i></i><i></i></span><b class="lt">Split</b><kbd></kbd></button>',
+  };
+  function swQlayHtml() {
+    return [1, 2, 3, 4].map((i) => { const v = cfg['swQBtn' + i]; return QBTN_HTML[v == null ? DEFAULTS['swQBtn' + i] : v] || '<span class="qblank" aria-hidden="true"></span>'; }).join('');
+  }
+  function swQlayBuild() {
+    try { const doc = swDoc(); const q = doc && doc.getElementById('qlay'); if (!q) return; q.innerHTML = swQlayHtml(); swQlayMark(); swMapRender(true); } catch (e) {}
+  }
   const swRefresh = () => { try { if (swDoc()) { swRender(); swMapRender(true); } } catch (e) {} };
   const swAside = () => { try { const d = swDoc(), m = d && d.querySelector('main'); if (m) m.style.setProperty('--asideW', (cfg.swAsideW || 260) + 'px'); if (d) swColorVars(d); } catch (e) {} };
   const recolor = () => { refreshPanes(); try { const d = swDoc(); if (d) { swColorVars(d); swRender(); swMapRender(true); } } catch (e) {} };
@@ -2570,6 +2585,10 @@
       { k: 'swPriorRows', label: 'Prior rows in the study list', type: 'select', opts: [['pane', 'Purple while shown in a viewer pane'], ['checked', 'Purple whenever ticked'], ['off', 'Blue when ticked (as before)']], apply: swRefresh },
       { k: 'swOpenedLinked', label: 'Also guess linked studies from what the viewer opened (not recommended)', type: 'bool', apply: () => { swStudiesMemo.t = 0; swCurMemo.t = 0; swRefresh(); refreshPanes(); }, help: 'Off: a study is LINKED (blue) only when the report shows it as linked, or you tap 🔗 on its row.' },
       { h: 'Pane map' },
+      { k: 'swQBtn1', label: 'Layout button space 1 (from the top)', type: 'select', opts: QBTN_OPTS, apply: swQlayBuild, help: 'Each of the four spaces left of the map can show any layout button, or stay blank. Shortcut keys work either way.' },
+      { k: 'swQBtn2', label: 'Layout button space 2 (from the top)', type: 'select', opts: QBTN_OPTS, apply: swQlayBuild },
+      { k: 'swQBtn3', label: 'Layout button space 3 (from the top)', type: 'select', opts: QBTN_OPTS, apply: swQlayBuild },
+      { k: 'swQBtn4', label: 'Layout button space 4 (from the top)', type: 'select', opts: QBTN_OPTS, apply: swQlayBuild },
       { k: 'swShowSelected', label: 'White ring on the selected pane', type: 'bool', apply: swRefresh },
       { k: 'swMapH', label: 'Map height', type: 'num', min: 80, max: 400, step: 4, unit: 'px', apply: swRefresh },
       { k: 'swAsideW', label: 'Study list width', type: 'num', min: 160, max: 600, step: 10, unit: 'px', apply: swAside },
@@ -2662,6 +2681,7 @@
       { t: 'Order of the series', d: 'Line up the same views across studies.', ids: ['swAlign', 'swGroupOrder', 'L:Learned view order'] },
       { t: 'Thumbnails', d: 'The number in each thumbnail\u2019s corner.', ids: ['swThumbNum'] },
       { t: 'Dates', ids: ['swDateStyle', 'swListDate', 'swDayBracket'] },
+      { t: 'Layout buttons', d: 'The four spaces left of the pane map, top to bottom.', ids: ['swQBtn1', 'swQBtn2', 'swQBtn3', 'swQBtn4'] },
       { t: 'Pane map and sizes', ids: ['swPaneDrag', 'swShowSelected', 'swMapH', 'swAsideW'] },
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
@@ -5665,6 +5685,8 @@ header{position:relative;display:flex;flex-direction:column;gap:10px;padding:10p
 #qlay button:active{transform:scale(.96)}
 #qlay button.on{background:rgba(10,132,255,.28);box-shadow:inset 0 0 0 1.5px var(--blue)}
 #qlay .lt{font-weight:inherit}
+#qlay .qblank{display:block;min-width:132px;height:46px}
+body.mapnarrow #qlay .qblank{min-width:46px}
 #qlay .g{display:grid;gap:2px;width:26px;height:26px;flex:none}
 #qlay .g i{background:currentColor;border-radius:2px;opacity:.9}
 #qlay .g1{grid-template-columns:1fr 1fr;height:20px;margin:3px 0}
@@ -5839,7 +5861,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       doc.head.appendChild(s);
     } catch (e) {}
     doc.body.innerHTML =
-      '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay"><button data-g="1" title="1 x 2 layout (two side by side)"><span class="g g1"><i></i><i></i></span><b class="lt">1×2</b><kbd></kbd></button><button data-g="2" title="2 x 2 layout"><span class="g g4"><i></i><i></i><i></i><i></i></span><b class="lt">2×2</b><kbd></kbd></button><button data-g="8" title="4 x 2 layout: 4 across, 2 rows (a 2 x 2 on each of two monitors)"><span class="g g8"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><b class="lt">4×2</b><kbd></kbd></button><button data-g="c" title="Split: custom layout, left column stacked, right half split into two tall columns"><span class="g gc"><i></i><i></i><i></i><i></i></span><b class="lt">Split</b><kbd></kbd></button></div><div id="map"></div></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
+      '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay">' + swQlayHtml() + '</div><div id="map"></div></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
       '<main><aside><div class="ah"><span>Studies</span><button id="rbtn" title="Show only priors of the same body region as the current study"><span class="sw"></span>Relevant only</button></div><div id="list"></div></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
       '<section id="strips"></section></main></div><div id="toast"></div>';
     swSel = null; swExpandedByUs = new Set();
@@ -5903,11 +5925,11 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       setTimeout(() => swMapRender(true), 350); setTimeout(() => swMapRender(true), 900);
     }, true);
     // v3.16: big 1x2 / 2x2 buttons beside the map, and their keys.
-    for (const b of doc.querySelectorAll('#qlay button:not([data-g="c"])')) {
-      b.addEventListener('click', () => { const g = +b.dataset.g; (g === 8 ? swSetLayout(2, 4, false) : qlSet(g)).then(() => swQlayMark()); });   // v3.92: 4x2 = 4 across, 2 rows
-    }
-    const cb = doc.querySelector('#qlay button[data-g="c"]');
-    if (cb) cb.addEventListener('click', () => {
+    // v4.1.0: one click handler on the column, since the buttons are rebuilt when their spaces change in the gear panel.
+    const qcol = doc.getElementById('qlay');
+    if (qcol) qcol.addEventListener('click', (ev) => {
+      const b = ev.target && ev.target.closest && ev.target.closest('#qlay button'); if (!b) return;
+      if (b.dataset.g !== 'c') { const g = +b.dataset.g; (g === 8 ? swSetLayout(2, 4, false) : qlSet(g)).then(() => swQlayMark()); return; }   // v3.92: 4x2 = 4 across, 2 rows
       // Toggle: on -> back to plain 2x2; off -> custom layout.
       swSetLayout(2, 2, !cfg.customLayout).then(() => { swQlayMark(); setTimeout(() => swMapRender(true), 350); setTimeout(() => swMapRender(true), 900); });
     });
@@ -7394,8 +7416,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       const k = b.querySelector('kbd'); const h = g === 1 ? cfg.layout1Key : g === 8 ? null : cfg.layout4Key;
       if (k) { k.textContent = h && h.key ? keyName(h) : ''; k.style.display = h && h.key ? '' : 'none'; }
     }
-    const cb = doc.querySelector('#qlay button[data-g="c"]');
-    if (cb) {
+    for (const cb of doc.querySelectorAll('#qlay button[data-g="c"]')) {
       cb.classList.toggle('on', !!cfg.customLayout);
       const k = cb.querySelector('kbd'), h = cfg.layoutHotkey;
       if (k) { k.textContent = h && h.key ? keyName(h) : ''; k.style.display = h && h.key ? '' : 'none'; }
