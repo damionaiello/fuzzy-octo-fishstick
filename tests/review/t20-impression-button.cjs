@@ -1,4 +1,4 @@
-// v3.94.0: the Impression button on a prior pane is a square box and sits bottom LEFT by default, just above
+// v3.94.0: the Impression button on a prior pane is a large pill and sits bottom LEFT by default, just above
 // OnePacs's own text in that corner. Settings choose the corner (left / right) and the shape (square box / large pill / small pill).
 const fs = require('fs');
 const { launch, newContext, sleep, results, HOST } = require('./harness.cjs');
@@ -24,11 +24,11 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     return { inPane: !!p, h: Math.round(r.height), fromLeft: p && Math.round(r.left - p.left), fromRight: p && Math.round(p.right - r.right), overText: own ? !(r.bottom <= own.top || r.top >= own.bottom || r.right <= own.left || r.left >= own.right) : null, font: parseFloat(getComputedStyle(b).fontSize) };
   }));
 
-  console.log('T20a bottom left and the square box by default');
+  console.log('T20a bottom left and the large pill by default');
   let s = await snap();
   R.check('T20a one button per prior pane, none on the current study', s.length === 2 && s.every((b) => b.inPane), s);
   R.check('T20a the button is on the left side of its pane', s.every((b) => b.fromLeft < 60 && b.fromRight > 200), s);
-  R.check('T20a the button is the big square box', s.every((b) => b.font >= 14 && b.h >= 60), s);
+  R.check('T20a the button is the large pill', s.every((b) => b.font >= 15 && b.h >= 30 && b.h < 40), s);
   R.check('T20a the button does not cover OnePacs\u2019s own corner text', s.every((b) => b.overText === false), s);
 
   console.log('T20b hovering opens the box above the button, lined up with its left edge');
