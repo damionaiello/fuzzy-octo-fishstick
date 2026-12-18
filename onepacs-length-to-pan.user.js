@@ -231,6 +231,7 @@
     colorDayBracket: '#ff9f0a', // v3.39: that bracket's color (orange, like the pill outline)
     swListDate: 'soft',         // v3.46: left-list dates: 'soft' (amber text, chosen Dec 16), 'text' (bold orange), 'rect' (orange box, no outline), 'pill'
     colorListDate: '#e0a050',   // v3.46: color of the left-list dates (amber)
+    swSameMod: 'fill',          // v3.97.0: priors with the current study's modality get a pink cue on their modality box: 'fill', 'letters', 'dot', 'off'
     swPriorRows: 'pane',        // v3.46: prior rows in the list: 'pane' (soft purple while hung in a viewer pane, other ticked rows gray; chosen Dec 16), 'checked', 'off'
     colorTicked: '#b9a6e6',     // v3.83: ticked prior not in a pane: faint lavender check + row (was gray; owner's pick Dec 17)
     colorPriorRow: '#bf5af2',   // v3.46: that purple (same as the prior pane frame)
@@ -2550,6 +2551,7 @@
       { k: 'swThumbNum', label: 'Number on each thumbnail', type: 'select', opts: [['images', 'Number of images'], ['both', 'Images and series number'], ['series', 'Series number (OnePacs)']], apply: swRefresh, help: 'Number of images helps pick the thicker slices (e.g. 150 images instead of the 600-image source). The series number is always in the thumbnail\u2019s tooltip.' },
       { k: 'swDateStyle', label: 'Study dates', type: 'select', opts: [['big', 'Big pill before the name'], ['pill', 'Pill after the name']], apply: swRefresh },
       { k: 'swListDate', label: 'Dates in the study list (left)', type: 'select', opts: [['soft', 'Softer amber text'], ['text', 'Bold orange text'], ['rect', 'Soft orange box, no outline'], ['pill', 'Orange pill (as before)']], apply: swRefresh, help: 'The cards on the right and the viewer panes keep the pill.' },
+      { k: 'swSameMod', label: 'Pink cue on priors of the same modality', type: 'select', opts: [['fill', 'Pink modality box'], ['letters', 'Pink letters'], ['dot', 'Pink corner dot'], ['off', 'Off']], apply: swRefresh, help: 'Spot every prior CT (or MR, US…) of a CT at a glance. The current study’s own box has none.' },
       { k: 'swPriorRows', label: 'Prior rows in the study list', type: 'select', opts: [['pane', 'Purple while shown in a viewer pane'], ['checked', 'Purple whenever ticked'], ['off', 'Blue when ticked (as before)']], apply: swRefresh },
       { k: 'swOpenedLinked', label: 'Also guess linked studies from what the viewer opened (not recommended)', type: 'bool', apply: () => { swStudiesMemo.t = 0; swCurMemo.t = 0; swRefresh(); refreshPanes(); }, help: 'Off: a study is LINKED (blue) only when the report shows it as linked, or you tap 🔗 on its row.' },
       { h: 'Pane map' },
@@ -2641,7 +2643,7 @@
     { id: 'colors', icon: '●', name: 'Colors', desc: 'Every color the script uses. Changes show at once.', fromGroup: 'colors' },
     { id: 'sw', icon: '⧉', name: 'Series window', desc: 'The pop-out window that lists the studies and their series.', sections: [
       { t: 'The window', ids: ['L:Series window', 'swButton', 'swHideInViewer', 'swRaise', 'swDragToViewer'] },
-      { t: 'Which studies are shown', ids: ['swMaxStudies', 'swRelevantOnly', 'swAutoPrior', 'swPriorRows', 'swOpenedLinked'] },
+      { t: 'Which studies are shown', ids: ['swMaxStudies', 'swRelevantOnly', 'swAutoPrior', 'swPriorRows', 'swSameMod', 'swOpenedLinked'] },
       { t: 'Order of the series', d: 'Line up the same views across studies.', ids: ['swAlign', 'swGroupOrder', 'L:Learned view order'] },
       { t: 'Thumbnails', d: 'The number in each thumbnail\u2019s corner.', ids: ['swThumbNum'] },
       { t: 'Dates', ids: ['swDateStyle', 'swListDate', 'swDayBracket'] },
@@ -5689,6 +5691,10 @@ aside{border-right:.5px solid var(--line);display:flex;flex-direction:column;min
 .study.on .check{background:var(--blue);box-shadow:none}
 .study.on .check::after{content:"✓"}
 .mod{flex:none;width:34px;height:34px;border-radius:8px;background:#3a3a3c;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#d1d1d6}
+#list .study.samemod .mod{position:relative}
+#list[data-sm="fill"] .study.samemod .mod{background:rgba(255,55,140,.42);color:#fff}
+#list[data-sm="letters"] .study.samemod .mod{color:#ff5fa8;font-weight:800;font-size:12px}
+#list[data-sm="dot"] .study.samemod .mod::after{content:"";position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:#ff4fa0;box-shadow:0 0 0 2px var(--bg,#1c1c1e)}
 .study .d{color:var(--sub);font-size:11.5px;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;row-gap:2px;column-gap:6px}
 .study .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .study.virt .n{font-style:italic;opacity:.8}.study.virt .mod{border-style:dashed}
@@ -5801,6 +5807,8 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   const swWaitSince = new Map();      // study key -> when we started waiting for its thumbnails
   const SW_WAIT_MS = 6000;
   const SW_NONIMAGE = /^(SR|PR|KO|DOC|SEG|RWV|REG|AU|ECG|HD|PLAN|RTPLAN|RTSTRUCT|RTRECORD)$/;
+  // v3.97.0: a study's image modalities ("CT, KO" → ["CT"]); CR and DX count as one (both plain film).
+  function swImageMods(mod) { return [...new Set(String(mod || '').toUpperCase().split(/[^A-Z]+/).filter((m) => m && !SW_NONIMAGE.test(m)).map((m) => (m === 'DX' ? 'CR' : m)))]; }
 
   function swAttach(w) {
     swWin = w;
@@ -6019,6 +6027,8 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     list.classList.toggle('dayb', dayPos.size > 0);
     list.dataset.ds = cfg.swListDate || 'soft';      // v3.46: left-list date style
     list.dataset.pr = cfg.swPriorRows || 'pane';     // v3.46: purple prior rows
+    list.dataset.sm = cfg.swSameMod || 'fill';       // v3.97.0: pink cue on same-modality priors
+    const curMods = swImageMods((studies.find((x) => x.current) || {}).mod);
     reconcile(list, shown, (s) => s.key, (s) => {
       const n = el(doc, 'div', 'study', '<div class="check"></div><div class="mod"></div><div class="meta"><div class="n"></div><div class="d"></div></div><span class="lkb" title="Reading this study too (linked)? Click to show it blue like the current study. Click again to undo.">🔗</span>');
       n.addEventListener('click', () => swToggleStudy(n.dataset.key));
@@ -6032,6 +6042,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       n.classList.toggle('lnk', !!s.linked);
       n.classList.toggle('pri', !s.current && !s.linked);
       n.classList.toggle('virt', !!s.virtual);
+      n.classList.toggle('samemod', !s.current && curMods.length > 0 && swImageMods(s.mod).some((m) => curMods.includes(m)));   // v3.97.0
       n.title = s.current ? 'Current study (the one being read)' : s.linked ? 'Linked: read together with the current study' : s.virtual ? 'From Study History (not opened with the viewer). Click to load it from OnePacs.' : '';
       n.querySelector('.n').textContent = s.desc || 'Study';
       // v3.22.3: same-day time is plain text (soft mint since v3.23.3, cfg.swTimeColor) just LEFT of the pill (no dot); pills are right-justified, so the dates line up.
