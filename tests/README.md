@@ -52,6 +52,7 @@ are run from; it is ignored by git.
 | `t14-speed.cjs` | 11 | The viewer's jobs share one clock, keep running, can be stopped, two slow jobs don't starve each other, and jobs slow down after a minute without mouse or keyboard and wake on the first touch (this suite takes about 90 s) |
 | `t15-ring.cjs` | 9 | The right-click ring marks the right-button tool with an orange R (on the ring and in More), and a ring pick, left or right click, still sets the left button (the mouse-button menu sets the right one) |
 | `t16-popout-narrow.cjs` | 28 | The series pop-out fits any width (1100 down to 200 px): nothing runs off the right edge, the layout buttons move off the map's sides when narrow and come back when wide, and below 560 px the study list sits above the cards |
+| `t17-monitor-fill.cjs` | 40 | With the viewer over two monitors, a double-click fills only the monitor under the mouse (edge between or inside a column, both monitors at once, back on a second double-click, re-fitted after a window resize, let go when OnePacs redraws its layout, with the split layout on); one monitor or the setting off leaves OnePacs's own double-click alone; works without the monitor permission |
 
 `cobb/` (78 checks): a mock viewer with the real cornerstone, a copy of the viewer's hotkey manager and a fake preferences server.
 
