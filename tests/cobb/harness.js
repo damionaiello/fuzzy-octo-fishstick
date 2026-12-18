@@ -30,7 +30,9 @@ async function open(opts = {}) {
   const toasts = () => page.evaluate(() => [...document.querySelectorAll('[data-pan-revert-ui]')].map((e) => e.textContent).filter((t) => t && t.length < 400));
   return { browser, page, errors, cfg, at, plates, drag, plateLine, cobb, toasts, ver };
 }
+// The OnePacs-safe build (onepacs-safe.user.js) has no Cobb tool: suites check that instead where Cobb comes in.
+const SAFE = /OnePacs-safe build/.test(fs.readFileSync(SCRIPT, 'utf8'));
 let pass = 0, fail = 0;
 const check = (name, ok, extra) => { if (ok) pass++; else fail++; console.log((ok ? '  ok   ' : '  FAIL ') + name + (extra !== undefined && (!ok || process.env.V) ? '  -> ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)) : '')); };
 const summary = () => { console.log('\n' + pass + ' passed, ' + fail + ' failed'); return fail; };
-module.exports = { open, check, summary };
+module.exports = { open, check, summary, SAFE };

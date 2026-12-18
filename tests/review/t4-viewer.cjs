@@ -7,6 +7,12 @@ const script = process.argv[2];
 const only = process.argv[3] || '';
 const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
 const KEY = 'gm:onepacs-pan-revert-config';
+const SAFE = /OnePacs-safe build/.test(fs.readFileSync(script, 'utf8'));   // no Auto W/L in it: its one-time moves are not checked
+// T8c-e only need some plain settings to carry through an import. The safe build has no plain-film
+// settings, so it uses two others; its backups carry the full script's version their settings match.
+const PFK = SAFE ? 'swListDate' : 'plainFilmModalities', PFV = SAFE ? 'pill' : 'CR,DX';
+const AWK = SAFE ? 'swMaxStudies' : 'autoWlHighPct';
+const CUR_VER = SAFE ? (/const SETTINGS_BASE = '([\d.]+)'/.exec(fs.readFileSync(script, 'utf8')) || [])[1] : versionOf(script);
 
 (async () => {
   const R = results();
@@ -71,7 +77,7 @@ const KEY = 'gm:onepacs-pan-revert-config';
       await vp.evaluate(() => window.__T.togglePanel()); await sleep(300);
       const rs = vp.locator('[data-prv-panel] .prv-btn.prv-danger');
       await rs.click(); await sleep(200); await vp.locator('[data-prv-panel] .prv-btn.prv-danger').click(); await sleep(500);
-      const flags = await vp.evaluate(() => ['colors379', 'ellipseR333', 'lungOrder347', 'wlScope31', 'rotRing327', 'mapH3541', 'aw375', 'pfXray374', 'ellipseE367', 'ring343', 'ring370'].filter((f) => window.__T.cfg[f] !== true));
+      const flags = await vp.evaluate((SAFE) => ['colors379', 'ellipseR333', 'lungOrder347', 'wlScope31', 'rotRing327', 'mapH3541', 'aw375', 'pfXray374', 'ellipseE367', 'ring343', 'ring370'].filter((f) => !(SAFE && /^(aw375|pfXray374)$/.test(f))).filter((f) => window.__T.cfg[f] !== true), SAFE);
       R.check('T5 after Reset every one-time move is marked done', flags.length === 0, flags);
       await vp.evaluate(() => { const T = window.__T; T.cfg.radialTools = ['Length', 'Angle']; T.cfg.swGroupOrder = 'asc'; T.save(); });
       await vp.reload(); await sleep(2500);
@@ -105,9 +111,9 @@ const KEY = 'gm:onepacs-pan-revert-config';
       const [fc] = await Promise.all([vp.waitForEvent('filechooser'), vp.locator('[data-prv-panel] .prv-btn', { hasText: 'Import' }).click()]);
       await fc.setFiles(file); await sleep(800);
       R.check('T8b the file\'s own choices are applied', (await cfgOf(vp, 'invertZoom')) === true && (await cfgOf(vp, 'wlSyncScope')) === 'priors', [await cfgOf(vp, 'invertZoom'), await cfgOf(vp, 'wlSyncScope')]);
-      R.check('T8b Auto W/L is not left on E (E is Ellipse in OnePacs)', ((await cfgOf(vp, 'autoWlKey')) || {}).key === 'y', await cfgOf(vp, 'autoWlKey'));
-      R.check('T8b plain-film detection is the current one', (await cfgOf(vp, 'plainFilmModalities')) === 'XRAY', await cfgOf(vp, 'plainFilmModalities'));
-      R.check('T8b old default white point 1% moved to 0.5%', (await cfgOf(vp, 'autoWlHighPct')) === 0.5, await cfgOf(vp, 'autoWlHighPct'));
+      if (!SAFE) R.check('T8b Auto W/L is not left on E (E is Ellipse in OnePacs)', ((await cfgOf(vp, 'autoWlKey')) || {}).key === 'y', await cfgOf(vp, 'autoWlKey'));
+      if (!SAFE) R.check('T8b plain-film detection is the current one', (await cfgOf(vp, 'plainFilmModalities')) === 'XRAY', await cfgOf(vp, 'plainFilmModalities'));
+      if (!SAFE) R.check('T8b old default white point 1% moved to 0.5%', (await cfgOf(vp, 'autoWlHighPct')) === 0.5, await cfgOf(vp, 'autoWlHighPct'));
       R.check('T8b old default series order moved to the current one', (await cfgOf(vp, 'swGroupOrder')) === 'aslc', await cfgOf(vp, 'swGroupOrder'));
       R.check('T8b per-study lists in an old file are not imported', Object.keys((await cfgOf(vp, 'flipSeries')) || {}).length === 0, await cfgOf(vp, 'flipSeries'));
       await ctx.close();
@@ -122,25 +128,25 @@ const KEY = 'gm:onepacs-pan-revert-config';
     {
       const { ctx, vp } = await viewer({ openCurrentOnly: false });
       // "The current version" is whatever the script under test says it is, so a later one-time move never counts as newer than this file.
-      await importFile(vp, { app: 'onepacs-pan-revert', version: versionOf(script), saved: '2026-12-17T00:00:00Z', settings: { radialTools: ['Pan', 'Length'], wlSyncScope: 'priors', swGroupOrder: 'asc', autoWlHighPct: 1 } });
+      await importFile(vp, { app: 'onepacs-pan-revert', version: CUR_VER, saved: '2026-12-17T00:00:00Z', settings: { radialTools: ['Pan', 'Length'], wlSyncScope: 'priors', swGroupOrder: 'asc', [AWK]: 1 } });
       R.check('T8c the ring in the file is kept (not put back to the default list)', JSON.stringify(await cfgOf(vp, 'radialTools')) === JSON.stringify(['Pan', 'Length']), await cfgOf(vp, 'radialTools'));
-      R.check('T8c its other choices are kept as written', (await cfgOf(vp, 'wlSyncScope')) === 'priors' && (await cfgOf(vp, 'swGroupOrder')) === 'asc' && (await cfgOf(vp, 'autoWlHighPct')) === 1, [await cfgOf(vp, 'wlSyncScope'), await cfgOf(vp, 'swGroupOrder'), await cfgOf(vp, 'autoWlHighPct')]);
+      R.check('T8c its other choices are kept as written', (await cfgOf(vp, 'wlSyncScope')) === 'priors' && (await cfgOf(vp, 'swGroupOrder')) === 'asc' && (await cfgOf(vp, AWK)) === 1, [await cfgOf(vp, 'wlSyncScope'), await cfgOf(vp, 'swGroupOrder'), await cfgOf(vp, AWK)]);
       await ctx.close();
     }
     console.log('T8d Import… of a file that does not say which version saved it: taken as it is');
     {
       const { ctx, vp } = await viewer({ openCurrentOnly: false });
-      await importFile(vp, { app: 'onepacs-pan-revert', saved: '2026-12-17T00:00:00Z', settings: { radialTools: ['Pan', 'Zoom'], plainFilmModalities: 'CR,DX' } });
-      R.check('T8d the file is applied as written', JSON.stringify(await cfgOf(vp, 'radialTools')) === JSON.stringify(['Pan', 'Zoom']) && (await cfgOf(vp, 'plainFilmModalities')) === 'CR,DX', [await cfgOf(vp, 'radialTools'), await cfgOf(vp, 'plainFilmModalities')]);
+      await importFile(vp, { app: 'onepacs-pan-revert', saved: '2026-12-17T00:00:00Z', settings: { radialTools: ['Pan', 'Zoom'], [PFK]: PFV } });
+      R.check('T8d the file is applied as written', JSON.stringify(await cfgOf(vp, 'radialTools')) === JSON.stringify(['Pan', 'Zoom']) && (await cfgOf(vp, PFK)) === PFV, [await cfgOf(vp, 'radialTools'), await cfgOf(vp, PFK)]);
       await ctx.close();
     }
     console.log('T8e the next study after an import: nothing is moved again');
     {
       const { ctx, vp } = await viewer({ openCurrentOnly: false });
-      await importFile(vp, { app: 'onepacs-pan-revert', version: '3.40.0', saved: '2026-12-15T00:00:00Z', settings: { plainFilmModalities: 'CR,DX', swGroupOrder: 'asc' } });
-      await vp.evaluate(() => { const c = window.__T.cfg; c.plainFilmModalities = 'CR,DX'; c.radialTools = ['Pan', 'Length']; window.__T.save(); });   // changed by hand after the import
+      await importFile(vp, { app: 'onepacs-pan-revert', version: '3.40.0', saved: '2026-12-15T00:00:00Z', settings: { [PFK]: PFV, swGroupOrder: 'asc' } });
+      await vp.evaluate(([PFK, PFV]) => { const c = window.__T.cfg; c[PFK] = PFV; c.radialTools = ['Pan', 'Length']; window.__T.save(); }, [PFK, PFV]);   // changed by hand after the import
       await vp.reload(); await sleep(2500);
-      R.check('T8e what was changed after the import stays at the next study', (await cfgOf(vp, 'plainFilmModalities')) === 'CR,DX' && JSON.stringify(await cfgOf(vp, 'radialTools')) === JSON.stringify(['Pan', 'Length']), [await cfgOf(vp, 'plainFilmModalities'), await cfgOf(vp, 'radialTools')]);
+      R.check('T8e what was changed after the import stays at the next study', (await cfgOf(vp, PFK)) === PFV && JSON.stringify(await cfgOf(vp, 'radialTools')) === JSON.stringify(['Pan', 'Length']), [await cfgOf(vp, PFK), await cfgOf(vp, 'radialTools')]);
       await ctx.close();
     }
   }

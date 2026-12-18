@@ -67,6 +67,14 @@ are run from; it is ignored by git.
 | `t-ellipse.js` | 13 | Ellipse (and any tool ticked under "go back") returns to the default tool after one drag or two clicks, however it was picked; never noted as the default; Length still returns; unticked it stays |
 | `t-firstpress.js` | 25 | OnePacs shortcuts work on the first press: an image click takes the keyboard back from a checkbox, dropdown, slider, text box or ⚙ panel button; a letter key on a non-text control still reaches OnePacs; typing in a text box is untouched; a tool key right after a measurement is not undone by the switch back; the setting turns it all off |
 
+## The OnePacs-safe build
+
+`node tests/run-all.cjs onepacs-safe.user.js` tests the safe build. The runner knows it by its name
+line: it skips `t-cobb.js`, `t-rclick.js` and `t-rclick2.js` (no Cobb tool), `t-start.js`, `t-keys.js`
+and `t4-viewer.cjs` check the same things without the Cobb key and the Auto W/L settings, and
+`review/t25-safe-build.cjs` (safe build only) checks that SUV, CAD, Auto W/L, Cobb and the
+"Relevant only" filter are gone from the file, the settings panel, the ring and the series window.
+
 ## What it is not
 
 - The pages are mocks built from the project notes. A pass shows the script's logic is right. It
