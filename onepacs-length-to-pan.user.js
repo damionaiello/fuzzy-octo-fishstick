@@ -5629,8 +5629,8 @@ header{position:relative;display:flex;flex-direction:column;gap:10px;padding:10p
 #bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-width:0;min-height:26px;flex:none}
 #bar .t{font-size:15px;font-weight:600;letter-spacing:-.01em}
 #bar .s{flex:1 1 0;min-width:0;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
-#mapwrap{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:16px;align-items:start;min-width:0}
-#map{justify-self:start}
+#mapwrap{position:relative;display:grid;grid-template-columns:minmax(min-content,1fr) auto minmax(0,1fr);column-gap:16px;align-items:start;min-width:0}
+#map{justify-self:center}
 #qlay{justify-self:start;display:flex;flex-direction:column;gap:8px;z-index:2}
 #qlay button{display:flex;align-items:center;gap:12px;min-width:132px;padding:10px 14px;border:0;border-radius:12px;background:rgba(118,118,128,.24);color:var(--txt);font:600 17px/1 inherit;font-family:inherit;cursor:pointer;transition:background .15s,transform .12s var(--ease)}
 #qlay button:hover{background:rgba(118,118,128,.38)}
@@ -6321,6 +6321,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     // v4.0.0 (the radiologist): all four layout buttons sit in ONE column on the map's left, so they no longer
     // take a row above or below the map. When the window is too narrow for the labelled column
     // (body.mapnarrow) the buttons keep their place but show only the icon and key, and the map shrinks.
+    // The map stays centered in the window while there is room on both sides; otherwise it sits right of the buttons.
     const mh = cfg.swMapH || DEFAULTS.swMapH, room = Math.max(120, swWin.innerWidth - 36), want = Math.max(120, mh * W / H);
     const narrow = room - 148 < Math.min(want, 200);
     try { doc.body.classList.toggle('mapnarrow', narrow); } catch (e) {}

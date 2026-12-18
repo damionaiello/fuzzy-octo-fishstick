@@ -38,6 +38,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
       narrow: document.body.classList.contains('mapnarrow'),
       // v4.0.0: every button left of the map, stacked top to bottom, none below the map's bottom edge
       leftOfMap: (() => { const m = document.querySelector('#map').getBoundingClientRect(); return btns.every((b) => b.getBoundingClientRect().right <= m.left + 1); })(),
+      centered: (() => { const m = document.querySelector('#map').getBoundingClientRect(), w = document.querySelector('#mapwrap').getBoundingClientRect(); return Math.abs((m.left + m.right) / 2 - (w.left + w.right) / 2) <= 2; })(),
       stacked: btns.every((b, i) => !i || b.getBoundingClientRect().top >= btns[i - 1].getBoundingClientRect().bottom - 1),
       noRow: (() => { const m = document.querySelector('#map').getBoundingClientRect(); return btns.every((b) => b.getBoundingClientRect().bottom <= m.bottom + 1 && b.getBoundingClientRect().top >= m.top - 1); })(),
     };
@@ -54,6 +55,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     R.check('T16 ' + w + ' px: all four layout buttons in one column left of the map', m.btns === 4 && m.leftOfMap && m.stacked && m.noRow, m);
     R.check('T16 ' + w + ' px: map and card dates inside the window', m.mapIn && m.dates > 0 && m.datesIn, m);
   }
+  R.check('T16 the pane map stays centered in a wide window', seen[1100].centered && seen[800].centered, [seen[1100], seen[800]]);
   R.check('T16 wide window keeps the buttons beside the map', !seen[1100].narrow, seen[1100]);
   R.check('T16 narrow window switches the buttons to icon + key only', seen[320].narrow && seen[200].narrow, seen[320]);
   if (process.env.SHOTS) {
