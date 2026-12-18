@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.98.0
+// @version      3.99.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,12 +67,8 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.98.0';
+  const SCRIPT_VERSION = '3.99.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
-  // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
-  // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
-  // dormant; to bring it back, set this to true in a new release.
-  const CLAHE_ALLOWED = false;
 
   // ---------------------------------------------------------------------------
   // Defaults. Everything here can be overridden from the setup panel (Ctrl+Alt+Shift+P) or by
@@ -121,11 +117,10 @@
     wlPresetsOn: true,          // v3.43: W/L preset circle under the ring
     wlPresetModalities: 'CT',   // 'CT', 'CT,MR' or '*' (any grayscale image)
     wlPresets: [{ n: 'Abdomen', ww: 400, wc: 40 }, { n: 'Bone', ww: 2000, wc: 500 }, { n: 'Lung', ww: 1500, wc: -600 }, { n: 'Brain', ww: 80, wc: 40 }, { n: 'Vascular', ww: 600, wc: 150 }, { n: 'Mediast.', ww: 350, wc: 50 }],
-    // v3.45 Plain films: Auto W/L (histogram) and CLAHE display filter.
+    // v3.45 Plain films: Auto W/L (histogram).
     plainFilmModalities: 'XRAY',    // v3.74: any image that is not CT/MR/PET/NM/US (or 'CR,DX', ...). Ring Auto / Original
     plainFilmRing: true,
     autoWlKey: { key: 'y', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false },   // was E until v3.67: E is Ellipse in his OnePacs Prefs
-    claheKey: { key: 'h', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false },
     // v3.70.0: mammography CAD marks (read from the study's Mammography CAD SR, drawn by the script)
     cadKey: { key: 'k', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false },
     cadOnOpen: false,           // CAD marks start OFF (read the images first, then CAD)
@@ -143,10 +138,7 @@
     autoWlOnOpen: false,        // Auto W/L whenever a plain film first shows in a pane
     autoWlLowPct: 1,            // % of pixels left black / white by Auto W/L
     autoWlHighPct: 0.5,         // v3.75: was 1 (bone was clipping white)
-    claheClip: 1.5,             // CLAHE clip limit (higher = stronger). Gentle 1.5 confirmed Dec 16
-    claheTiles: 8,              // CLAHE regions across
     autoWlRemember: true,       // v3.76: an image given Auto W/L keeps it when you scroll away and back (this viewer window)
-    claheLabel: true,           // small "CLAHE · display only" text on the pane while on
     mouseMenuTools: ['Stack', 'Pan', 'Zoom', 'W/L', 'Mag', 'Rotate'],   // v3.43: rows of the 🖱 mouse-button menu
     radialModifier: '',         // '' = plain right click; or 'ctrl' / 'shift' / 'alt' to require that key
     radialMaxMovePx: 4,         // more movement than this = a right-drag (left to OnePacs)
@@ -339,7 +331,6 @@
     if (cfg.toolHotkeys.Ellipse === undefined) cfg.toolHotkeys.Ellipse = Object.assign({}, DEFAULTS.toolHotkeys.Ellipse);
     cfg.ellipseE367 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {}
   }
-  if (cfg.clahe360 && !cfg.clahe361) { if (cfg.claheClip === 3) cfg.claheClip = 1.5; cfg.clahe361 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }   // undo v3.60's 1.5 -> 3 (gentle is the default)
   if (!cfg.ring343) { cfg.radialTools = DEFAULTS.radialTools.slice(); cfg.radialMore = DEFAULTS.radialMore.slice(); cfg.ring343 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   // v3.70.0: Stack back on the ring (first on the arc), once; it can be unticked in ⚙.
   if (!cfg.ring370) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Stack')) rt.unshift('Stack'); cfg.radialTools = rt; cfg.radialMore = (Array.isArray(cfg.radialMore) ? cfg.radialMore : DEFAULTS.radialMore).filter((t) => t !== 'Stack'); cfg.ring370 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
@@ -1708,7 +1699,7 @@
     activateHalo();        // before the ring and chords, so a near-miss right click goes to the annotation
     activateRotate();      // v3.27: before chords, so a free-rotate drag never reaches OnePacs
     activateCobb();        // v3.87: Cobb angle lines, before chords for the same reason
-    activatePlainFilm();   // v3.45: Auto W/L key (CLAHE disabled since v3.84)
+    activatePlainFilm();   // v3.45: Auto W/L key
     for (const t of ['mousedown', 'click']) window.addEventListener(t, select2LabelGuard, true);   // v3.81.1
     activateChords();
     activateZoomInvert();
@@ -2439,7 +2430,6 @@
       { k: 'rotateKey', label: 'Free rotate on / off', type: 'key', allowNone: true, self: 'rotateKey' },
       { k: 'cobbKey', label: 'Cobb angle tool on / off', type: 'key', allowNone: true, self: 'cobbKey' },
       { k: 'autoWlKey', label: 'Auto W/L (pane under the mouse)', type: 'key', allowNone: true, self: 'autoWlKey' },
-      ...(CLAHE_ALLOWED ? [{ k: 'claheKey', label: 'CLAHE on / off (plain films)', type: 'key', allowNone: true, self: 'claheKey' }] : []),
       { k: 'impressionKey', label: 'Prior’s impression (pane under the mouse)', type: 'key', allowNone: true, self: 'impressionKey' },
       { k: 'cadKey', label: 'Mammogram CAD marks on / off', type: 'key', allowNone: true, self: 'cadKey' },
       { h: 'Page Up / Page Down' },
@@ -2469,9 +2459,6 @@
       { k: 'autoWlOnOpen', label: 'Auto W/L every plain film when it opens', type: 'bool', help: 'Otherwise only when you ask (ring or key).', apply: () => { try { pfHook(); } catch (e) {} } },
       { k: 'autoWlLowPct', label: 'Auto W/L: pixels left black', type: 'num', min: 0, max: 5, step: 0.5, unit: '%' },
       { k: 'autoWlHighPct', label: 'Auto W/L: pixels left white', type: 'num', min: 0, max: 5, step: 0.5, unit: '%' },
-      ...(CLAHE_ALLOWED ? [{ k: 'claheClip', label: 'CLAHE strength (clip limit)', type: 'num', min: 1, max: 6, step: 0.5, unit: '', apply: () => { try { if (PF.clahe) pfSetClahe(true); } catch (e) {} } }] : []),
-      ...(CLAHE_ALLOWED ? [{ k: 'claheTiles', label: 'CLAHE regions across', type: 'num', min: 2, max: 16, step: 1, unit: '', apply: () => { try { if (PF.clahe) pfSetClahe(true); } catch (e) {} } }] : []),
-      ...(CLAHE_ALLOWED ? [{ k: 'claheLabel', label: 'Show "CLAHE · display only" on the pane while on', type: 'bool', help: 'Small text in the pane’s bottom-right corner (drawn on the image, like an annotation).' }] : []),
       { h: 'Mammograms: CAD marks (read from the study’s CAD SR)' },
       { k: 'cadOnOpen', label: 'CAD marks on when a mammogram opens', type: 'bool', help: 'Off by default: read the images first, then turn CAD on (key, toolbar chip or ring).' },
       { k: 'cadChip', label: '“◎ CAD” chip in the toolbar row', type: 'bool', apply: () => { try { cadChipRender(); } catch (e) {} }, help: 'Shows while a mammogram is on screen. Click: CAD on / off. Hover: the findings and their certainty.' },
@@ -2677,13 +2664,11 @@
     chordLeftHoldMs: 'Left + right with a drawing tool: wait for the second button',
     plainFilmRing: 'On X-rays, show the Auto / Original circle under the ring',
     autoWlOnOpen: 'Auto brightness/contrast on every X-ray when it opens',
-    claheClip: 'Contrast boost strength (CLAHE clip limit)',
-    claheTiles: 'Contrast boost detail (CLAHE regions across)',
     debug: 'Debug messages (for troubleshooting)',
     lightMode: 'Light mode (less background work on slow computers)',
   };
   // Extra words the search box understands for each page.
-  const NAV_KW = { hp: 'hanging protocol protocols hang layout 2x2 4x2 2x4 1x2 pane panes series open opens ct mr mri axial sagittal coronal rule rules', layout: 'pane panes grid 2x2 1x2 split monitor screen window', mouse: 'click button right-click ring menu tool measure length drag rotate scroll zoom wheel cobb angle spine scoliosis endplate', keys: 'key keys shortcut hotkey keyboard page up down onepacs preferences clash twice', display: 'brightness contrast wl w/l window level xray x-ray plain film clahe frame border age date overlay text tomo tomosynthesis dbt memory slow loading cache', colors: 'color colour', sw: 'priors pop-out popout series thumbnails list map', reports: 'report impression comparison prior', pet: 'pet suv suvmax sphere', adv: 'timing debug help performance slow check status' };
+  const NAV_KW = { hp: 'hanging protocol protocols hang layout 2x2 4x2 2x4 1x2 pane panes series open opens ct mr mri axial sagittal coronal rule rules', layout: 'pane panes grid 2x2 1x2 split monitor screen window', mouse: 'click button right-click ring menu tool measure length drag rotate scroll zoom wheel cobb angle spine scoliosis endplate', keys: 'key keys shortcut hotkey keyboard page up down onepacs preferences clash twice', display: 'brightness contrast wl w/l window level xray x-ray plain film frame border age date overlay text tomo tomosynthesis dbt memory slow loading cache', colors: 'color colour', sw: 'priors pop-out popout series thumbnails list map', reports: 'report impression comparison prior', pet: 'pet suv suvmax sphere', adv: 'timing debug help performance slow check status' };
 
   // Everyday words → the words the settings use.
   const SYN = { brightness: ['w/l', 'auto w/l'], contrast: ['w/l'], xray: ['plain film', 'x-ray'], 'x-ray': ['plain film'], colour: ['color'], screen: ['monitor'], monitors: ['monitor'], shortcut: ['key'], hotkey: ['key'], menu: ['ring'], priors: ['prior'], border: ['frame'], measure: ['length', 'measurement'], popout: ['series window'], 'pop-out': ['series window'], report: ['impression', 'reporting'], scoliosis: ['cobb'], spine: ['cobb'], endplate: ['cobb'], curve: ['cobb'] };
@@ -3703,7 +3688,6 @@
     if (!info) return [];
     if (cfg.plainFilmRing !== false && pfIsPlain(info)) return [   // v3.45
       { n: 'Auto', sub: 'histogram', run: (p) => pfAutoWl(p) },
-      ...(CLAHE_ALLOWED ? [{ n: 'CLAHE', sub: PF.clahe ? 'on → off' : 'off → on', run: () => pfSetClahe(!PF.clahe), on: PF.clahe }] : []),
       { n: 'Original', sub: 'from image', run: (p) => pfOriginal(p) },
     ];
     if (info.color) return [];
@@ -3863,7 +3847,7 @@
         const px = pcx + PRX * Math.cos(a), py = pcy + PRY * Math.sin(a);
         const b = document.createElement('button'); b.type = 'button';
         b.setAttribute('data-ring-preset', p.n);
-        b.title = p.run ? (p.n === 'Auto' ? 'Auto W/L from this image’s histogram (this pane; linked panes follow while Link is on)' : p.n === 'CLAHE' ? 'CLAHE display filter for plain films, this window only. Pixel values and measurements are unchanged.' : 'Back to the W/L stored in the image') : p.n + ': width ' + p.ww + ', level ' + p.wc + ' (this pane; linked panes follow while Link is on)';
+        b.title = p.run ? (p.n === 'Auto' ? 'Auto W/L from this image’s histogram (this pane; linked panes follow while Link is on)' : 'Back to the W/L stored in the image') : p.n + ': width ' + p.ww + ', level ' + p.wc + ' (this pane; linked panes follow while Link is on)';
         b.innerHTML = '<span style="display:block;pointer-events:none"></span><small style="display:block;font:500 9px system-ui,sans-serif;color:#c9a46a;pointer-events:none"></small>';
         b.firstChild.textContent = p.n; b.lastChild.textContent = p.sub || (p.ww + ' / ' + p.wc);
         b.style.cssText = `position:absolute;left:${px - 33}px;top:${py - 20}px;width:66px;height:40px;border-radius:20px;pointer-events:auto;cursor:pointer;padding:0;` +
@@ -8403,16 +8387,11 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   }
 
   // ---------------------------------------------------------------------------
-  // v3.45 Plain films: one-click Auto W/L and an optional CLAHE display filter.
+  // v3.45 Plain films: one-click Auto W/L.
   // Auto W/L reads the image's own pixel histogram (in the browser, nothing is
   // stored or sent) and sets the pane's window/level, like a preset: display only.
-  // CLAHE (contrast-limited adaptive histogram equalization) is a DISPLAY FILTER:
-  // it repaints the pane's canvas from a processed copy right after OnePacs draws
-  // the image and before it draws annotations. Pixel data, measurements and the
-  // saved study are never changed. Off by default; on for this viewer window only.
   // ---------------------------------------------------------------------------
-  // CLAHE_ALLOWED (v3.84) is defined at the top of the script.
-  const PF = { downAt: new WeakMap(), series: new Set(), hold: new WeakMap(), mem: new Map(), lastId: new WeakMap(), lastVoi: new WeakMap(), clahe: false, cache: new WeakMap(), full: null, autoSeen: new WeakMap(), hooked: false };
+  const PF = { downAt: new WeakMap(), series: new Set(), hold: new WeakMap(), mem: new Map(), lastId: new WeakMap(), lastVoi: new WeakMap(), autoSeen: new WeakMap(), hooked: false };
   const pfMods = () => String(cfg.plainFilmModalities || 'CR,DX').toUpperCase().split(/[^A-Z*]+/).filter(Boolean);
   const PF_NOT_XRAY = ['CT', 'MR', 'PT', 'NM', 'US', 'SR', 'PR', 'KO', 'SEG', 'RTSTRUCT', 'RTDOSE', 'RTPLAN', 'DOC'];
   function pfIsPlain(info) {
@@ -8523,79 +8502,6 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       toast('Original W/L (from the image)', 1000);
     } catch (e) { toast('Original W/L: ' + e.message, 2000); }
   }
-  function pfSetClahe(on) {
-    PF.clahe = CLAHE_ALLOWED && !!on;
-    if (!CLAHE_ALLOWED) return;
-    pfHook();
-    for (const el of enabledEls()) { try { if (pfIsPlain(imageInfo(el))) cs().updateImage(el); } catch (e) {} }
-    toast(PF.clahe ? 'CLAHE ON (plain films, display only; pixel values and measurements unchanged)' : 'CLAHE off', 1600);
-    log('CLAHE ' + (PF.clahe ? 'on' : 'off'));
-  }
-
-  // CLAHE on an 8-bit image (w x h): tiles x tiles regions, 256 bins, clip limit
-  // = clip x the average bin count, excess spread evenly, bilinear blend between
-  // tile mappings. Returns a Uint8ClampedArray of w*h.
-  function pfClahe(src, w, h, tiles, clip) {
-    const tx = Math.max(2, Math.min(tiles, Math.floor(w / 8))), ty = Math.max(2, Math.min(tiles, Math.floor(h / 8)));
-    const maps = new Uint8Array(tx * ty * 256), hist = new Uint32Array(256);
-    for (let j = 0; j < ty; j++) for (let i = 0; i < tx; i++) {
-      const x0 = Math.floor((i * w) / tx), x1 = Math.floor(((i + 1) * w) / tx), y0 = Math.floor((j * h) / ty), y1 = Math.floor(((j + 1) * h) / ty);
-      hist.fill(0);
-      for (let y = y0; y < y1; y++) { const r = y * w; for (let x = x0; x < x1; x++) hist[src[r + x]]++; }
-      const n = (x1 - x0) * (y1 - y0), lim = Math.max(1, Math.round((clip * n) / 256));
-      let ex = 0;
-      for (let k = 0; k < 256; k++) if (hist[k] > lim) { ex += hist[k] - lim; hist[k] = lim; }
-      const add = Math.floor(ex / 256), rest = ex - add * 256;
-      for (let k = 0; k < 256; k++) hist[k] += add + (k < rest ? 1 : 0);
-      const m = (j * tx + i) * 256, scale = 255 / Math.max(1, n);
-      let acc = 0;
-      for (let k = 0; k < 256; k++) { acc += hist[k]; maps[m + k] = Math.min(255, Math.round(acc * scale)); }
-    }
-    const out = new Uint8ClampedArray(w * h);
-    const cw = w / tx, ch = h / ty;
-    for (let y = 0; y < h; y++) {
-      let fy = (y + 0.5) / ch - 0.5, j0 = Math.floor(fy); let wy = fy - j0;
-      let j1 = j0 + 1; if (j0 < 0) { j0 = 0; wy = 0; } if (j1 > ty - 1) { j1 = ty - 1; } if (j0 > ty - 1) j0 = ty - 1;
-      const r = y * w;
-      for (let x = 0; x < w; x++) {
-        let fx = (x + 0.5) / cw - 0.5, i0 = Math.floor(fx); let wx = fx - i0;
-        let i1 = i0 + 1; if (i0 < 0) { i0 = 0; wx = 0; } if (i1 > tx - 1) i1 = tx - 1; if (i0 > tx - 1) i0 = tx - 1;
-        const v = src[r + x];
-        const a = maps[(j0 * tx + i0) * 256 + v], b = maps[(j0 * tx + i1) * 256 + v];
-        const c = maps[(j1 * tx + i0) * 256 + v], d = maps[(j1 * tx + i1) * 256 + v];
-        out[r + x] = (a * (1 - wx) + b * wx) * (1 - wy) + (c * (1 - wx) + d * wx) * wy;
-      }
-    }
-    return out;
-  }
-  // Processed copy of the image at its own size (or shrunk while W/L is being dragged),
-  // using the pane's current window/level and invert, as an offscreen canvas.
-  function pfBuild(img, vp, maxSide) {
-    const t0 = performance.now();
-    const W = img.columns, H = img.rows, f = Math.max(1, Math.ceil(Math.max(W, H) / (maxSide || 1e9)));
-    const w = Math.floor(W / f), h = Math.floor(H / f);
-    const px = img.getPixelData(), col = !!img.color, s = col || img.slope == null ? 1 : img.slope, b = col ? 0 : img.intercept || 0;
-    let ww = vp.voi && vp.voi.windowWidth, wc = vp.voi && vp.voi.windowCenter;
-    if (!(ww > 0)) { const a = pfAutoWindow(img, !!vp.invert) || { ww: 1, wc: 0 }; ww = a.ww; wc = a.wc; }
-    const lo = wc - ww / 2, k = 255 / ww, inv = !!vp.invert;
-    const g = new Uint8Array(w * h);
-    for (let y = 0; y < h; y++) {
-      const r = y * f * W, o = y * w;
-      for (let x = 0; x < w; x++) {
-        let v = (pfVal(px, r + x * f, col, s, b) - lo) * k;
-        v = v < 0 ? 0 : v > 255 ? 255 : v;
-        g[o + x] = inv ? 255 - v : v;
-      }
-    }
-    const out = pfClahe(g, w, h, +cfg.claheTiles || 8, +cfg.claheClip || 1.5);
-    const c = document.createElement('canvas'); c.width = w; c.height = h;
-    const cx = c.getContext('2d'), id = cx.createImageData(w, h), d = id.data;
-    for (let i = 0, j = 0; i < out.length; i++, j += 4) { d[j] = d[j + 1] = d[j + 2] = out[i]; d[j + 3] = 255; }
-    cx.putImageData(id, 0, 0);
-    perfAdd('CLAHE build', performance.now() - t0);
-    return c;
-  }
-  const pfKey = (img, vp) => img.imageId + '|' + (vp.voi ? vp.voi.windowWidth + '/' + vp.voi.windowCenter : '') + '|' + !!vp.invert + '|' + cfg.claheClip + '|' + cfg.claheTiles;
   // Runs in the capture phase, so before OnePacs/cornerstoneTools draw annotations on top.
   function pfRendered(e) {
     const el = e.target, det = e.detail;
@@ -8632,7 +8538,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         } else if (!holding || same) PF.lastVoi.set(el, { ww: vp.voi.windowWidth, wc: vp.voi.windowCenter });
       }
     } else PF.lastId.set(el, img.imageId);
-    if (!cfg.autoWlOnOpen && !(CLAHE_ALLOWED && PF.clahe)) return;   // v3.86.0: nothing below applies, so skip the look-ups on every image draw
+    if (!cfg.autoWlOnOpen) return;   // v3.86.0: nothing below applies, so skip the look-ups on every image draw
     const info = imageInfo(el);
     if (!pfIsPlain(info)) return;
     // Auto W/L when a plain film first opens in a pane (⚙ option, off by default).
@@ -8640,38 +8546,6 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       let seen = PF.autoSeen.get(el); if (!seen) PF.autoSeen.set(el, (seen = new Set()));
       if (!seen.has(img.imageId)) { seen.add(img.imageId); setTimeout(() => pfAutoWl(el, true), 0); }
     }
-    if (!CLAHE_ALLOWED || !PF.clahe) return;
-    const key = pfKey(img, vp);
-    let c = PF.cache.get(el);
-    if (!c || c.key !== key || !c.full) {
-      // Full size once things settle; a quick small version meanwhile (e.g. during a W/L drag).
-      if (!c || c.key !== key) { c = { key, cv: pfBuild(img, vp, 640), full: false }; PF.cache.set(el, c); }
-      clearTimeout(PF.full);
-      PF.full = setTimeout(() => {
-        try {
-          const vp2 = cs().getViewport(el), en2 = cs().getEnabledElement(el);
-          if (!PF.clahe || !vp2 || !en2.image || pfKey(en2.image, vp2) !== key) return;
-          PF.cache.set(el, { key, cv: pfBuild(en2.image, vp2), full: true });
-          cs().updateImage(el);
-        } catch (er) {}
-      }, 300);
-    }
-    const ctx = det.canvasContext;
-    try {
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      cs().setToPixelCoordinateSystem(en, ctx);
-      ctx.imageSmoothingEnabled = !vp.pixelReplication;
-      ctx.drawImage(c.cv, 0, 0, img.columns, img.rows);
-      ctx.restore();
-      if (cfg.claheLabel !== false) {
-        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.font = '600 12px Arial'; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
-        ctx.shadowColor = '#000'; ctx.shadowBlur = 3; ctx.fillStyle = '#f0a030';
-        ctx.fillText('CLAHE · display only', ctx.canvas.width - 8, ctx.canvas.height - 6);
-        ctx.restore();
-      }
-    } catch (er) { try { ctx.restore(); } catch (e2) {} }
   }
   function pfHook() {
     if (PF.hooked || !cs()) return;
@@ -8690,17 +8564,14 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (keyIs(e, cfg.autoWlKey)) {
       block(e); if (e.repeat) return;
       const p = pfPaneForKey(); if (p) pfAutoWl(p);
-    } else if (CLAHE_ALLOWED && keyIs(e, cfg.claheKey)) {
-      block(e); if (e.repeat) return;
-      pfSetClahe(!PF.clahe);
     }
   }
-  // Console: __panRevertPlainDiag() -> what each pane is detected as (send this if Auto/CLAHE don't show).
+  // Console: __panRevertPlainDiag() -> what each pane is detected as (send this if Auto doesn't show).
   try { (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window).__panRevertPlainDiag = () => enabledEls().map((el, i) => { const inf = imageInfo(el) || {}; let im = null; try { im = cs().getEnabledElement(el).image; } catch (e) {} return 'pane ' + (i + 1) + ': modality ' + (inf.modality || '?') + (inf.color ? ' color' : ' gray') + (im ? ' ' + im.columns + 'x' + im.rows : '') + ' -> ' + (pfIsPlain(inf) ? 'plain film' : 'not plain film'); }).join('\n'); } catch (e) {}
   function activatePlainFilm() {
     window.addEventListener('mousedown', (e) => { if (e.isTrusted) { const p = paneOf(e.target); if (p) PF.downAt.set(p, Date.now()); } }, true);
     window.addEventListener('keydown', pfKeyDown, true);
-    every(2000, 'plain-film hook', () => { if (cfg.autoWlOnOpen || PF.clahe) pfHook(); });
+    every(2000, 'plain-film hook', () => { if (cfg.autoWlOnOpen) pfHook(); });
   }
 
   function activateRotate() {
