@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.94.2
+// @version      3.95.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.94.2';
+  const SCRIPT_VERSION = '3.95.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -242,6 +242,8 @@
     impressionKey: { key: 'j', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false },
     impressionW: 430,           // impression box width (px)
     impressionSr: true,         // v3.59.0: also read SR report objects in the viewer (separate SR studies matched by date + description)
+    impressionList: true,       // v3.95.0 (the radiologist): hovering a prior's modality box in the series window's study list shows its impression; the box is outlined when a report exists
+    impressionRing: false,      // v3.95.0 (owner): the ring's Impression chip is off now that the list hover exists; this brings it back
     impressionPrefetch: true,   // v3.61.3: read each shown prior's report in the background so hovering is instant and empty ones are crossed out
     impressionSide: 'left',     // v3.94.0 (the radiologist works from the left): which bottom corner of a prior pane holds the Impression button: 'left' | 'right'
     impressionBtnSize: 'large',  // v3.94.0: 'square' | 'large' | 'small' (small = the pill before v3.94.0)
@@ -2540,6 +2542,8 @@
       { k: 'priorImpression', label: 'Prior’s impression box (key or ring chip on a prior’s pane)', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Shows the prior’s IMPRESSION and who signed it, read from the reporting window (needs this case’s report open there). Nothing is saved or edited. The box covers part of the image only while open; drag it anywhere, close with ✕ or Esc.' },
       { k: 'impressionW', label: 'Impression box width', type: 'num', min: 280, max: 800, step: 10, unit: 'px' },
       { k: 'impressionSr', label: 'Also read SR reports in the viewer (when OnePacs has none)', type: 'bool', help: 'SR studies are matched to the prior by date and description; an SR inside the prior\u2019s own study counts first.' },
+      { k: 'impressionList', label: 'Impression when hovering a prior\u2019s modality box in the series window', type: 'bool', help: 'Purple outline on the box = a report is available. Dimmed box = no report.' },
+      { k: 'impressionRing', label: 'Impression chip in the right-click ring', type: 'bool', help: 'Off by default: the series window list and the button on the pane show the same thing.' },
       { k: 'impressionPrefetch', label: 'Read shown priors\u2019 reports ahead of time (instant hover, \u2715 when there is none)', type: 'bool' },
       { k: 'impressionButton', label: 'Impression button on each prior pane', type: 'bool', help: 'Hover to read, click to keep open.' },
       { k: 'impressionSide', label: 'Impression button corner', type: 'select', opts: [['left', 'Bottom left'], ['right', 'Bottom right']], help: 'It sits just above OnePacs\u2019s own text in that corner.' },
@@ -2620,7 +2624,7 @@
       { t: 'Pane map and sizes', ids: ['swPaneDrag', 'swShowSelected', 'swMapH', 'swAsideW'] },
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
-      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
+      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
       { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportLinked'] },
     ] },
     { id: 'pet', icon: '☢', name: 'PET', desc: 'Volume SUVmax. Test studies only until it is validated.', sections: [
@@ -3704,7 +3708,7 @@
     const n = arc.length;
     const R = Math.max(95, Math.round((Math.max(n, 2) - 1) * 66 / Math.PI));
     // v3.58.1 (owner): the 📄 Impression chip always sits right under Flip scroll; the preset circle moves down for it.
-    let impInf = null; if (pane && cfg.priorImpression !== false) { try { impInf = impPaneInfo(pane); } catch (e) {} if (impInf && impInf.isCurrent) impInf = null; }
+    let impInf = null; if (pane && cfg.priorImpression !== false && cfg.impressionRing === true) { try { impInf = impPaneInfo(pane); } catch (e) {} if (impInf && impInf.isCurrent) impInf = null; }
     const cadPane = !!(pane && cfg.cadRing !== false && cadIsMammo(pane));   // v3.70.0
     const IMP_GAP = (impInf ? 32 : 0) + (cadPane ? 32 : 0);
     const PY = 142 + IMP_GAP, PRX = 88, PRY = 55;              // preset circle: centre below the ✕, radii
@@ -5756,6 +5760,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     reconcile(list, shown, (s) => s.key, (s) => {
       const n = el(doc, 'div', 'study', '<div class="check"></div><div class="mod"></div><div class="meta"><div class="n"></div><div class="d"></div></div><span class="lkb" title="Reading this study too (linked)? Click to show it blue like the current study. Click again to undo.">🔗</span>');
       n.addEventListener('click', () => swToggleStudy(n.dataset.key));
+      { const m = n.querySelector('.mod'); m.addEventListener('mouseenter', () => swImpEnter(n)); m.addEventListener('mouseleave', () => swImpLeave()); }   // v3.95.0
       n.querySelector('.lkb').addEventListener('click', (e) => { e.stopPropagation(); swToggleLinked(n.dataset.key); });
       return n;
     }, (n, s) => {
@@ -8794,15 +8799,16 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     box.addEventListener('click', () => { IMP.pinned = true; });   // a click inside keeps it open
     mountUi(box);
   }
-  function impFill(r) {
-    if (!IMP.el) return;
-    const bd = IMP.el.querySelector('[data-imp-body]'), ft = IMP.el.querySelector('[data-imp-foot]');
+  function impFill(r, target) {   // v3.95.0: target = another box (the series window's list hover)
+    const E = target || IMP.el;
+    if (!E) return;
+    const bd = E.querySelector('[data-imp-body]'), ft = E.querySelector('[data-imp-foot]');
     bd.textContent = ''; ft.textContent = ''; ft.style.display = 'none';
     bd.style.color = '#eee';
     if (r.loading) { bd.textContent = 'Reading the report…'; bd.style.color = '#999'; return; }
     if (r.error) { bd.textContent = r.error; bd.style.color = '#ffb4a8'; return; }
     bd.textContent = r.impression || '(No report text found.)';
-    const ttl = IMP.el.querySelector('[data-imp-title]');   // v3.58.0: which section is shown
+    const ttl = E.querySelector('[data-imp-title]');   // v3.58.0: which section is shown
     if (ttl) {
       const sec = r.section || 'IMPRESSION';
       ttl.textContent = sec;
@@ -8827,6 +8833,90 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       ft.appendChild(a);
     }
     ft.style.display = 'flex';
+  }
+  // v3.95.0 (the radiologist): in the series window's study list, hovering a prior's modality box
+  // shows that prior's impression in a box beside it (any listed prior, hung or not). The box is
+  // outlined in the prior color when a report is available and dimmed when OnePacs says there
+  // is none, so the two can be told apart at a glance. Nothing is fetched until the hover.
+  const SWIMP = { el: null, t: 0, hideT: 0, uids: new Map() };
+  function swImpInf(s, studies) {
+    let uid = s.uid || SWIMP.uids.get(s.key) || '';
+    if (!uid) { try { uid = ohifUidOf(s, ohifStudies()) || ''; } catch (e) {} if (uid) { SWIMP.uids.set(s.key, uid); capMap(SWIMP.uids, 400); } }
+    const cur = (studies || []).find((x) => x.current);
+    const stamp = stampOf(s.key);
+    return { prior: { stamp, desc: s.desc, mod: s.mod, uid: String(uid || '') }, current: cur ? { stamp: stampOf(cur.key), desc: cur.desc, mod: cur.mod } : null, isCurrent: !!s.current, key: s.desc + '|' + JSON.stringify(stamp) + '|' + (uid || '') };
+  }
+  function swImpOn() { return cfg.enabled && cfg.priorImpression !== false && cfg.impressionList !== false; }
+  function swImpEnter(n) { clearTimeout(SWIMP.hideT); clearTimeout(SWIMP.t); SWIMP.t = setTimeout(() => swImpShow(n), 180); }
+  function swImpLeave() { clearTimeout(SWIMP.t); clearTimeout(SWIMP.hideT); SWIMP.hideT = setTimeout(swImpHide, 300); }
+  function swImpHide() { clearTimeout(SWIMP.t); if (SWIMP.el) { try { SWIMP.el.remove(); } catch (e) {} } SWIMP.el = null; }
+  function swImpShow(n) {
+    if (!swImpOn() || !n.isConnected) return;
+    const doc = n.ownerDocument, win = doc.defaultView; if (!win) return;
+    let studies = null; try { studies = swStudies(); } catch (e) {}
+    const s = (studies || []).find((x) => x.key === n.dataset.key);
+    if (!s || s.current || s.linked) return;
+    const inf = swImpInf(s, studies);
+    if (!inf.prior.stamp && !inf.prior.uid) return;
+    swImpHide();
+    const m = n.querySelector('.mod').getBoundingClientRect();
+    const left = Math.round(m.right + 8), W = Math.max(240, Math.min(+cfg.impressionW || 430, win.innerWidth - left - 8));
+    const box = doc.createElement('div');
+    box.setAttribute('data-imp-box', 'list');
+    box.style.cssText = 'position:fixed;z-index:99999;left:' + Math.max(4, Math.min(left, win.innerWidth - W - 4)) + 'px;top:' + Math.max(6, Math.round(m.top)) + 'px;width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
+      'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.75) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:14px/19px system-ui,sans-serif;text-align:left;cursor:default;';
+    const hd = doc.createElement('div');
+    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:12.5px;color:#bbb;white-space:nowrap;';
+    const ttl = doc.createElement('b'); ttl.setAttribute('data-imp-title', '1'); ttl.textContent = 'IMPRESSION'; ttl.style.cssText = 'color:#fff;letter-spacing:.06em;font-size:12px;';
+    const sub = doc.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
+    sub.textContent = (s.desc || 'Prior') + (s.dateText ? ' \u00b7 ' + s.dateText : '');
+    hd.append(ttl, sub);
+    const bd = doc.createElement('div'); bd.setAttribute('data-imp-body', '1');
+    bd.style.cssText = 'padding:9px 12px 8px;white-space:pre-wrap;overflow:auto;flex:1 1 auto;min-height:20px;';
+    const ft = doc.createElement('div'); ft.setAttribute('data-imp-foot', '1');
+    ft.style.cssText = 'padding:7px 12px 9px;font-size:12.5px;color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
+    box.append(hd, bd, ft);
+    for (const t of ['click', 'mousedown', 'dblclick']) box.addEventListener(t, (e) => e.stopPropagation());
+    box.addEventListener('mouseenter', () => { clearTimeout(SWIMP.hideT); });
+    box.addEventListener('mouseleave', () => swImpLeave());
+    doc.body.appendChild(box);
+    SWIMP.el = box;
+    const fit = () => { try { const r = box.getBoundingClientRect(); if (r.bottom > win.innerHeight - 6) box.style.top = Math.max(6, Math.round(win.innerHeight - 6 - r.height)) + 'px'; } catch (e) {} };
+    const fill = (r) => { if (SWIMP.el !== box) return; impFill(r, box); fit(); };
+    const hit = IMP.cache.get(inf.key);
+    if (hit) { fill(hit); return; }
+    const pre = impPrecheck(inf);
+    if (pre.state === 'none') { fill({ error: pre.why }); return; }
+    fill({ loading: true });
+    impFetch(inf).then((r) => { fill(r); try { swImpMarks(true); } catch (e) {} });
+  }
+  // The outline / dimming on each prior's modality box, from what is known without fetching.
+  function swImpMarks(force) {
+    const doc = swDoc(); if (!doc) return [];
+    if (!force && Date.now() - (SWIMP.at || 0) < 4000) return SWIMP.last || [];   // light: every 4 s is plenty
+    SWIMP.at = Date.now();
+    const rows = [...doc.querySelectorAll('.study[data-key]')];
+    const on = swImpOn();
+    let studies = null; if (on) { try { studies = swStudies(); } catch (e) {} }
+    const uids = [];
+    for (const n of rows) {
+      const m = n.querySelector('.mod'); if (!m) continue;
+      const s = on && studies ? studies.find((x) => x.key === n.dataset.key) : null;
+      let st = '';
+      if (s && !s.current && !s.linked) {
+        const inf = swImpInf(s, studies);
+        if (inf.prior.uid) uids.push(inf.prior.uid);
+        st = inf.prior.stamp || inf.prior.uid ? impPrecheck(inf).state : '';
+      }
+      if (n.dataset.rpt === st) continue;
+      n.dataset.rpt = st;
+      m.style.boxShadow = st === 'ok' ? 'inset 0 0 0 1.5px ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.95) : '';
+      m.style.opacity = st === 'none' ? '0.4' : '';
+      m.style.cursor = st ? 'help' : '';
+    }
+    if (!on) swImpHide();
+    SWIMP.last = uids;
+    return uids;
   }
   function impPaneUnderMouse() {
     const under = paneOf(document.elementFromPoint(lastXY.x, lastXY.y) || document.body);
@@ -8914,7 +9004,8 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     }
   }
   function impBtnTick() {
-    if (Date.now() - IMP.rw.asked >= 8000) try { const uids = []; for (const pane of swPanes()) { const inf = impPaneInfo(pane); if (inf && !inf.isCurrent && inf.prior.uid) uids.push(String(inf.prior.uid)); } impRwPing(uids); } catch (e) {}
+    let listUids = []; try { listUids = swImpMarks(); } catch (e) {}   // v3.95.0: the series window's list marks, and its priors join the ping
+    if (Date.now() - IMP.rw.asked >= 8000) try { const uids = new Set(listUids.map(String)); for (const pane of swPanes()) { const inf = impPaneInfo(pane); if (inf && !inf.isCurrent && inf.prior.uid) uids.add(String(inf.prior.uid)); } impRwPing([...uids]); } catch (e) {}
     const on = cfg.enabled && cfg.priorImpression !== false && cfg.impressionButton !== false;
     const keep = new Set();
     if (on) {
