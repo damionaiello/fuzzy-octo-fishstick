@@ -244,7 +244,7 @@
     impressionSr: true,         // v3.59.0: also read SR report objects in the viewer (separate SR studies matched by date + description)
     impressionPrefetch: true,   // v3.61.3: read each shown prior's report in the background so hovering is instant and empty ones are crossed out
     impressionSide: 'left',     // v3.94.0 (the radiologist works from the left): which bottom corner of a prior pane holds the Impression button: 'left' | 'right'
-    impressionBtnSize: 'large', // v3.94.0: 'square' | 'large' | 'small' (small = the pill before v3.94.0)
+    impressionBtnSize: 'square', // v3.94.0: 'square' | 'large' | 'small' (small = the pill before v3.94.0)
     impressionButton: true,     // v3.57.0: small "Impression" button above OnePacs's bottom-right text on each prior pane; hover = show, click = keep open
     // v3.24: every color-coded element (⚙ > Colors). Defaults = the colors used so far.
     colorPillFill: '#ff9500',   // date pills: fill (drawn at 48% strength)
@@ -8865,7 +8865,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   // v3.94.0: the button is bigger by default (an easier hover target); 'small' is the old size.
   function impBtnSizeCss() {
     const pill = 'width:auto;height:auto;white-space:nowrap;border-width:1px;';
-    if (cfg.impressionBtnSize === 'square') return 'width:92px;height:66px;padding:4px 6px;border-radius:7px;border-width:2px;white-space:normal;text-align:center;font:700 14px/19px system-ui,sans-serif;';   // the radiologist's sketch: a square-ish box
+    if (cfg.impressionBtnSize !== 'small' && cfg.impressionBtnSize !== 'large') return 'width:92px;height:66px;padding:4px 6px;border-radius:7px;border-width:2px;white-space:normal;text-align:center;font:700 14px/19px system-ui,sans-serif;';   // the radiologist's sketch: a square-ish box
     return pill + (cfg.impressionBtnSize === 'small' ? 'padding:1px 8px;border-radius:9px;font:600 12px/18px system-ui,sans-serif;' : 'padding:5px 14px;border-radius:14px;font:700 15px/22px system-ui,sans-serif;');
   }
   // v3.61.3 (owner): cross the button out when there is nothing to show, so nobody waits.
@@ -8908,7 +8908,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         const b = impBtnFor(pane);
         impBtnState(b, inf);
         const onLeft = cfg.impressionSide !== 'right';   // v3.94.0: bottom left by default, above OnePacs's text there
-        const sz = cfg.impressionBtnSize === 'small' || cfg.impressionBtnSize === 'square' ? cfg.impressionBtnSize : 'large';
+        const sz = cfg.impressionBtnSize === 'small' || cfg.impressionBtnSize === 'large' ? cfg.impressionBtnSize : 'square';
         if (b.dataset.size !== sz) { b.dataset.size = sz; b.style.cssText += impBtnSizeCss(); }
         b.dataset.side = onLeft ? 'left' : 'right';
         const br = impOverlayBR(pane, onLeft), bb = br && br.getBoundingClientRect();
