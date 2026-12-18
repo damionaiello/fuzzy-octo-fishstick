@@ -178,6 +178,7 @@
     colorCobb: '#4dd2ff',
     // v3.87 the user's own OnePacs shortcut list is read from the viewer, and the two lists are kept in step (see "OnePacs's own keyboard shortcuts").
     opKeysSync: true,
+    keyRescue: true,            // v3.91.0: OnePacs shortcuts work on the first press (focus taken back on an image click, pop-out keys passed on, no switch-back over a key)
     invertZoom: false,          // reverse Zoom drag direction (up = zoom out instead of in)
     flipSeries: {},             // study + plane whose scrolling is reversed, from the ring's "⇅ Flip scroll"
     // Right clicks this close (screen px) to an annotation go to it, so OnePacs's
@@ -819,12 +820,15 @@
     if (!onViewerPage()) { toast('Pan-revert: this page is not the viewer page; nothing sent.', 3000); return false; }
     replaying = true;
     let how = '';
+    const t0 = performance.now();
     try {
       // 1) OnePacs's own Pan shortcut, sent to the image area of this page only.
       if (cfg.panKey && cfg.panKey.key) {
         await fireToolKey(cfg.panKey, 'Pan', () => leftIsPan() !== false, 200);
         if (cfg.panKey && cfg.panKey.key && leftIsPan() !== false) how = 'P key';
       }
+      // v3.91.0: he picked a tool with a key meanwhile: that tool stays.
+      if (!how && userToolKeyAt > t0) { KR.gaveUp++; krNote('switch to Pan gave way to a tool key'); armedFallback = false; return false; }
       // 2) Fallback: the recorded toolbar clicks, if any.
       if (!how && cfg.panSteps.length) {
         await replaySteps();
@@ -1535,6 +1539,108 @@
     try { PAGE.__panRevertCadCheck = () => { const t = cadCheck(); console.log(t); return t; }; } catch (e) {}
   }
 
+  // ---------------------------------------------------------------------------
+  // v3.91.0: OnePacs shortcuts that needed several presses (Dec 18, a radiologist: "D for Length
+  // took several presses before it turned on; the same with A and Z").
+  //   1) OnePacs's shortcut handler (OHIF v1, jquery.hotkeys on the page) ignores every key whose
+  //      target is an <input> of any kind (a checkbox too), a <select> or a text box. And its image
+  //      tools cancel the mouse press on an image, so clicking an image never takes the keyboard
+  //      away from the control that had it. One click on a checkbox, dropdown or slider (OnePacs's
+  //      own, or one in the ⚙ panel) left every shortcut dead until a click somewhere else.
+  //      Now a press on an image takes the keyboard back (what any other web page does), and a
+  //      OnePacs letter key that lands on a non-text control is handed to OnePacs anyway.
+  //   2) Keys typed while the series pop-out had the keyboard (raising it takes focus for a
+  //      moment, and clicking a thumbnail keeps it there) went nowhere. They go to the viewer now.
+  //   3) A tool key pressed just after a measurement lost to the switch back to the default tool
+  //      (that switch runs 0.15 s after the mouse is let go, then may take a moment). A tool key
+  //      now cancels a waiting switch, and a switch under way gives up instead of undoing the key.
+  //   Text boxes, OnePacs dialogs (Preferences) and the script's own keys are left alone.
+  //   ⚙ switch: cfg.keyRescue. Counts in the key check (⚙ › Keyboard › Copy the key check).
+  // ---------------------------------------------------------------------------
+  let userToolKeyAt = 0;   // performance.now() of the last OnePacs TOOL key the user pressed
+  const KR = { focus: 0, rescued: 0, popout: 0, cancelled: 0, gaveUp: 0, last: '' };
+  const KR_TEXT = /^(text|search|email|url|tel|password|number|date|month|week|time|datetime|datetime-local)$/i;
+  // A place where letters are typing, not shortcuts.
+  function typesText(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
+    return el.tagName === 'INPUT' && KR_TEXT.test(el.getAttribute('type') || 'text');
+  }
+  const krDesc = (el) => !el || el.nodeType !== 1 ? '?' : el.tagName.toLowerCase() + (el.type && el.tagName === 'INPUT' ? '[' + el.type + ']' : '') + (el.id ? '#' + el.id : '') + (el.closest && el.closest('[data-pan-revert-ui]') ? ' (script panel)' : '');
+  const krNote = (what) => { KR.last = new Date().toLocaleTimeString() + ' ' + what; log(what); };
+  const hkOfEvent = (e) => ({ key: e.key, ctrlKey: !!e.ctrlKey, altKey: !!e.altKey, shiftKey: !!e.shiftKey, metaKey: !!e.metaKey });
+  // The OnePacs functions this key press runs (the user's own list), [] if none.
+  function opFor(e) { try { return typeof e.key === 'string' && e.key.length ? opTaken(hkOfEvent(e)) : []; } catch (er) { return []; } }
+  const scriptKeyHit = (e) => SCRIPT_KEYS.some(([ck]) => cfg[ck] && cfg[ck].key && keyIs(e, cfg[ck]));
+  // A tool key was pressed: a switch back to the default tool that is waiting or under way must not undo it.
+  function krToolKey(why) {
+    userToolKeyAt = performance.now();
+    if (pendingSwitch) { clearTimeout(pendingSwitch); pendingSwitch = null; KR.cancelled++; krNote('switch back to the default tool cancelled: ' + why); }
+    clickCount = 0;
+  }
+  // Same press, sent to the viewer's image area (where OnePacs listens).
+  function krSend(e) {
+    const k = e.key, kc = e.keyCode || (k.length === 1 ? k.toUpperCase().charCodeAt(0) : 0);
+    fireKey({ key: k, code: e.code || (/^[a-z]$/i.test(k) ? 'Key' + k.toUpperCase() : ''), keyCode: kc, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey, metaKey: e.metaKey });
+  }
+  // 1a) A press on an image takes the keyboard back from a control.
+  function krPointerDown(e) {
+    if (!e.isTrusted || cfg.keyRescue === false || !cfg.enabled) return;
+    if (!isViewport(e.target)) return;
+    const ae = document.activeElement;
+    if (!ae || ae === document.body || ae === document.documentElement || ae.contains(e.target)) return;
+    if (inDialog(ae)) return;   // a OnePacs dialog keeps its keyboard
+    const d = krDesc(ae);
+    try { ae.blur(); } catch (er) {}
+    if (document.activeElement === ae && ae.tagName === 'IFRAME') { try { window.focus(); } catch (er) {} }
+    KR.focus++; krNote('image click took the keyboard back from ' + d);
+  }
+  // 1b) + 3) Every key press in the viewer.
+  function krKeyDown(e) {
+    if (!e.isTrusted || capturingKey || cfg.keyRescue === false || !cfg.enabled) return;
+    const t = e.target;
+    if (typesText(t) || inDialog(t)) return;            // typing, or a OnePacs dialog
+    if (scriptKeyHit(e)) return;                        // the script's own keys have their own handlers
+    const ops = opFor(e);
+    if (!ops.length) return;
+    if (!e.repeat && ops.some((o) => o.tool || /^(defaultTool|key:escape)$/.test(o.id))) krToolKey(keyLabel(e.key) + ' = ' + ops[0].name);
+    // jquery.hotkeys lets the key through unless it lands on an input / select. Arrows, Enter, Space
+    // and the like belong to that control; letters, digits and signs are shortcuts.
+    if (!t || t.nodeType !== 1 || !/^(INPUT|SELECT)$/.test(t.tagName)) return;
+    if (typeof e.key !== 'string' || e.key.length !== 1 || e.key === ' ') return;
+    if (t.closest && t.closest('[data-pan-revert-ui]')) {
+      // the ⚙ panel keeps keys typed in it; a key on a panel switch while the pointer is over an image is a shortcut
+      if (!lastPtr || !isViewport(document.elementFromPoint(lastPtr.x, lastPtr.y))) return;
+    }
+    e.preventDefault(); e.stopImmediatePropagation();
+    const d = krDesc(t);
+    try { t.blur(); } catch (er) {}
+    krSend(e);
+    KR.rescued++; krNote('key ' + keyLabel(e.key) + ' (' + ops[0].name + ') handed to OnePacs; it had landed on ' + d);
+  }
+  let lastPtr = null;
+  // 2) In the series pop-out: OnePacs letter keys go to the viewer.
+  function krPopoutKeys(doc) {
+    doc.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || !e.isTrusted || cfg.keyRescue === false || !cfg.enabled) return;
+      if (typesText(e.target)) return;
+      if (typeof e.key !== 'string' || e.key.length !== 1 || e.key === ' ') return;   // Page Up/Down etc. have their own meaning there
+      if (scriptKeyHit(e)) return;
+      const ops = opFor(e);
+      if (!ops.length) return;
+      e.preventDefault(); e.stopPropagation();
+      if (!e.repeat && ops.some((o) => o.tool || o.id === 'defaultTool')) krToolKey(keyLabel(e.key) + ' from the series window');
+      krSend(e);
+      KR.popout++; krNote('key ' + keyLabel(e.key) + ' (' + ops[0].name + ') pressed in the series window, sent to the viewer');
+    }, true);
+  }
+  function activateKeyRescue() {
+    window.addEventListener('pointerdown', krPointerDown, true);
+    window.addEventListener('pointermove', (e) => { lastPtr = { x: e.clientX, y: e.clientY }; }, { capture: true, passive: true });
+    window.addEventListener('keydown', krKeyDown, true);
+  }
+  const krReport = () => 'First-press keys (v3.91): ' + (cfg.keyRescue === false ? 'OFF' : 'on') + ' · keyboard taken back on image click ' + KR.focus + ', keys handed over from a control ' + KR.rescued + ', from the series window ' + KR.popout + ', switch-backs cancelled by a key ' + KR.cancelled + ', switches that gave way to a key ' + KR.gaveUp + (KR.last ? ' · last: ' + KR.last : '') + ' · keyboard now on ' + krDesc(document.activeElement) + (document.hasFocus() ? '' : ' (this window does not have the keyboard)');
+
   // v3.79.1: browser page translation (Chrome's "Translate this page", or a translate
   // extension) swaps OnePacs's live text for its own copies. OnePacs then can't replace
   // its overlay text, so W/L, zoom, slice and image lines pile up across the image, and
@@ -1571,6 +1677,7 @@
     if (active) return;
     active = true;
     slowMonitor('viewer'); // v3.81.0: slowdown recorder (read only)
+    activateKeyRescue();   // v3.91.0: first, so no other handler can hide a press from it
     activateNoTranslate(); // v3.79.1: page translation breaks OnePacs's overlay text and tool labels
     activateWlSync();      // first, so it sees every press
     activateHalo();        // before the ring and chords, so a near-miss right click goes to the annotation
@@ -2095,6 +2202,7 @@
     R.push('Last save: ' + (OPK.saveErr || (OPK.savedAt ? 'ok at ' + new Date(OPK.savedAt).toLocaleTimeString() : 'none this session')) + '. Last change seen from Preferences: ' + (OPK.changed ? new Date(OPK.changed).toLocaleTimeString() : 'none this session') + '.');
     const notes = Object.values(cfg.opNotes || {});
     if (notes.length) R.push('Given up: ' + notes.join(' '));
+    R.push(krReport());
     return R.join('\n');
   }
   function copyOpKeysReport() {
@@ -2315,6 +2423,7 @@
       { k: 'wheelSeriesMod', label: 'Hold this key + wheel to step series on any pane (CT/MR too)', type: 'select', opts: [['shift', 'Shift'], ['alt', 'Alt'], ['off', 'Off']] },
       { h: 'Your OnePacs shortcuts' },
       { k: 'opKeysSync', label: 'Keep keys in step with OnePacs Preferences', type: 'bool', help: 'The script reads your own shortcut list from OnePacs. A key you change for an OnePacs function on this page is saved into OnePacs Preferences, and a key you change there shows here.', apply: () => { OPK.at = 0; OPK.prev = null; OPK.first = null; delete cfg.opFollowed; save(); setTimeout(opPanelRefresh, 0); } },
+      { k: 'keyRescue', label: 'OnePacs shortcuts work on the first press', type: 'bool', help: 'A click on an image takes the keyboard back from a checkbox, dropdown or slider (OnePacs ignores its shortcuts while one of those has the keyboard). OnePacs letter keys pressed in the series window go to the viewer. A tool key pressed just after a measurement is not undone by the switch back to your default tool. Text boxes are never touched.' },
       { label: 'OnePacs shortcut list', type: 'info', text: () => opStatusText(), action: ['Copy the key check', () => copyOpKeysReport()] },
       { h: 'OnePacs tool shortcuts: must match OnePacs Preferences (the script sends them)' },
       { label: 'Keys switched off because they turned or flipped the image', type: 'info', text: () => { const l = cfg.keyGuardLog || []; return l.length ? l.map((x) => x.key + ' (sent for ' + x.tool + ', ' + x.at + ')').join('; ') : 'None'; },
@@ -2486,7 +2595,7 @@
       { t: 'Keys set twice', d: 'The same key is set for a function of this script and for an OnePacs function. Choose who keeps it.', dyn: 'opclash', ids: [] },
       { t: 'Keys this script adds', d: 'Click a box, then press the key you want.', ids: ['panelHotkey', 'layoutHotkey', 'layout1Key', 'layout4Key', 'rotateKey', 'cobbKey', 'autoWlKey', 'impressionKey', 'cadKey'] },
       { t: 'Page Up / Page Down and the wheel', d: 'Step through series, including on priors. The mouse wheel does the same on plain films.', ids: ['priorSeriesKeys', 'currentSeriesKeys', 'priorsFollow', 'wheelSeries', 'wheelSeriesMod'] },
-      { t: 'Your OnePacs shortcuts', d: 'The same list as OnePacs Preferences › Keyboard Shortcuts. A key changed here is saved there, and a key changed there shows here.', ids: ['opKeysSync', 'L:OnePacs shortcut list'], dyn: 'opkeys', tail: ['L:Keys switched off because they turned or flipped the image'] },
+      { t: 'Your OnePacs shortcuts', d: 'The same list as OnePacs Preferences › Keyboard Shortcuts. A key changed here is saved there, and a key changed there shows here.', ids: ['opKeysSync', 'keyRescue', 'L:OnePacs shortcut list'], dyn: 'opkeys', tail: ['L:Keys switched off because they turned or flipped the image'] },
       { t: 'OnePacs tool keys', d: 'Must match OnePacs Preferences: the script presses these to switch tools.', notLive: true, ids: ['L:Pan', 'L:Stack', 'L:Zoom', 'L:Mag', 'L:W/L', 'L:Length', 'L:Angle', 'L:Ellipse', 'L:Rectangle', 'L:Probe', 'L:Arrow', 'L:Keys switched off because they turned or flipped the image'] },
     ] },
     { id: 'display', icon: '◐', name: 'Image display', desc: 'How images and the text on them look. Display only: the images themselves never change.', sections: [
@@ -3499,9 +3608,12 @@
     let ok = false;
     try {
       const hk = side === 0 ? (cfg.toolHotkeys || {})[name] : null;
+      const t0 = performance.now();
       if (hk) {
         ok = await fireToolKey(hk, name, same, 200);
       }
+      // v3.91.0: a tool key pressed meanwhile wins over a switch the script started (never undo it with toolbar clicks).
+      if (!ok && side === 0 && quiet && userToolKeyAt > t0) { KR.gaveUp++; krNote('switch to ' + name + ' gave way to a tool key'); return false; }
       if (!ok) {
         const lbl = side === 1 ? rightLabelEl() : leftLabelEl();
         if (!lbl) { toast('Tool menu: could not find the ' + btn.toLowerCase() + '-button tool box in the toolbar.', 3000); return false; }
@@ -5527,6 +5639,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       e.preventDefault(); e.stopPropagation();
       swStep(e.key === 'PageDown' ? 1 : -1);
     }, true);
+    krPopoutKeys(doc);   // v3.91.0: OnePacs letter keys pressed here go to the viewer
     doc.addEventListener('contextmenu', (e) => e.preventDefault(), true);
     doc.addEventListener('dragstart', (e) => e.preventDefault(), true);
     swHint();
@@ -7205,6 +7318,8 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       setTimeout(() => {
         try { swWin.focus(); } catch (er) {}
         setTimeout(() => { try { window.focus(); } catch (er) {} }, 30);
+        // v3.91.0: if the viewer did not get the keyboard back, ask once more (keys pressed meanwhile are passed on by the pop-out).
+        setTimeout(() => { try { if (!document.hasFocus() && swWin && !swWin.closed) { window.focus(); krNote('viewer asked for the keyboard again after raising the series window'); } } catch (er) {} }, 250);
       }, 0);
     }, true);
   }
