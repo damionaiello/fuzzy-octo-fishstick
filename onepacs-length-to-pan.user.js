@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.96.0
+// @version      3.96.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.96.0';
+  const SCRIPT_VERSION = '3.96.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -8738,7 +8738,12 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   let cmpSent = new Set(), cmpBc = null;
   function studyInfoOfPane(pane, i, studies) {
     const ids = paneIds(pane, i);
-    for (const s of studies) if (s.series.some((x) => entryIds(x).some((v) => ids.series.includes(v)))) return { current: !!(s.current || s.linked), stamp: stampOf(s.key), desc: s.desc, mod: s.mod, uid: ids.study };
+    for (const s of studies) if (s.series.some((x) => entryIds(x).some((v) => ids.series.includes(v)))) {
+      // v3.96.1: a prior added from Study History has no date in OnePacs's list (its key is 'sh|uid'),
+      // so its date comes from the report's own Study History row, and its UID goes along.
+      if (s.virtual) return { current: false, stamp: stampOf((s.dateText || '') + ' ' + (s.timeText || '')), desc: s.desc, mod: s.mod, uid: s.uid || ids.study };
+      return { current: !!(s.current || s.linked), stamp: stampOf(s.key), desc: s.desc, mod: s.mod, uid: ids.study };
+    }
     for (const st of ohifStudies()) {
       let sets = null; try { sets = typeof st.getDisplaySets === 'function' ? st.getDisplaySets() : st.displaySets; } catch (e) {}
       const has = Array.isArray(sets) && sets.some((ds) => [ds.displaySetInstanceUid, ds.seriesInstanceUid, ds.uid].filter(Boolean).map(String).some((v) => ids.series.includes(v)));

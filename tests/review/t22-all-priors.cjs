@@ -139,6 +139,12 @@ const hist = (uids) => uids.map((u, i) => ({ id: 'r' + i, cur: i === 0, stamp: '
     R.check('T22g clicking the thumbnail loads it into a pane through OHIF', rer.length === 1 && rer[0][1] === 'AXIAL 5MM', rer);
     s = await state(t.vp);
     R.check('T22g still only one server call, no page errors', s.calls.length === 1 && s.errors.length === 0, [s.calls.length, s.errors]);
+    // v3.96.1: once in a pane, the report is told about it (date from Study History + its UID), so the Comparison toggle switches on
+    await t.vp.evaluate((u) => { const el = document.createElement('div'); el.className = 'imageViewerViewport'; el.style.cssText = 'position:absolute;left:220px;top:60px;width:400px;height:400px;background:#111'; document.body.appendChild(el); window.cornerstone.getEnabledElements = () => [{ element: el }]; const lm = window.OHIF.viewerbase.layoutManager; const i = 0; lm.viewportData[i] = { studyInstanceUid: u, seriesInstanceUid: u + '.1', displaySetInstanceUid: u + '.1.ds' }; }, U(4));
+    await sleep(3500);
+    const told = await t.vp.evaluate(() => JSON.parse(localStorage.getItem('onepacs-helper-priors-viewed') || '[]').filter((m) => m.type === 'prior-viewed').map((m) => m.prior));
+    const pv = told.find((p) => p.uid === U(4));
+    R.check('T22g the report is told this prior is viewed, with its UID and Study History date', !!pv && pv.stamp && pv.stamp.y === 2026 && pv.stamp.mo === 10, told);
     await t.ctx.close();
   }
 
