@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.89.2
+// @version      3.92.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.89.2';
+  const SCRIPT_VERSION = '3.92.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -257,6 +257,7 @@
     openCurrentOnly: true,      // v3.44: on open, fill every pane with the current study's own series (no priors)
     openLayoutCtMr: '2x2',      // v3.44: layout on open for CT/MR (and PET, NM)
     openLayoutOther: '1x2',     // v3.44: layout on open for every other modality
+    hpRules: null,              // v3.92: hanging protocol rules (⚙ Hanging protocols); null = built from openLayoutCtMr/openLayoutOther
     openExtraPanes: 'empty',    // v3.44: panes beyond the current study's series: 'empty', 'keep' (OnePacs's prior), 'repeat'
     swAlign: true,              // sort series by group (swGroupOrder) so they line up across studies
     swGroupOrder: 'aslc',       // axial, sagittal, lung windows, coronal, MIPs/other, scouts, paperwork (see SW_GROUP_ORDERS)
@@ -2133,12 +2134,102 @@
   // v3.44: layouts a study can open in (⚙ > Layout > When a study opens).
   const OPEN_LAYOUTS = { off: null, '1x1': [1, 1, false], '1x2': [1, 2, false], '2x1': [2, 1, false], '2x2': [2, 2, false], split: [2, 2, true], '2x3': [2, 3, false], '3x3': [3, 3, false] };
   const OPEN_LAYOUT_OPTS = [['2x2', '2 × 2'], ['1x2', '1 × 2 (two side by side)'], ['1x1', '1 × 1'], ['2x1', '2 × 1 (one above the other)'], ['split', 'Split (stacked left, two tall right)'], ['2x3', '2 × 3'], ['3x3', '3 × 3'], ['off', 'Leave OnePacs’s layout']];
+  // v3.92: hanging protocol rules (⚙ > Hanging protocols). A rule says which studies it
+  // fits (modalities and/or body-part / description words), the layout, and what goes in
+  // each pane. The first rule that fits wins; the last one ("Everything else") fits every
+  // study. Rules live in cfg.hpRules (each radiologist's own, shared with Export/Import).
+  // Until a rule is edited, the list is built from the v3.44 settings (openLayoutCtMr /
+  // openLayoutOther), so nobody's layout changes on update.
+  const HP_PICKS = [['auto', 'Next series in order'], ['AX', 'Axial'], ['SAG', 'Sagittal'], ['COR', 'Coronal'], ['LUNG', 'Lung windows'], ['MISC', 'MIPs and other'], ['SCOUT', 'Scout'], ['name', 'Series name has\u2026'], ['empty', 'Leave empty']];
+  const HP_MODS = ['CT', 'MR', 'PT', 'NM', 'CR', 'DX', 'MG', 'US', 'XA', 'RF'];
+  function hpLay(key) {
+    if (key === 'split') return { rows: 2, cols: 2, split: true };
+    const m = /^([1-4])x([1-4])$/.exec(String(key || ''));
+    return m ? { rows: +m[1], cols: +m[2], split: false } : null;
+  }
+  const hpWords = (txt) => String(txt || '').split(/[,;]+/).map((w) => w.trim().toLowerCase()).filter(Boolean);
+  function hpNormRule(r, fb) {
+    r = r && typeof r === 'object' ? r : {};
+    const lay = r.lay === 'off' || hpLay(r.lay) ? r.lay : '2x2';
+    const panes = (Array.isArray(r.panes) ? r.panes : []).slice(0, 16).map((x) => {
+      x = String(x || '');
+      return /^name:/.test(x) ? x.slice(0, 120) : HP_PICKS.some(([k]) => k === x && k !== 'name') ? x : 'auto';
+    });
+    return {
+      name: String(r.name || (fb ? 'Everything else' : 'New rule')).slice(0, 60),
+      mods: fb ? [] : [...new Set((Array.isArray(r.mods) ? r.mods : []).map((m) => String(m).toUpperCase()).filter((m) => /^[A-Z]{2,3}$/.test(m)))].slice(0, 12),
+      words: fb ? '' : String(r.words || '').slice(0, 200),
+      lay, panes, fill: r.fill !== false, fb: !!fb,
+    };
+  }
+  function hpRules() {
+    let list = Array.isArray(cfg.hpRules) ? cfg.hpRules.filter((r) => r && typeof r === 'object') : null;
+    if (!list || !list.length) {
+      const lay = (k, d) => (k === 'off' || hpLay(k) ? k : d);
+      list = [{ name: 'CT, MR, PET and NM', mods: ['CT', 'MR', 'PT', 'NM'], lay: lay(cfg.openLayoutCtMr, '2x2') }, { name: 'Everything else', lay: lay(cfg.openLayoutOther, '1x2') }];
+    }
+    return list.map((r, i) => hpNormRule(r, i === list.length - 1));
+  }
+  // The first rule that fits: a modality of the study (any, if none picked) and a word of the
+  // study's description or body part (any, if none typed).
+  function hpMatch(mods, text, rules) {
+    rules = rules || hpRules();
+    text = String(text || '').toLowerCase();
+    const fits = (r) => {
+      if (r.fb) return true;
+      const ws = hpWords(r.words);
+      return (!r.mods.length || r.mods.some((m) => mods.has(m))) && (!ws.length || ws.some((w) => text.includes(w)));
+    };
+    return rules.find(fits) || rules[rules.length - 1];
+  }
+  // Which series goes in each of n panes. Picked groups and names first, each taking the
+  // first unused series that fits (in the series window's order); then "Next series in
+  // order" panes, and picks that found nothing when rule.fill is on, take the next unused one.
+  // Returns per pane: a series, null (leave empty), or undefined (nothing left for it).
+  function hpAssign(rule, list, n, groupOf, descOf) {
+    const used = new Set(), out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = rule.panes[i] || 'auto';
+      if (p === 'auto') continue;
+      if (p === 'empty') { out[i] = null; continue; }
+      let ds;
+      if (/^name:/.test(p)) { const ws = hpWords(p.slice(5)); ds = ws.length ? list.find((d) => !used.has(d) && ws.some((w) => String(descOf(d) || '').toLowerCase().includes(w))) : undefined; }
+      else ds = list.find((d) => !used.has(d) && groupOf(d) === p);
+      if (ds) { out[i] = ds; used.add(ds); } else if (!rule.fill) out[i] = null;
+    }
+    for (let i = 0; i < n; i++) if (out[i] === undefined) { const ds = list.find((d) => !used.has(d)); if (ds) { out[i] = ds; used.add(ds); } }
+    return out;
+  }
+  // v3.92: "Set CT default" in the pop-out's Layout picker. The study's main modality.
+  function hpMainMod(mods) {
+    const all = [...(mods || [])].map((m) => String(m).toUpperCase());
+    for (const m of HP_MODS) if (all.includes(m)) return m;
+    return all.find((m) => /^[A-Z]{2,3}$/.test(m) && !/^(SR|OT|KO|PR|DOC|SEG|REG|RTSTRUCT)$/.test(m)) || '';
+  }
+  // A one-modality rule (no words) gets the layout; with none, one is made, placed just above
+  // the first rule without words that fits this modality (so "CT chest"-style rules above
+  // keep winning), and starts with that rule's pane picks.
+  function hpSetDefault(mod, lay) {
+    if (!mod || !(lay === 'split' || hpLay(lay))) return '';
+    const rules = hpRules();
+    const own = rules.find((x) => !x.fb && x.mods.length === 1 && x.mods[0] === mod && !hpWords(x.words).length);
+    if (own) own.lay = lay;
+    else {
+      let at = rules.findIndex((x) => x.fb || (!hpWords(x.words).length && (!x.mods.length || x.mods.includes(mod))));
+      if (at < 0) at = rules.length - 1;
+      const from = rules[at];
+      rules.splice(at, 0, hpNormRule({ name: mod, mods: [mod], lay, panes: from.panes.slice(), fill: from.fill }, false));
+    }
+    cfg.hpRules = rules.map(({ fb, ...r }) => r);
+    save();
+    opPanelRefresh();
+    return mod + ' opens in ' + (lay === 'split' ? 'Split' : hpLay(lay).rows + ' \u00d7 ' + hpLay(lay).cols);
+  }
   const SETTINGS = [
     { id: 'layout', name: 'Layout', items: [
       { h: 'When a study opens' },
       { k: 'openCurrentOnly', label: 'Show only the current study (no priors) when a study opens', type: 'bool', when: 'next study', help: 'Every pane gets one of the current study\u2019s series, in the series window\u2019s order. Paperwork is skipped. Stops as soon as you click or type.' },
-      { k: 'openLayoutCtMr', label: 'Layout for CT and MR (also PET, NM)', type: 'select', opts: OPEN_LAYOUT_OPTS, when: 'next study' },
-      { k: 'openLayoutOther', label: 'Layout for everything else', type: 'select', opts: OPEN_LAYOUT_OPTS, when: 'next study' },
+      { k: 'hpRules', label: 'Hanging protocols', type: 'hprules', when: 'next study', help: 'The first rule that fits the study wins. The last rule fits every study.' },
       { k: 'openExtraPanes', label: 'More panes than the current study has series', type: 'select', opts: [['empty', 'Empty'], ['keep', 'Keep OnePacs\u2019s prior'], ['repeat', 'Repeat current series']], when: 'next study' },
       { label: 'Last study opened', type: 'info', text: () => openWhy, action: ['Apply now', () => { openSince = Date.now(); openApply('by hand').then((r) => toast(r, 4000)); }] },
       { h: 'Split layout' },
@@ -2369,10 +2460,14 @@
       { t: 'Everyday', ids: ['enabled', 'lengthToPan', 'returnTool', 'radialMenu', 'wlSync', 'openCurrentOnly', 'customLayout', 'paneBorders', 'paneDatePill', 'ageHighlight', 'priorImpression', 'swRelevantOnly', 'lightMode'] },
     ] },
     { id: 'layout', icon: '▦', name: 'Layout & monitors', desc: 'How the image panes are arranged and which monitor each window opens on.', sections: [
-      { t: 'When a study opens', d: 'What the viewer shows first.', ids: ['openCurrentOnly', 'openLayoutCtMr', 'openLayoutOther', 'openExtraPanes', 'L:Last study opened'] },
+      { t: 'When a study opens', d: 'What the viewer shows first. Layouts and which series go where are on the Hanging protocols page.', ids: ['openCurrentOnly', 'openExtraPanes', 'L:Last study opened'] },
       { t: 'Split layout', d: 'A 2×2 with the right half as two tall columns.', ids: ['customLayout', 'splitLeftPct'] },
       { t: 'Layout keys', d: 'One key to switch layouts.', ids: ['layoutHotkey', 'layout1Key', 'layout4Key', 'keepPanesOnGrow'] },
       { t: 'Monitors', d: 'Where the viewer and the series window open.', ids: ['winPlace', 'viewerSize', 'reportRemember', 'viewerScreen', 'swScreen', 'swHalf', 'L:Put the windows on their monitors now', 'L:Forget the remembered viewer size'] },
+    ] },
+    { id: 'hp', icon: '▤', name: 'Hanging protocols', desc: 'How a study opens: which layout, and which series goes in each pane.', sections: [
+      { t: 'Rules', d: 'Checked from the top: the first rule that fits the study wins. Click a rule to change it.', ids: ['hpRules'] },
+      { t: 'When a study opens', ids: ['openCurrentOnly', 'openExtraPanes', 'L:Last study opened'] },
     ] },
     { id: 'mouse', icon: '⌖', name: 'Mouse & tools', desc: 'What the mouse buttons do, and the right-click tool menu.', sections: [
       { t: 'After measuring', d: 'Go back to your usual tool after a measurement.', ids: ['lengthToPan', 'returnTool', 'completion', 'ringOneShot'] },
@@ -2440,7 +2535,7 @@
     lightMode: 'Light mode (less background work on slow computers)',
   };
   // Extra words the search box understands for each page.
-  const NAV_KW = { layout: 'pane panes grid 2x2 1x2 split monitor screen window', mouse: 'click button right-click ring menu tool measure length drag rotate scroll zoom wheel cobb angle spine scoliosis endplate', keys: 'key keys shortcut hotkey keyboard page up down onepacs preferences clash twice', display: 'brightness contrast wl w/l window level xray x-ray plain film clahe frame border age date overlay text tomo tomosynthesis dbt memory slow loading cache', colors: 'color colour', sw: 'priors pop-out popout series thumbnails list map', reports: 'report impression comparison prior', pet: 'pet suv suvmax sphere', adv: 'timing debug help performance slow check status' };
+  const NAV_KW = { hp: 'hanging protocol protocols hang layout 2x2 4x2 2x4 1x2 pane panes series open opens ct mr mri axial sagittal coronal rule rules', layout: 'pane panes grid 2x2 1x2 split monitor screen window', mouse: 'click button right-click ring menu tool measure length drag rotate scroll zoom wheel cobb angle spine scoliosis endplate', keys: 'key keys shortcut hotkey keyboard page up down onepacs preferences clash twice', display: 'brightness contrast wl w/l window level xray x-ray plain film clahe frame border age date overlay text tomo tomosynthesis dbt memory slow loading cache', colors: 'color colour', sw: 'priors pop-out popout series thumbnails list map', reports: 'report impression comparison prior', pet: 'pet suv suvmax sphere', adv: 'timing debug help performance slow check status' };
 
   // Everyday words → the words the settings use.
   const SYN = { brightness: ['w/l', 'auto w/l'], contrast: ['w/l'], xray: ['plain film', 'x-ray'], 'x-ray': ['plain film'], colour: ['color'], screen: ['monitor'], monitors: ['monitor'], shortcut: ['key'], hotkey: ['key'], menu: ['ring'], priors: ['prior'], border: ['frame'], measure: ['length', 'measurement'], popout: ['series window'], 'pop-out': ['series window'], report: ['impression', 'reporting'], scoliosis: ['cobb'], spine: ['cobb'], endplate: ['cobb'], curve: ['cobb'] };
@@ -2526,6 +2621,40 @@
 [data-prv-panel] .prv-ft .prv-danger{border-color:#ff453a;color:#ff6961}
 [data-prv-panel] .prv-ft .prv-danger.prv-arm{background:#ff453a;color:#fff}
 [data-prv-panel] .prv-note{color:#98989d;font-size:11px;margin:8px 0 0}
+[data-prv-panel] .prv-hp{grid-column:1 / -1;display:flex;flex-direction:column;gap:6px;margin-top:4px}
+[data-prv-panel] .prv-hpr{display:flex;align-items:center;gap:8px;background:#232325;border:1px solid #3a3a3c;border-radius:8px;padding:6px 8px;cursor:pointer}
+[data-prv-panel] .prv-hpr.prv-on{border-color:#0a84ff;background:#13263d}
+[data-prv-panel] .prv-hpr .prv-hpn{flex:1;min-width:0}
+[data-prv-panel] .prv-hpr .prv-hpn span{display:block;color:#8e8e93;font-size:11px}
+[data-prv-panel] .prv-hpmini{flex:none;display:grid;gap:2px;width:40px;height:24px}
+[data-prv-panel] .prv-hpmini i{background:#5a5a5e;border-radius:1px}
+[data-prv-panel] .prv-hpmini.prv-off{display:flex;align-items:center;justify-content:center;color:#8e8e93;font-size:10px;font-style:normal}
+[data-prv-panel] .prv-hpb{border:0;background:#2c2c2e;border-radius:5px;padding:2px 6px;cursor:pointer;color:#d1d1d6;font-size:11px}
+[data-prv-panel] .prv-hpb:hover{background:#3a3a3c}
+[data-prv-panel] .prv-hpb[disabled]{opacity:.3;cursor:default}
+[data-prv-panel] .prv-hpbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+[data-prv-panel] .prv-hpbar .prv-btn{min-width:0}
+[data-prv-panel] .prv-hpnow{color:#8e8e93;font-size:12px}
+[data-prv-panel] .prv-hpnow b{color:#f2f2f7;font-weight:600}
+[data-prv-panel] .prv-hped{background:#232325;border:1px solid #3a3a3c;border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;margin-top:2px}
+[data-prv-panel] .prv-hpl{color:#64b5ff;font-size:11px;font-weight:600;letter-spacing:.03em;margin-top:4px}
+[data-prv-panel] .prv-hped input[type=text]{width:100%;background:#1c1c1e;border:1px solid #48484a;border-radius:6px;padding:4px 8px}
+[data-prv-panel] .prv-hpchips{display:flex;flex-wrap:wrap;gap:4px}
+[data-prv-panel] .prv-hplay{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+[data-prv-panel] .prv-hpgrid{display:grid;grid-template-columns:repeat(4,18px);gap:3px;flex:none}
+[data-prv-panel] .prv-hpgrid i{width:18px;height:18px;border:1px solid #5a5a5e;border-radius:3px;cursor:pointer}
+[data-prv-panel] .prv-hpgrid i.prv-on{background:#0a84ff;border-color:#0a84ff}
+[data-prv-panel] .prv-hpgrid i.prv-hov{background:#0a84ff66}
+[data-prv-panel] .prv-hplayt{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#d1d1d6}
+[data-prv-panel] .prv-hpmon{color:#ffb340;font-size:11px}
+[data-prv-panel] .prv-hppanes{display:grid;gap:5px}
+[data-prv-panel] .prv-hppane{background:#111;border:2px solid #3b6ea8;border-radius:6px;padding:4px 5px;display:flex;flex-direction:column;gap:3px;min-height:58px;justify-content:space-between}
+[data-prv-panel] .prv-hppane.prv-hpdiv{box-shadow:4px 0 0 -1px #1c1c1e,5px 0 0 0 #ffb340}
+[data-prv-panel] .prv-hppane span{color:#8e8e93;font-size:10px}
+[data-prv-panel] .prv-hppane select{max-width:none;width:100%;font-size:11px;padding:2px}
+[data-prv-panel] .prv-hppane input[type=text]{font-size:11px;padding:2px 5px}
+[data-prv-panel] .prv-hpfill{display:flex;align-items:center;justify-content:space-between;gap:8px}
+[data-prv-panel] .prv-hpfill span{display:block;color:#8e8e93;font-size:11px}
 [data-prv-panel]{container-type:size}
 [data-prv-panel] .prv-bar{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,.08)}
 [data-prv-panel] .prv-q{flex:1;height:30px;padding:4px 10px 4px 28px;border-radius:8px;border:1px solid #48484a;background:#2c2c2e url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Ccircle cx='6' cy='6' r='4.5' fill='none' stroke='%238e8e93' stroke-width='1.6'/%3E%3Cpath d='M9.5 9.5l3 3' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 9px 50%;color:#f2f2f7;outline:none}
@@ -2787,6 +2916,14 @@
           row.appendChild(lab); row.appendChild(rs); row.appendChild(box);
           draw(); mark(); body.appendChild(row);
           continue;
+        } else if (it.type === 'hprules') {   // v3.92 hanging protocol manager
+          row.style.gridTemplateColumns = 'minmax(0,1fr) 18px';
+          const box = mk('div', 'prv-hp');
+          row.appendChild(lab); row.appendChild(rs); row.appendChild(box);
+          hpEditor(box, mk, (rules) => { itemSet(it, rules); mark(); });
+          rs.onclick = () => { itemSet(it, null); hpSel = 0; drawBody(); refreshMarks(); };
+          mark(); body.appendChild(row);
+          continue;
         } else if (it.type === 'tools') {
           row.style.gridTemplateColumns = '1fr 18px';
           const box = mk('div', 'prv-tools');
@@ -2855,6 +2992,160 @@
     mountUi(el);
     if (panelScrollKeep != null) { const st = panelScrollKeep; panelScrollKeep = null; try { body.scrollTop = st; } catch (e) {} }   // v3.87.0: redrawn in place
   }
+  // v3.92: the Hanging protocols editor (rule list, then the picked rule's details).
+  let hpSel = 0;
+  function hpNow() {
+    // What the open study is, and which rule fits it (for "This study" in the editor).
+    try {
+      const st = openCurrentStudy(); if (!st) return null;
+      const sets = openSetsOf(st); const mods = openModsOf(st, sets);
+      if (!mods.size && !sets.length) return null;
+      return { mods, text: hpStudyText(st, sets), desc: String(openDsAttr(st, 'studyDescription') || openDsAttr(st, 'StudyDescription') || '') };
+    } catch (e) { return null; }
+  }
+  function hpEditor(box, mk, commit) {
+    let rules = hpRules();
+    if (hpSel >= rules.length) hpSel = 0;
+    const save = (redraw) => { commit(rules.map(({ fb, ...r }) => r)); if (redraw !== false) draw(); };
+    const layName = (k) => { if (k === 'off') return 'OnePacs\u2019s layout'; if (k === 'split') return 'Split'; const L = hpLay(k); return L.rows + ' \u00d7 ' + L.cols; };
+    const mini = (k) => {
+      const L = hpLay(k);
+      if (!L) return mk('i', 'prv-hpmini prv-off', 'auto');
+      const m = mk('div', 'prv-hpmini');
+      m.style.gridTemplateColumns = 'repeat(' + L.cols + ',1fr)';
+      if (L.split) { m.style.gridTemplateColumns = '1fr 1fr 1fr'; m.style.gridTemplateRows = '1fr 1fr'; for (let j = 0; j < 3; j++) { const c = mk('i'); if (j) c.style.gridRow = '1 / span 2'; else c.style.gridRow = '1 / span 2'; m.appendChild(c); } m.firstChild.style.gridRow = '1'; m.appendChild(mk('i')); m.lastChild.style.gridColumn = '1'; return m; }
+      for (let j = 0; j < L.rows * L.cols; j++) m.appendChild(mk('i'));
+      return m;
+    };
+    function draw() {
+      box.textContent = '';
+      // --- the rule list
+      rules.forEach((r, i) => {
+        const row = mk('div', 'prv-hpr' + (i === hpSel ? ' prv-on' : ''));
+        const nm = mk('div', 'prv-hpn');
+        nm.appendChild(document.createTextNode(r.name));
+        const ws = hpWords(r.words);
+        nm.appendChild(mk('span', '', r.fb ? 'Every study no rule above fits \u00b7 ' + layName(r.lay) : ((r.mods.length ? r.mods.join(', ') : 'Any modality') + (ws.length ? ' \u00b7 words: ' + ws.join(', ') : '') + ' \u00b7 ' + layName(r.lay))));
+        row.appendChild(mk('span', '', r.fb ? '\ud83d\udd12' : (i + 1) + '.'));
+        row.appendChild(nm); row.appendChild(mini(r.lay));
+        if (!r.fb) {
+          const up = mk('button', 'prv-hpb', '\u25b2'); up.type = 'button'; up.title = 'Move up (checked earlier)'; up.disabled = i === 0;
+          const dn = mk('button', 'prv-hpb', '\u25bc'); dn.type = 'button'; dn.title = 'Move down'; dn.disabled = i >= rules.length - 2;
+          const del = mk('button', 'prv-hpb', '\u2715'); del.type = 'button'; del.title = 'Delete this rule';
+          up.onclick = (e) => { e.stopPropagation(); [rules[i - 1], rules[i]] = [rules[i], rules[i - 1]]; hpSel = i - 1; save(); };
+          dn.onclick = (e) => { e.stopPropagation(); [rules[i + 1], rules[i]] = [rules[i], rules[i + 1]]; hpSel = i + 1; save(); };
+          del.onclick = (e) => { e.stopPropagation(); rules.splice(i, 1); hpSel = Math.max(0, Math.min(hpSel, rules.length - 1)); save(); };
+          row.appendChild(up); row.appendChild(dn); row.appendChild(del);
+        }
+        row.onclick = () => { hpSel = i; draw(); };
+        box.appendChild(row);
+      });
+      const bar = mk('div', 'prv-hpbar');
+      const add = mk('button', 'prv-btn', '+ New rule'); add.type = 'button'; add.title = 'A new rule above \u201cEverything else\u201d';
+      add.onclick = () => { const now = hpNow(); const mods = now ? [...now.mods].filter((m) => HP_MODS.includes(m)).slice(0, 2) : []; rules.splice(rules.length - 1, 0, hpNormRule({ name: mods.length ? mods.join(' and ') + ' (new)' : 'New rule', mods: mods.length ? mods : ['CT'], lay: '2x2' }, false)); hpSel = rules.length - 2; save(); };
+      const dup = mk('button', 'prv-btn', 'Copy this rule'); dup.type = 'button';
+      dup.onclick = () => { const r = rules[hpSel]; const c = hpNormRule(Object.assign({}, r, { name: r.name + ' (copy)', mods: r.fb ? [] : r.mods }), false); rules.splice(Math.min(hpSel, rules.length - 1), 0, c); save(); };
+      bar.appendChild(add); bar.appendChild(dup);
+      box.appendChild(bar);
+      // --- this study
+      const now = hpNow();
+      const nowEl = mk('div', 'prv-hpnow');
+      if (now) {
+        const r = hpMatch(now.mods, now.text, rules);
+        nowEl.appendChild(document.createTextNode('This study (' + [...now.mods].join('/') + (now.desc ? ' \u00b7 ' + now.desc : '') + ') fits '));
+        nowEl.appendChild(mk('b', '', r.name)); nowEl.appendChild(document.createTextNode('. '));
+        const ap = mk('button', 'prv-btn', 'Apply to this study now'); ap.type = 'button'; ap.style.marginLeft = '4px';
+        ap.onclick = () => { openSince = Date.now(); openApply('by hand').then((x) => toast(x, 4000)); };
+        nowEl.appendChild(ap);
+      } else nowEl.textContent = 'Open a study to see which rule fits it.';
+      box.appendChild(nowEl);
+      // --- the picked rule
+      const r = rules[hpSel];
+      const ed = mk('div', 'prv-hped');
+      const lbl = (t) => ed.appendChild(mk('div', 'prv-hpl', t));
+      lbl('RULE NAME');
+      const nm = mk('input'); nm.type = 'text'; nm.value = r.name; nm.maxLength = 60;
+      nm.onchange = () => { r.name = nm.value.trim() || (r.fb ? 'Everything else' : 'Rule'); save(); };
+      ed.appendChild(nm);
+      if (!r.fb) {
+        lbl('FITS STUDIES WITH');
+        const chips = mk('div', 'prv-hpchips');
+        const allMods = [...new Set(HP_MODS.concat(r.mods))];
+        for (const m of allMods) {
+          const c = mk('button', 'prv-chip' + (r.mods.includes(m) ? ' prv-on' : ''), m); c.type = 'button';
+          c.onclick = () => { r.mods = r.mods.includes(m) ? r.mods.filter((x) => x !== m) : r.mods.concat(m); save(); };
+          chips.appendChild(c);
+        }
+        ed.appendChild(chips);
+        const wd = mk('input'); wd.type = 'text'; wd.value = r.words; wd.maxLength = 200;
+        wd.placeholder = 'Body part or study description words, with commas (optional): brain, spine, chest';
+        wd.onchange = () => { r.words = wd.value; save(); };
+        ed.appendChild(wd);
+        ed.appendChild(mk('div', 'prv-hpnow', (r.mods.length ? 'Any of ' + r.mods.join(', ') : 'Any modality') + (hpWords(r.words).length ? ', and the description or body part has ' + hpWords(r.words).join(' or ') : '') + '.'));
+      } else ed.appendChild(mk('div', 'prv-hpnow', 'This rule is always last and fits every study the rules above don\u2019t.'));
+      // layout
+      lbl('LAYOUT');
+      const lay = mk('div', 'prv-hplay');
+      const grid = mk('div', 'prv-hpgrid');
+      const L = hpLay(r.lay);
+      for (let y = 1; y <= 4; y++) for (let x = 1; x <= 4; x++) {
+        const c = mk('i', L && !L.split && y <= L.rows && x <= L.cols ? 'prv-on' : '');
+        c.title = y + ' row' + (y > 1 ? 's' : '') + ' \u00d7 ' + x + ' across';
+        c.onmouseenter = () => { for (const o of grid.children) o.classList.toggle('prv-hov', +o.dataset.y <= y && +o.dataset.x <= x); };
+        c.dataset.y = y; c.dataset.x = x;
+        c.onclick = () => { r.lay = y + 'x' + x; save(); };
+        grid.appendChild(c);
+      }
+      grid.onmouseleave = () => { for (const o of grid.children) o.classList.remove('prv-hov'); };
+      lay.appendChild(grid);
+      const lt = mk('div', 'prv-hplayt');
+      lt.appendChild(mk('div', '', L ? (L.split ? 'Split: left column stacked, right half as two tall columns' : L.rows + ' row' + (L.rows > 1 ? 's' : '') + ' \u00d7 ' + L.cols + ' across (' + (L.rows * L.cols) + ' pane' + (L.rows * L.cols > 1 ? 's' : '') + ')') : 'OnePacs picks the layout and its own series.'));
+      if (L && !L.split && L.cols >= 4 && L.cols % 2 === 0) lt.appendChild(mk('div', 'prv-hpmon', 'Viewer across two monitors: each gets ' + L.rows + ' \u00d7 ' + (L.cols / 2) + '.'));
+      const chipRow = mk('div', 'prv-hpchips');
+      const sp = mk('button', 'prv-chip' + (r.lay === 'split' ? ' prv-on' : ''), 'Split'); sp.type = 'button'; sp.onclick = () => { r.lay = 'split'; save(); };
+      const off = mk('button', 'prv-chip' + (r.lay === 'off' ? ' prv-on' : ''), 'Leave OnePacs\u2019s layout'); off.type = 'button'; off.onclick = () => { r.lay = 'off'; save(); };
+      chipRow.appendChild(sp); chipRow.appendChild(off); lt.appendChild(chipRow);
+      lay.appendChild(lt);
+      ed.appendChild(lay);
+      // panes
+      if (L) {
+        lbl('WHAT GOES IN EACH PANE');
+        const n = L.rows * L.cols;
+        const pg = mk('div', 'prv-hppanes');
+        if (L.split) { pg.style.gridTemplateColumns = 'repeat(3,minmax(0,1fr))'; }
+        else pg.style.gridTemplateColumns = 'repeat(' + L.cols + ',minmax(0,1fr))';
+        const half = !L.split && L.cols >= 4 && L.cols % 2 === 0 ? L.cols / 2 : 0;
+        for (let i = 0; i < n; i++) {
+          const cell = mk('div', 'prv-hppane' + (half && i % L.cols === half - 1 ? ' prv-hpdiv' : ''));
+          if (L.split) { if (i === 0) cell.style.gridColumn = '1'; else if (i === 2) { cell.style.gridColumn = '1'; cell.style.gridRow = '2'; } else { cell.style.gridColumn = i === 1 ? '2' : '3'; cell.style.gridRow = '1 / span 2'; } }
+          cell.appendChild(mk('span', '', 'Pane ' + (i + 1)));
+          const cur = r.panes[i] || 'auto';
+          const s = mk('select');
+          for (const [k, t] of HP_PICKS) { const o = mk('option', '', t); o.value = k; s.appendChild(o); }
+          s.value = /^name:/.test(cur) ? 'name' : cur;
+          s.onchange = () => { while (r.panes.length < n) r.panes.push('auto'); r.panes[i] = s.value === 'name' ? 'name:' : s.value; save(); };
+          cell.appendChild(s);
+          if (/^name:/.test(cur)) {
+            const w = mk('input'); w.type = 'text'; w.value = cur.slice(5); w.placeholder = 'e.g. FLAIR, DWI'; w.title = 'The first series whose name has any of these words (commas between words)';
+            w.onchange = () => { while (r.panes.length < n) r.panes.push('auto'); r.panes[i] = 'name:' + w.value.trim(); save(false); };
+            cell.appendChild(w);
+          }
+          pg.appendChild(cell);
+        }
+        ed.appendChild(pg);
+        if (r.panes.length > n && r.panes.slice(n).some((p) => p !== 'auto')) ed.appendChild(mk('div', 'prv-hpnow', 'Picks for panes ' + (n + 1) + '\u2013' + r.panes.length + ' are kept in case you make the layout bigger again.'));
+        const fl = mk('div', 'prv-hpfill');
+        const ft = mk('div', '', 'If the series for a pane isn\u2019t in the study, use the next unused series');
+        ft.appendChild(mk('span', '', 'Off: leave that pane empty. Series go in the series window\u2019s order (Align views and your drag order).'));
+        const sw = mk('button', 'prv-sw' + (r.fill ? ' prv-on' : '')); sw.type = 'button';
+        sw.onclick = () => { r.fill = !r.fill; save(); };
+        fl.appendChild(ft); fl.appendChild(sw);
+        ed.appendChild(fl);
+      }
+      box.appendChild(ed);
+    }
+    draw();
+  }
   function fmt(it, v) {
     if (it.type === 'bool') return v === false || v == null ? 'off' : 'on';
     if (it.type === 'key') return keyName(v);
@@ -2862,6 +3153,7 @@
     if (it.type === 'select') { const opts = typeof it.opts === 'function' ? it.opts() : it.opts; const o = opts.find(([x]) => sameVal(x, v)); return o ? o[1] : String(v); }
     if (it.type === 'tools') return (v || []).length + ' tools';
     if (it.type === 'presets') return (v || []).map((p) => p.n).join(', ') || 'none';
+    if (it.type === 'hprules') return Array.isArray(v) && v.length ? v.length + ' rules' : 'CT/MR/PET/NM and everything else, from the old layout settings';
     return String(v);
   }
   // Re-apply everything the open viewer shows (after import or reset).
@@ -4804,7 +5096,9 @@ header{position:relative;display:flex;flex-direction:column;gap:10px;padding:10p
 .lpg div.on{background:var(--blue)}
 .lps{text-align:center;color:var(--sub);font-size:12px;margin:8px 0 10px;font-variant-numeric:tabular-nums}
 .lpc{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;cursor:pointer;background:rgba(255,255,255,.05);font-size:12px}
-.lpc:hover{background:rgba(255,255,255,.1)}.lpc.cur{box-shadow:inset 0 0 0 1.5px var(--blue)}
+.lpc:hover,.lpc.hl{background:rgba(255,255,255,.1)}.lpc.cur{box-shadow:inset 0 0 0 1.5px var(--blue)}
+.lpd{margin-top:8px;text-align:center;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:600;color:#fff;background:var(--blue)}
+.lpd:hover{filter:brightness(1.12)}.lpd.same{background:rgba(255,255,255,.06);color:var(--sub);cursor:default;font-weight:400}
 .lpc .ico{position:relative;width:30px;height:22px;flex:none}
 .lpc .ico i{position:absolute;background:var(--blue);border-radius:2px}
 .lpc .ico i:nth-child(1){left:0;top:0;width:14px;height:10px}.lpc .ico i:nth-child(2){left:0;top:12px;width:14px;height:10px}
@@ -4830,6 +5124,7 @@ header{position:relative;display:flex;flex-direction:column;gap:10px;padding:10p
 #qlay .g i{background:currentColor;border-radius:2px;opacity:.9}
 #qlay .g1{grid-template-columns:1fr 1fr;height:20px;margin:3px 0}
 #qlay .g4{grid-template-columns:1fr 1fr}
+#qlay .g8{grid-template-columns:repeat(4,1fr);gap:1.5px;height:16px;margin:5px 0}
 #qlay kbd{margin-left:auto;font:600 11px/1 inherit;font-family:inherit;color:var(--sub);border:1px solid rgba(255,255,255,.18);border-radius:4px;padding:3px 5px}
 #grip{position:absolute;left:0;right:0;bottom:-5px;height:12px;cursor:ns-resize;z-index:6;display:flex;align-items:center;justify-content:center}
 #grip::after{content:"";width:44px;height:5px;border-radius:3px;background:rgba(255,255,255,.22);transition:background .15s,width .15s}
@@ -4986,7 +5281,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       doc.head.appendChild(s);
     } catch (e) {}
     doc.body.innerHTML =
-      '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay"><button data-g="1" title="1 x 2 layout (two side by side)"><span class="g g1"><i></i><i></i></span>1×2<kbd></kbd></button><button data-g="2" title="2 x 2 layout"><span class="g g4"><i></i><i></i><i></i><i></i></span>2×2<kbd></kbd></button></div><div id="map"></div><div id="qlayR"><button data-g="c" title="Custom layout: left column stacked, right half split into two tall columns"><span class="g"><i></i><i></i><i></i><i></i></span>Split<kbd></kbd></button></div></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
+      '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay"><button data-g="1" title="1 x 2 layout (two side by side)"><span class="g g1"><i></i><i></i></span>1×2<kbd></kbd></button><button data-g="2" title="2 x 2 layout"><span class="g g4"><i></i><i></i><i></i><i></i></span>2×2<kbd></kbd></button><button data-g="8" title="4 x 2 layout: 4 across, 2 rows (a 2 x 2 on each of two monitors)"><span class="g g8"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>4×2<kbd></kbd></button></div><div id="map"></div><div id="qlayR"><button data-g="c" title="Custom layout: left column stacked, right half split into two tall columns"><span class="g"><i></i><i></i><i></i><i></i></span>Split<kbd></kbd></button></div></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
       '<main><aside><div class="ah"><span>Studies</span><button id="rbtn" title="Show only priors of the same body region as the current study"><span class="sw"></span>Relevant only</button></div><div id="list"></div></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
       '<section id="strips"></section></main></div><div id="toast"></div>';
     swSel = null; swExpandedByUs = new Set();
@@ -5051,7 +5346,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     }, true);
     // v3.16: big 1x2 / 2x2 buttons beside the map, and their keys.
     for (const b of doc.querySelectorAll('#qlay button')) {
-      b.addEventListener('click', () => { const g = +b.dataset.g; qlSet(g).then(() => swQlayMark()); });
+      b.addEventListener('click', () => { const g = +b.dataset.g; (g === 8 ? swSetLayout(2, 4, false) : qlSet(g)).then(() => swQlayMark()); });   // v3.92: 4x2 = 4 across, 2 rows
     }
     const cb = doc.querySelector('#qlayR button');
     if (cb) cb.addEventListener('click', () => {
@@ -6522,8 +6817,8 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const n = (() => { try { return swPanes().length; } catch (e) { return 0; } })();
     for (const b of doc.querySelectorAll('#qlay button')) {
       const g = +b.dataset.g;
-      b.classList.toggle('on', n === (g === 1 ? 2 : 4) && !cfg.customLayout);
-      const k = b.querySelector('kbd'); const h = g === 1 ? cfg.layout1Key : cfg.layout4Key;
+      b.classList.toggle('on', n === (g === 1 ? 2 : g === 8 ? 8 : 4) && !cfg.customLayout);
+      const k = b.querySelector('kbd'); const h = g === 1 ? cfg.layout1Key : g === 8 ? null : cfg.layout4Key;
       if (k) { k.textContent = h && h.key ? keyName(h) : ''; k.style.display = h && h.key ? '' : 'none'; }
     }
     const cb = doc.querySelector('#qlayR button');
@@ -6658,21 +6953,39 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (old) { old.remove(); return; }
     const R = 4, C = 4;
     const lp = el(doc, 'div', null); lp.id = 'lp';
-    lp.innerHTML = '<div class="lpt">Layout</div><div class="lpg"></div><div class="lps">1 × 1</div><div class="lpc"><div class="ico"><i></i><i></i><i></i><i></i></div><span>Stacked left · split right</span></div>';
+    lp.innerHTML = '<div class="lpt">Layout</div><div class="lpg"></div><div class="lps">1 × 1</div><div class="lpc"><div class="ico"><i></i><i></i><i></i><i></i></div><span>Stacked left · split right</span></div><div class="lpd" title="New studies of this modality open in the highlighted layout (⚙ › Hanging protocols)"></div>';
     const g = lp.querySelector('.lpg'), s = lp.querySelector('.lps');
+    // v3.92: "Set CT default": the highlighted layout (it stays highlighted when the mouse leaves) becomes the layout new studies of this modality open in.
+    const dflt = lp.querySelector('.lpd');
+    let sel = null;
+    let mod = '';
+    try { const now = hpNow(); mod = now ? hpMainMod(now.mods) : ''; if (!mod) { const c = (swStudies() || []).find((x) => x.current); if (c) mod = hpMainMod(String(c.mod || '').split(/[^A-Z]+/)); } } catch (e) {}
+    const selKey = () => (!sel ? '' : sel.split ? 'split' : sel.r + 'x' + sel.c);
+    const dfltDraw = () => {
+      if (!mod) { dflt.style.display = 'none'; return; }
+      let now = '';
+      try { const r = hpMatch(new Set([mod]), '', hpRules()); now = r.lay === 'off' ? '' : r.lay; } catch (e) {}
+      const k = selKey();
+      dflt.classList.toggle('same', !!k && k === now);
+      dflt.textContent = !k ? '' : k === now ? '\u2713 ' + mod + ' default' : 'Set ' + mod + ' default';
+      dflt.style.display = k ? '' : 'none';
+    };
+    dflt.addEventListener('click', () => { const k = selKey(); if (!k || dflt.classList.contains('same')) return; const msg = hpSetDefault(mod, k); if (msg) swToast(msg); dfltDraw(); });
     const panes = swPanes().length;
     for (let r = 1; r <= R; r++) for (let c = 1; c <= C; c++) {
       const cell = el(doc, 'div', null); cell.dataset.r = r; cell.dataset.c = c; g.appendChild(cell);
     }
-    const mark = (r, c) => { for (const x of g.children) x.classList.toggle('on', +x.dataset.r <= r && +x.dataset.c <= c); s.textContent = r + ' × ' + c; };
+    const mark = (r, c) => { for (const x of g.children) x.classList.toggle('on', +x.dataset.r <= r && +x.dataset.c <= c); s.textContent = r + ' × ' + c; sel = { r, c }; lp.querySelector('.lpc').classList.remove('hl'); dfltDraw(); };
     g.addEventListener('mouseover', (e) => { const x = e.target.closest('[data-r]'); if (x) mark(+x.dataset.r, +x.dataset.c); });
     g.addEventListener('click', (e) => { const x = e.target.closest('[data-r]'); if (!x) return; lp.remove(); swSetLayout(+x.dataset.r, +x.dataset.c, false); });
     lp.querySelector('.lpc').addEventListener('click', () => { lp.remove(); swSetLayout(2, 2, true); });
+    lp.querySelector('.lpc').addEventListener('mouseenter', () => { for (const x of g.children) x.classList.remove('on'); s.textContent = 'Split'; sel = { split: true }; lp.querySelector('.lpc').classList.add('hl'); dfltDraw(); });
     lp.querySelector('.lpc').classList.toggle('cur', !!cfg.customLayout && panes === 4);
     // Show the current layout.
     const rs = swPanes().map((p) => p.getBoundingClientRect());
     const rows = new Set(rs.map((r) => Math.round(r.top / 8))).size, cols = new Set(rs.map((r) => Math.round(r.left / 8))).size;
-    if (rs.length && rows * cols === rs.length) mark(rows, cols);
+    if (cfg.customLayout && panes === 4) { s.textContent = 'Split'; sel = { split: true }; dfltDraw(); }
+    else if (rs.length && rows * cols === rs.length) mark(rows, cols);
     doc.body.appendChild(lp);
     const a = anchor.getBoundingClientRect();
     lp.style.left = Math.max(8, Math.min(doc.documentElement.clientWidth - lp.offsetWidth - 8, a.left)) + 'px';
@@ -10266,20 +10579,42 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     return out;
   }
   // The current study's image series in the series window's order when its row is listed there.
-  function openOrdered(sets) {
+  function openOrdered(sets, seen) {
     const real = sets.filter((ds) => !openIsPaperwork(ds));
     try {
       const cur = (swStudies() || []).find((s) => s.current);
       if (cur && cur.series.length) {
         const idsOf = (ds) => [openDsAttr(ds, 'displaySetInstanceUid'), openDsAttr(ds, 'displaySetInstanceUID'), openDsAttr(ds, 'seriesInstanceUid'), openDsAttr(ds, 'seriesInstanceUID'), ds.uid].filter(Boolean).map(String);
-        const order = swOrdered(cur).map((x) => entryIds(x));
-        const pos = (ds) => { const ids = idsOf(ds); const i = order.findIndex((o) => o.some((v) => ids.includes(v))); return i < 0 ? 999 : i; };
+        const ents = swOrdered(cur);
+        const order = ents.map((x) => entryIds(x));
+        const pos = (ds) => { const ids = idsOf(ds); const i = order.findIndex((o) => o.some((v) => ids.includes(v))); if (seen && i >= 0) seen.set(ds, { x: ents[i], mod: cur.mod }); return i < 0 ? 999 : i; };
         return real.map((ds, k) => [ds, k]).sort((a, b) => pos(a[0]) - pos(b[0]) || a[1] - b[1]).map((a) => a[0]);
       }
     } catch (e) {}
     // Series window not listing the current study: keep OnePacs's order, but scouts go last.
     const scout = (ds) => (SW_SCOUT_RE.test(String(openDsAttr(ds, 'seriesDescription') || '')) ? 1 : 0);
     return real.map((ds, k) => [ds, k]).sort((a, b) => scout(a[0]) - scout(b[0]) || a[1] - b[1]).map((a) => a[0]);
+  }
+  // v3.92: the group of an OHIF display set (axial, sagittal…). The series window's own
+  // reading (tags + name) when the series is listed there, else from the name.
+  function hpGroupOf(ds, mods, seen) {
+    const hit = seen && seen.get(ds);
+    if (hit) { try { const g = swGroupInfo(hit.x, hit.mod || [...mods].join('/')).g; if (g) return g; } catch (e) {} }
+    const desc = String(openDsAttr(ds, 'seriesDescription') || openDsAttr(ds, 'SeriesDescription') || '');
+    const mod = String(openDsAttr(ds, 'modality') || openDsAttr(ds, 'Modality') || '').toUpperCase() || [...mods].find((m) => /^(CT|MR|PT|NM)$/.test(m)) || '';
+    if (SW_SCOUT_RE.test(desc) || viewOf(desc) === 'SCOUT') return 'SCOUT';
+    if (SW_MIP_RE.test(desc)) return 'MISC';
+    if ((!mod || mod === 'CT') && SW_LUNG_RE.test(desc) && !/(^|[^A-Z])(BONE|BONES|OSSEOUS)([^A-Z]|$)/i.test(desc)) return 'LUNG';
+    const pn = swPlaneName(desc); if (pn) return pn;
+    if (mod === 'CT' && !SW_GENERIC_RE.test(desc)) return 'AX';
+    return 'MISC';
+  }
+  // The study's description and body part, for rule words.
+  function hpStudyText(st, sets) {
+    const bits = [openDsAttr(st, 'studyDescription'), openDsAttr(st, 'StudyDescription'), openDsAttr(st, 'bodyPartExamined'), openDsAttr(st, 'BodyPartExamined')];
+    for (const ds of (sets || []).slice(0, 40)) bits.push(openDsAttr(ds, 'bodyPartExamined'), openDsAttr(ds, 'BodyPartExamined'));
+    try { const c = (swStudies() || []).find((s) => s.current); if (c) bits.push(c.desc); } catch (e) {}
+    return bits.filter((b) => b && typeof b !== 'object').map(String).join(' | ').toLowerCase();
   }
   function openLayoutFor(mods) {
     const big = [...mods].some((m) => OPEN_BIG_MODS.test(m));
@@ -10305,21 +10640,27 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (openUserAt > openSince) { openWhy = 'skipped: the radiologist was already working'; return openWhy; }
     const sets = openSetsOf(st);
     const mods = openModsOf(st, sets);
-    const lay = openLayoutFor(mods);
-    const L = OPEN_LAYOUTS[lay.key];
-    if (L) await swSetLayout(L[0], L[1], L[2], false);
+    const rule = hpMatch(mods, hpStudyText(st, sets));   // v3.92: hanging protocol rules
+    const L = rule.lay === 'off' ? null : hpLay(rule.lay);
+    if (L) await swSetLayout(L.rows, L.cols, L.split, false);
     if (openUserAt > openSince) { openWhy = 'stopped after the layout: the radiologist started working'; return openWhy; }
     const O = pkg('OHIF'); const lm = O && O.viewerbase && O.viewerbase.layoutManager;
-    const list = openOrdered(sets);
+    const seen = new Map();
+    const list = openOrdered(sets, seen);
     const panes = swPanes();
-    if (!lm || typeof lm.rerenderViewportWithNewDisplaySet !== 'function') { openWhy = 'layout ' + (lay.key) + ' set; OnePacs’s pane loader was not found, panes left as hung'; log('open: ' + openWhy); return openWhy; }
+    const grp = new Map();
+    const groupOf = (d) => { if (!grp.has(d)) grp.set(d, hpGroupOf(d, mods, seen)); return grp.get(d); };
+    const plan = hpAssign(rule, list, panes.length, groupOf, (d) => openDsAttr(d, 'seriesDescription') || openDsAttr(d, 'SeriesDescription'));
+    if (!lm || typeof lm.rerenderViewportWithNewDisplaySet !== 'function') { openWhy = 'rule \u201c' + rule.name + '\u201d: layout ' + rule.lay + ' set; OnePacs’s pane loader was not found, panes left as hung'; log('open: ' + openWhy); return openWhy; }
     const curUid = String(st.studyInstanceUid || '');
     let loaded = 0, cleared = 0;
     for (let i = 0; i < panes.length; i++) {
       if (openUserAt > openSince) break;
-      const ds = list[i];
+      const ds = plan[i];
       const vd = lm.viewportData && lm.viewportData[i];
-      if (ds) {
+      if (ds === null) {   // v3.92: the rule leaves this pane empty
+        if (vd && vd.displaySetInstanceUid && openClearPane(lm, i)) cleared++;
+      } else if (ds) {
         const want = String(openDsAttr(ds, 'displaySetInstanceUid') || '');
         if (vd && want && String(vd.displaySetInstanceUid) === want) { loaded++; continue; }
         try { lm.rerenderViewportWithNewDisplaySet(i, ds); loaded++; } catch (e) { log('open: pane ' + (i + 1) + ': ' + e.message); }
@@ -10332,7 +10673,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     }
     try { swCurMemo.t = 0; } catch (e) {}
     setTimeout(() => { try { refreshPanes(); swMapRender(true); } catch (e) {} }, 400);
-    openWhy = (why || 'open') + ': ' + [...mods].join('/') + ' -> ' + (L ? lay.key : 'layout left alone') + ', ' + loaded + ' pane(s) current' + (cleared ? ', ' + cleared + ' emptied' : '') + ', ' + list.length + ' image series (' + (sets.length - list.length) + ' paperwork skipped), ' + (Date.now() - t0) + ' ms';
+    openWhy = (why || 'open') + ': ' + [...mods].join('/') + ' -> rule \u201c' + rule.name + '\u201d, ' + (L ? rule.lay : 'layout left alone') + ', ' + loaded + ' pane(s) current' + (cleared ? ', ' + cleared + ' emptied' : '') + ', ' + list.length + ' image series (' + (sets.length - list.length) + ' paperwork skipped), ' + (Date.now() - t0) + ' ms';
     log('open: ' + openWhy);
     return openWhy;
   }
