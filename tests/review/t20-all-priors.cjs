@@ -21,20 +21,24 @@ const prelude = (opened, opt) => `
   const SERVER = ${JSON.stringify(SERVER)};
   const OPENED = ${JSON.stringify(opened)};
   const mk = (uid) => { const s = SERVER[uid]; return { studyInstanceUid: uid, studyDescription: s.desc, patientName: 'MOCK^PATIENT', patientId: s.pid, studyDate: s.d, studyTime: '101500', modalities: [s.mod], priorFor: null,
-    seriesList: [{ seriesInstanceUid: uid + '.1', seriesDescription: 'S1', seriesNumber: '1', modality: s.mod, instances: [{ sopInstanceUid: uid + '.1.1', urls: { 0: '/wadop?studyUID=' + uid, 1: 'websocket:x' } }] }] }; };
+    seriesList: [{ seriesInstanceUid: uid + '.1', seriesDescription: 'AXIAL 5MM', seriesNumber: '1', modality: s.mod, instances: [{ sopInstanceUid: uid + '.1.1', urls: { 0: '/wadop?studyUID=' + uid, 1: 'websocket:x' } }] }] }; };
   localStorage.setItem('OPWEBV-studyMetadataRequests', JSON.stringify([
     { requestId: 'older-request', studyMetadataRequest: { userIdentity: { userId: 'u', token: 'old' }, studyUids: ['9.9.9.9.9'], includeHistory: true, filterAISeries: true } },
     { requestId: ${JSON.stringify(REQ_ID)}, studyMetadataRequest: { userIdentity: { userId: 'u', token: 'tok' }, studyUids: [OPENED[0]], includeHistory: true, filterAISeries: true } }]));
   const list = [];
   const sb = document.createElement('div'); sb.className = 'studyBrowser'; sb.style.cssText = 'position:absolute;left:0;top:40px;width:200px';
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  const draw = () => { sb.textContent = ''; for (const s of list) { const it = document.createElement('div'); it.className = 'studyBrowserItem'; it.innerHTML = '<div>' + s.studyDescription + '</div><div>' + s.modalities[0] + '</div><div>' + MON[+s.studyDate.slice(4, 6) - 1] + ' ' + (+s.studyDate.slice(6)) + ', ' + s.studyDate.slice(0, 4) + '</div>'; sb.appendChild(it); } };
+  const draw = () => { sb.textContent = ''; for (const s of list) { if (s.__undated) { const it = document.createElement('div'); it.className = 'studyBrowserItem'; it.innerHTML = '<div>' + s.studyDescription + '</div><div>' + s.modalities[0] + '</div><div class="thumbnailEntry"><canvas width="40" height="40"></canvas><div>AP</div></div>'; sb.appendChild(it); continue; } const it = document.createElement('div'); it.className = 'studyBrowserItem'; it.innerHTML = '<div>' + s.studyDescription + '</div><div>' + s.modalities[0] + '</div><div>' + MON[+s.studyDate.slice(4, 6) - 1] + ' ' + (+s.studyDate.slice(6)) + ', ' + s.studyDate.slice(0, 4) + '</div>'; sb.appendChild(it); } };
   document.addEventListener('DOMContentLoaded', () => { document.body.appendChild(sb); draw(); });
   class StudyMetadata { constructor(s, id) { this.s = s; this.id = id; } setDisplaySets(d) { this.ds = d; } }
   window.__inserted = []; window.__calls = [];
-  window.OHIF = { metadata: { StudyMetadata }, viewerbase: { sortingManager: { getDisplaySets: (sm) => sm.s.seriesList.map((x) => ({ displaySetInstanceUid: x.seriesInstanceUid + '.ds', seriesDescription: x.seriesDescription })) }, updateMetaDataManager: () => {} },
+  window.OHIF = { metadata: { StudyMetadata }, viewerbase: { sortingManager: { getDisplaySets: (sm) => sm.s.seriesList.map((x) => ({ displaySetInstanceUid: x.seriesInstanceUid + '.ds', seriesInstanceUid: x.seriesInstanceUid, seriesDescription: x.seriesDescription, numImageFrames: 3, images: [0, 1, 2].map((k) => ({ getImageId: () => 'wadouri:' + x.seriesInstanceUid + '/' + k })) })) }, updateMetaDataManager: () => {} },
     viewer: { data: { studyInstanceUids: OPENED.slice() }, StudyMetadataList: { insert: () => {} },
-      Studies: { all: () => list.slice(), findBy: (q) => list.find((s) => s.studyInstanceUid === q.studyInstanceUid), insert: (s) => { list.push(s); window.__inserted.push(s.studyInstanceUid); draw(); } } } };
+      Studies: { all: () => list.slice(), findBy: (q) => list.find((s) => s.studyInstanceUid === q.studyInstanceUid), insert: (s) => { if (${opt && opt.undated ? 'true' : 'false'}) s.__undated = true; list.push(s); window.__inserted.push(s.studyInstanceUid); if (!${opt && opt.noRedraw ? 'true' : 'false'}) draw(); } } } };
+  window.__rer = [];
+  window.OHIF.viewerbase.layoutManager = { viewportData: [], rerenderViewportWithNewDisplaySet: (i, ds) => window.__rer.push([i, ds.seriesDescription]) };
+  window.__thumbLoads = [];
+  window.cornerstone = { loadAndCacheImage: (id) => { window.__thumbLoads.push(id); return Promise.resolve({ columns: 64, rows: 64 }); }, renderToCanvas: (c) => { const x = c.getContext('2d'); x.fillStyle = '#888'; x.fillRect(0, 0, c.width, c.height); }, getEnabledElements: () => [], metaData: { get: () => null } };
   for (const u of OPENED) { const s = mk(u); s.displaySets = []; s.selected = true; list.push(s); }
   window.Meteor = { settings: { public: { OnePacsWADOUrl: '/wadop' } }, call: (name, req, wado, cb) => {
     window.__calls.push({ name, req: JSON.parse(JSON.stringify(req)), wado });
@@ -112,6 +116,29 @@ const hist = (uids) => uids.map((u, i) => ({ id: 'r' + i, cur: i === 0, stamp: '
     R.check('T20b one call for it, nothing added', s3.calls.length === 2 && !s3.inserted.includes(U(7)), [s3.calls.length, s3.inserted]);
     const st = await strips(t.pop);
     R.check('T20b its card says it was not the same patient', st.some((x) => /not the same patient/.test(x.text)), st.map((x) => x.text.slice(0, 80)));
+    await t.ctx.close();
+  }
+
+  console.log('T20g as on the real viewer, OnePacs lists the added study WITHOUT a date: the pop-out shows its series itself and loads them');
+  {
+    const t = await fresh([U(1), U(2)], [U(1), U(2), U(4), U(5)], { undated: true });
+    await sleep(2000);
+    await clickRow(t.pop, 'CT CHEST WO CONTRAST');
+    await sleep(2500);
+    let s = await state(t.vp);
+    R.check('T20g added to the viewer (OnePacs list shows it undated)', s.inserted.length === 1 && s.rows === 3, [s.inserted, s.rows]);
+    const others = await t.pop.evaluate(() => [...document.querySelectorAll('#strips .strip')].filter((n) => !/CT CHEST WO CONTRAST/.test(n.textContent)).map((n) => [...n.querySelectorAll('.th .l')].map((x) => x.textContent)));
+    R.check('T20g its OnePacs thumbnail is NOT given to the dated study above it', others.every((l) => !l.includes('AP')), others);
+    const card = await t.pop.evaluate(() => { const st = [...document.querySelectorAll('#strips .strip')].find((n) => /CT CHEST WO CONTRAST/.test(n.textContent)); return st ? { th: st.querySelectorAll('.th').length, label: (st.querySelector('.th .l') || {}).textContent, text: st.textContent.slice(0, 120) } : null; });
+    R.check('T20g its card shows its series thumbnail', card && card.th === 1 && card.label === 'AXIAL 5MM', card);
+    const tl = await t.vp.evaluate(() => window.__thumbLoads.slice());
+    R.check('T20g one image read for the thumbnail (middle image of the series), none for unclicked priors', tl.length === 1 && /99\.4\.1\/1$/.test(tl[0]), tl);
+    await t.pop.evaluate(() => { const st = [...document.querySelectorAll('#strips .strip')].find((n) => /CT CHEST WO CONTRAST/.test(n.textContent)); const th = st.querySelector('.th'); const r = th.getBoundingClientRect(); const o = { bubbles: true, clientX: r.left + 5, clientY: r.top + 5, pointerId: 1, button: 0, buttons: 1, isPrimary: true }; th.dispatchEvent(new PointerEvent('pointerdown', o)); th.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, o, { buttons: 0 }))); window.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, o, { buttons: 0 }))); });
+    await sleep(1200);
+    const rer = await t.vp.evaluate(() => window.__rer.slice());
+    R.check('T20g clicking the thumbnail loads it into a pane through OHIF', rer.length === 1 && rer[0][1] === 'AXIAL 5MM', rer);
+    s = await state(t.vp);
+    R.check('T20g still only one server call, no page errors', s.calls.length === 1 && s.errors.length === 0, [s.calls.length, s.errors]);
     await t.ctx.close();
   }
 

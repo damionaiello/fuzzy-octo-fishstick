@@ -4787,6 +4787,7 @@
   // (loads into the active pane), then a synthetic drag onto the pane. Each try is
   // checked by watching the pane's image change.
   async function swLoad(entry, idx) {
+    if (entry && entry.__apDs) { try { cmpSoon(); } catch (e) {} return apLoadInto(entry.__apDs, idx); }   // v3.94.0: a study added from Study History
     try { cmpSoon(); } catch (e) {}
     const panes = swPanes();
     const pane = panes[idx];
@@ -5030,9 +5031,57 @@
       const ok = d && !isNaN(d);
       const dateText = ok ? MON3[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear() : '';
       const timeText = ok ? String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : '';
-      out.push({ i: 1000 + out.length, virtual: true, uid: r.uid, item: null, header: null, dEl: null, modEl: null, descEl: null, mod: String(r.mod || '').replace(/\\/g, ' ').trim(), desc: String(r.desc || 'Study'), dateText, timeText, when: ok ? d.getTime() : null, series: [], key: 'sh|' + r.uid });
+      const key = 'sh|' + r.uid;
+      const L = AP.load.get(r.uid);
+      const series = L && L.st === 'loaded' ? apSeriesOf(all.find((x) => apUid(x) === r.uid), key) : [];
+      out.push({ i: 1000 + out.length, virtual: true, uid: r.uid, item: null, header: null, dEl: null, modEl: null, descEl: null, mod: String(r.mod || '').replace(/\\/g, ' ').trim(), desc: String(r.desc || 'Study'), dateText, timeText, when: ok ? d.getTime() : null, series, key });
     }
     return out;
+  }
+  // OnePacs's own list doesn't redraw for a study added later (seen on the real viewer, Dec 18),
+  // so the pop-out shows that study's series itself, from the viewer's own display sets. Each
+  // gets a stand-in "entry" (a detached element carrying the display set) so the usual click,
+  // drag and Page Up/Down paths load it with OHIF's rerenderViewportWithNewDisplaySet, and one
+  // small thumbnail drawn from the series' first image (only for a study he clicked).
+  const AP_SER = new Map();
+  function apSeriesOf(st, skey) {
+    if (!st) return [];
+    if (AP_SER.has(skey)) return AP_SER.get(skey);
+    let sets = []; try { sets = typeof st.getDisplaySets === 'function' ? st.getDisplaySets() : st.displaySets; } catch (e) {}
+    if (!Array.isArray(sets)) sets = [];
+    const out = sets.map((ds, k) => {
+      const g = (n) => { try { return typeof ds.getAttribute === 'function' ? ds.getAttribute(n) : ds[n]; } catch (e) { return ds[n]; } };
+      const entry = document.createElement('div'); entry.__apDs = ds;
+      const thumb = document.createElement('canvas'); thumb.width = 128; thumb.height = 128;
+      const desc = String(g('seriesDescription') || ('Series ' + (g('seriesNumber') || k + 1))).trim();
+      const x = { entry, thumb, desc, count: String(g('seriesNumber') || ''), shown: false, key: skey + '#' + k + '|' + desc };
+      x._ids = [g('displaySetInstanceUid'), g('seriesInstanceUid')].filter(Boolean).map(String);
+      apThumb(ds, thumb);
+      return x;
+    });
+    if (out.length) AP_SER.set(skey, out);
+    return out;
+  }
+  async function apThumb(ds, canvas) {
+    try {
+      const C = cs(); if (!C || typeof C.loadAndCacheImage !== 'function') return;
+      const im0 = ds.images && ds.images[Math.floor((ds.images.length - 1) / 2)];
+      let id = null;
+      try { id = im0 && typeof im0.getImageId === 'function' ? im0.getImageId() : null; } catch (e) {}
+      if (!id) { try { const O = pkg('OHIF'); id = O.viewerbase.getImageId(im0); } catch (e) {} }
+      if (!id && im0 && im0.imageId) id = im0.imageId;
+      if (!id) return;
+      const image = await C.loadAndCacheImage(id);
+      if (typeof C.renderToCanvas === 'function') C.renderToCanvas(canvas, image);
+      else if (typeof image.getCanvas === 'function') { const c = image.getCanvas(); canvas.width = c.width; canvas.height = c.height; canvas.getContext('2d').drawImage(c, 0, 0); }
+      try { swThumbs(); } catch (e) {}
+    } catch (e) { log('all priors: thumbnail: ' + e.message); }
+  }
+  function apLoadInto(ds, idx) {
+    const O = pkg('OHIF'); const lm = O && O.viewerbase && O.viewerbase.layoutManager;
+    if (!lm || typeof lm.rerenderViewportWithNewDisplaySet !== 'function') return false;
+    lm.rerenderViewportWithNewDisplaySet(idx, ds);
+    return 'OHIF';
   }
   // A study clicked before its row came from OnePacs's list keeps its tick when the real row shows up.
   function apMigrateSel(studies) {
@@ -5053,7 +5102,7 @@
     if (L.st === 'loading') return { wait: true, text: 'Loading from OnePacs\u2026' };
     if (L.st === 'failed') return { wait: false, text: 'Couldn\u2019t load: ' + L.why + ' (click the row twice to try again)' };
     if (Date.now() - L.t < 4000) return { wait: true, text: 'Loaded, waiting for the viewer\u2019s list\u2026' };
-    return { wait: false, text: 'Loaded, but the viewer\u2019s own list did not show it. Please send \u2699 \u201cCopy the all-priors check\u201d.' };
+    return { wait: false, text: 'Loaded, but it has no series to show. Please send \u2699 \u201cCopy the all-priors check\u201d.' };
   }
   function activateAllPriors() {
     try {
@@ -5234,7 +5283,12 @@
     { const seen = new Map(); for (const s of studies) { const c = (seen.get(s.key) || 0) + 1; seen.set(s.key, c); if (c > 1) s.key += '#' + c; } }
     // Series belong to the study that contains them, or else the last study above them.
     const entries = [...new Set([...root.querySelectorAll('canvas, img')].map((c) => seriesEntryOf(c, root)).filter(Boolean))];
+    // v3.94.0: a study added from Study History shows in OnePacs's list WITHOUT a date, so it isn't
+    // read as a row here (the pop-out lists it from Study History). Its thumbnails must not be
+    // taken for the dated study above it.
+    const undated = outer([...root.querySelectorAll('.studyBrowserItem, [class*="studyBrowserItem"], [class*="study-browser-item"], [class*="studyItemContainer"]')]).filter((el) => !studies.some((s) => s.item === el || el.contains(s.item) || s.item.contains(el)));
     for (const e of entries) {
+      if (undated.some((u) => u.contains(e))) continue;
       let owner = studies.find((s) => s.item.contains(e));
       if (!owner) for (const s of studies) if (s.item.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) owner = s;
       if (!owner) continue;
@@ -5982,7 +6036,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       dd.style.display = s.dateText ? '' : 'none';   // no date found: no pill (never other text)
       n.classList.toggle('bigdate', (cfg.swDateStyle || 'big') === 'big');
       const row = n.querySelector('.row');
-      if (s.virtual) {   // v3.94.0: a Study History prior: loaded only now that it was clicked
+      if (s.virtual && !s.series.length) {   // v3.94.0: a Study History prior: loaded only now that it was clicked
         const v = apStripText(s);
         const h = (v.wait ? '<div class="wait"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>' : '') + '<div class="none">' + esc(v.text) + '</div>';
         if (row.innerHTML !== h) row.innerHTML = h;
@@ -7251,7 +7305,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   async function swLoadUi(series, idx) {
     if (!series || swBusy) return;
     const root = swFindRoot();
-    if (!root || !series.entry.isConnected) { swRender(); swToast('The list changed, try again.'); return; }
+    if (!root || !(series.entry.__apDs || series.entry.isConnected)) { swRender(); swToast('The list changed, try again.'); return; }
     const panes = swPanes();
     if (idx == null) idx = swActiveIndex(panes);
     const doc = swDoc();
