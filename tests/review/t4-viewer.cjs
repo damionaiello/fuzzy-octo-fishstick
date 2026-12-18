@@ -33,7 +33,7 @@ const KEY = 'gm:onepacs-pan-revert-config';
     {
       const { ctx, vp } = await viewer({ openCurrentOnly: false });
       await vp.evaluate(() => window.__T.togglePanel()); await sleep(300);
-      await nav(vp, 3);
+      await nav(vp, 4);   // Keyboard (v3.92: Hanging protocols is page 3)
       await kbClick(vp, 'Split layout on / off');
       R.check('T4a the box waits for a key', (await kbText(vp, 'Split layout on / off')) === 'Press a key…');
       await vp.evaluate(() => window.__T.togglePanel()); await sleep(200);          // closed (same as its ✕ or its key)
@@ -50,7 +50,7 @@ const KEY = 'gm:onepacs-pan-revert-config';
     {
       const { ctx, vp } = await viewer({ openCurrentOnly: false });
       await vp.evaluate(() => window.__T.togglePanel()); await sleep(300);
-      await nav(vp, 3);
+      await nav(vp, 4);   // Keyboard (v3.92: Hanging protocols is page 3)
       await kbClick(vp, '1x2 layout');
       await kbClick(vp, '2x2 layout');
       await vp.keyboard.press('j'); await sleep(250);
