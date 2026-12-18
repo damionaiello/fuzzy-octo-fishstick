@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.92.0
+// @version      3.93.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.92.0';
+  const SCRIPT_VERSION = '3.93.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -3536,7 +3536,7 @@
   // ---------------------------------------------------------------------------
   let radialEl = null, rDown = null, radialBusy = false, suppressMenuUntil = 0;
 
-  function closeRadial() { if (radialEl) { radialEl.remove(); radialEl = null; } }
+  function closeRadial() { if (radialEl) { radialEl.remove(); radialEl = null; } try { impRingGone(); } catch (e) {} }
 
   // Hide the tool row while the script uses it, so switching is invisible.
   // We remember where each button's row lives after the first use; until then a
@@ -3798,9 +3798,10 @@
     if (pane && cfg.priorImpression !== false) {
       if (impInf) {
         const iy = CY + 32;   // directly under Flip scroll (v3.58.1)
-        const ib = chip('📄 Impression', 'This prior’s IMPRESSION and who signed it (read from the reporting window). Key: ' + ((cfg.impressionKey && cfg.impressionKey.key) || 'none').toUpperCase(), cx, iy, 112, hexRgba(cfg.paneColorPrior || '#bf5af2', 0.9));
+        const ib = chip('📄 Impression', '', cx, iy, 112, hexRgba(cfg.paneColorPrior || '#bf5af2', 0.9));
         ib.setAttribute('data-ring-impression', '1');
-        onUp(ib, () => { closeRadial(); impToggle(pane); });
+        impRingChip(ib, pane);   // v3.93.0: hover = the impression itself, beside the ring; leaving hides it
+        onUp(ib, () => { const keep = impRingPin(pane); closeRadial(); if (!keep) impToggle(pane); });
       }
     }
     // v3.70.0: ◎ CAD chip on a mammogram pane, at the bottom (under 📄 Impression when that shows).
@@ -8590,13 +8591,31 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   }
   function impClose() {
     if (IMP.el) { try { IMP.el.remove(); } catch (e) {} }
-    IMP.el = null; IMP.pane = null; IMP.paneKey = ''; IMP.waiting = null; IMP.pinned = false;
+    IMP.el = null; IMP.pane = null; IMP.paneKey = ''; IMP.waiting = null; IMP.pinned = false; IMP.ring = false;
     clearTimeout(IMP.hideT);
   }
   // v3.57.0 hover: the box goes away shortly after the mouse leaves both the button and
   // the box, unless it was clicked (pinned) or dragged.
   function impHideSoon() { clearTimeout(IMP.hideT); IMP.hideT = setTimeout(() => { if (!IMP.pinned) impClose(); }, 350); }
   function impKeep() { clearTimeout(IMP.hideT); }
+  // v3.93.0 (the radiologist): hovering the ring's 📄 Impression chip shows the prior's
+  // impression and signer right beside the ring, with no click; it goes away when the
+  // mouse leaves the chip (or the box). A click keeps it open after the ring closes.
+  function impRingChip(ib, pane) {
+    ib.addEventListener('mouseenter', () => {
+      impKeep();
+      if (IMP.el && IMP.pinned) return;                       // one is already kept open
+      if (IMP.el && IMP.pane === pane && IMP.ring) return;
+      const host = (ib.parentElement || ib).getBoundingClientRect(), a = ib.getBoundingClientRect();
+      const W = Math.max(300, Math.min(+cfg.impressionW || 430, innerWidth - 20));
+      const right = host.right + 6 + W <= innerWidth - 4;
+      impOpen(pane, { hover: true, quiet: true, at: { left: right ? host.right + 6 : Math.max(4, host.left - 6 - W), top: Math.max(4, a.top - 40) } });
+      if (IMP.el) IMP.ring = true;
+    });
+    ib.addEventListener('mouseleave', () => { if (IMP.el && IMP.ring && !IMP.pinned) impHideSoon(); });
+  }
+  function impRingPin(pane) { if (IMP.el && IMP.ring && IMP.pane === pane) { IMP.pinned = true; IMP.ring = false; impKeep(); return true; } return false; }
+  function impRingGone() { if (IMP.el && IMP.ring && !IMP.pinned && !IMP.el.matches(':hover')) impClose(); }
   function impToggle(pane) {
     if (IMP.el) { impClose(); return; }
     impOpen(pane);
@@ -8709,7 +8728,8 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const box = document.createElement('div');
     box.setAttribute('data-imp-box', '1');
     let pos;
-    if (opts.anchor) {   // v3.57.0: from the pane's button: the box's bottom-right sits just above the button
+    if (opts.at) pos = 'left:' + Math.round(opts.at.left) + 'px;top:' + Math.round(Math.min(opts.at.top, innerHeight - 160)) + 'px;';   // v3.93.0: beside the ring
+    else if (opts.anchor) {   // v3.57.0: from the pane's button: the box's bottom-right sits just above the button
       const a = opts.anchor.getBoundingClientRect();
       pos = 'left:' + Math.max(4, Math.min(a.right - W, innerWidth - W - 4)) + 'px;bottom:' + Math.max(4, Math.min(innerHeight - a.top + 4, innerHeight - 80)) + 'px;';
     } else {
