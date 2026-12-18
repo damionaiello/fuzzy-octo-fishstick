@@ -63,6 +63,19 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   }
   await pop.setViewportSize({ width: 1100, height: 900 }); await sleep(900);
   const back = await measure();
+  // v4.1.0: each of the four spaces can show any button or stay blank (gear panel > Series window > Layout buttons).
+  const before = await pop.evaluate(() => [...document.querySelectorAll('#qlay > *')].map((e) => ({ g: e.dataset.g || 'blank', top: Math.round(e.getBoundingClientRect().top) })));
+  await vp.evaluate(() => { window.__T.cfg.swQBtn3 = ''; window.__T.cfg.swQBtn4 = 'c'; window.__T.swQlayBuild(); });
+  await sleep(500);
+  const slots = await pop.evaluate(() => [...document.querySelectorAll('#qlay > *')].map((e) => ({ g: e.dataset.g || 'blank', top: Math.round(e.getBoundingClientRect().top), h: Math.round(e.getBoundingClientRect().height) })));
+  R.check('T16 default spaces read 1×2, 2×2, 4×2, Split', before.map((x) => x.g).join() === '1,2,8,c', before);
+  R.check('T16 a blank third space keeps its room: Split stays in the fourth spot', slots.map((x) => x.g).join() === '1,2,blank,c' && slots[2].h >= 40 && Math.abs(slots[3].top - before[3].top) <= 2, { before, slots });
+  if (process.env.SHOTS) await pop.screenshot({ path: process.env.SHOTS + '/layout-buttons-blank-space-v4.1.0.png', clip: { x: 0, y: 0, width: 1100, height: 320 } });
+  await pop.click('#qlay button[data-g="c"]'); await sleep(1200);
+  R.check('T16 a rebuilt button still works (Split turns on)', await pop.evaluate(() => document.querySelector('#qlay button[data-g="c"]').classList.contains('on')), null);
+  await pop.click('#qlay button[data-g="c"]'); await sleep(1200);
+  await vp.evaluate(() => { window.__T.cfg.swQBtn3 = '8'; window.__T.swQlayBuild(); });
+  await sleep(500);
   R.check('T16 widening again restores the side buttons', !back.narrow && back.scrollW <= back.W + 1, back);
   R.check('T16 no page errors', errs.length === 0, errs);
   await browser.close();
