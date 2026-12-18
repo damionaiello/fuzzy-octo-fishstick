@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.93.0
+// @version      3.94.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.93.0';
+  const SCRIPT_VERSION = '3.94.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -243,6 +243,8 @@
     impressionW: 430,           // impression box width (px)
     impressionSr: true,         // v3.59.0: also read SR report objects in the viewer (separate SR studies matched by date + description)
     impressionPrefetch: true,   // v3.61.3: read each shown prior's report in the background so hovering is instant and empty ones are crossed out
+    allPriors: true,            // v3.94.0: add every Study History prior the viewer was not opened with (fetched with OnePacs's own viewer call; same patient only)
+    allPriorsMax: 60,           // v3.94.0: at most this many extra priors per case (newest first)
     impressionButton: true,     // v3.57.0: small "Impression" button above OnePacs's bottom-right text on each prior pane; hover = show, click = keep open
     // v3.24: every color-coded element (⚙ > Colors). Defaults = the colors used so far.
     colorPillFill: '#ff9500',   // date pills: fill (drawn at 48% strength)
@@ -1700,6 +1702,7 @@
     activateSeriesKeys();
     activateCompareAnnounce();
     activatePriorImpression();   // v3.55.0: prior's impression box
+    activateAllPriors();         // v3.94.0: every Study History prior in the viewer
     activatePaneDates();
     activateSuv();         // v3.28: PET volume SUVmax (off unless ⚙ suvVolume)
     every(1000, 'pane borders', paneBorderTick);
@@ -2540,6 +2543,9 @@
       { k: 'impressionSr', label: 'Also read SR reports in the viewer (when OnePacs has none)', type: 'bool', help: 'SR studies are matched to the prior by date and description; an SR inside the prior\u2019s own study counts first.' },
       { k: 'impressionPrefetch', label: 'Read shown priors\u2019 reports ahead of time (instant hover, \u2715 when there is none)', type: 'bool' },
       { k: 'impressionButton', label: 'Impression button on each prior pane (bottom right)', type: 'bool', help: 'Hover to read, click to keep open.' },
+      { k: 'allPriors', label: 'Add every Study History prior to the viewer’s list', type: 'bool', when: 'on the next case', help: 'OnePacs opens the viewer with only the priors it rates related (about 10 with the same exam name). With this on, the viewer asks the reporting window for its whole Study History and loads the rest through OnePacs’s own viewer call. Only studies of the same patient are added. Needs this case’s report open.' },
+      { k: 'allPriorsMax', label: 'Most extra priors to add per case', type: 'num', min: 5, max: 200, step: 5, unit: '' },
+      { label: 'Copy the all-priors check', type: 'action', run: () => { const t = apDiag(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { h: 'Whole script' },
       { k: 'enabled', label: 'Script on (off = every viewer change off)', type: 'bool', apply: refreshPanes },
       { k: 'lightMode', label: 'Light mode (background checks 3x less often)', type: 'bool' },
@@ -2617,6 +2623,7 @@
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
       { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
+      { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'allPriorsMax', 'L:Copy the all-priors check'] },
       { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportLinked'] },
     ] },
     { id: 'pet', icon: '☢', name: 'PET', desc: 'Volume SUVmax. Test studies only until it is validated.', sections: [
@@ -4922,6 +4929,132 @@
     rptLinkedAsk();
     every(10000, 'ask report for links', () => { if (!rptLinked || Date.now() - rptLinked.t > 30000) rptLinkedAsk(); }, true);   // v3.52.0
   }
+
+  // --- v3.94.0: every Study History prior in the viewer --------------------------
+  // OnePacs opens the viewer with the current study plus the priors its server picks
+  // (same exam name, about 10). The reporting window's Study History lists them all.
+  // The viewer asks that window for its list (BroadcastChannel only, nothing stored), then
+  // asks for the missing ones through OnePacs's own viewer call ('getStudies', the READ the
+  // viewer itself makes when it opens, sent with this viewer's own saved request) and adds
+  // them to the viewer's study list the way the viewer adds its own.
+  // Safety: only a reporting window whose Study History holds this viewer's current study
+  // answers, and a study is added only if its patient ID matches the current study's.
+  const AP = { state: 'off', why: '', asked: 0, rows: null, want: 0, added: [], skipped: [], failed: [], calls: 0, ms: 0, inserted: '', listRows: [null, null] };
+  function apReq() {
+    const id = (location.pathname.match(/\/view\/([^/?#]+)/) || [])[1];
+    if (!id) return null;
+    try {
+      const all = JSON.parse(localStorage.getItem('OPWEBV-studyMetadataRequests') || 'null');
+      const e = Array.isArray(all) ? all.filter((x) => x && x.requestId === id).pop() : all && all[id];
+      const r = e && (e.studyMetadataRequest || e);
+      return r && Array.isArray(r.studyUids) && r.studyUids.length ? r : null;
+    } catch (e) { return null; }
+  }
+  function apViewerStudies() {
+    try { const O = pkg('OHIF'); const c = O && O.viewer && O.viewer.Studies; const a = c && (typeof c.all === 'function' ? c.all() : null); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+  }
+  const apUid = (s) => s && String(s.studyInstanceUid || s.studyInstanceUID || '');
+  function apListCount() { try { const v = swStudiesRead(); return v ? v.length : null; } catch (e) { return null; } }
+  function apAsk() {
+    const req = apReq(); if (!req) { AP.state = 'waiting'; AP.why = 'this viewer\u2019s opening request was not found'; return; }
+    AP.asked++; AP.askId = AP.askId || ('h' + Date.now().toString(36));
+    try { const b = new BroadcastChannel(CMP_CHANNEL_()); b.postMessage({ type: 'history-request', id: AP.askId, uid: String(req.studyUids[0]), host: location.host, t: Date.now() }); setTimeout(() => { try { b.close(); } catch (e) {} }, 500); } catch (e) {}
+    if (AP.state === 'off' || AP.state === 'waiting') { AP.state = 'asking'; AP.why = 'waiting for the reporting window (this case\u2019s report must be open)'; }
+  }
+  function apInsert(st) {
+    const O = pkg('OHIF'); const v = O && O.viewer;
+    if (!v || !v.Studies || typeof v.Studies.insert !== 'function') throw new Error('the viewer\u2019s study list is not reachable');
+    const uid = apUid(st);
+    if (apViewerStudies().some((s) => apUid(s) === uid)) return 'already there';
+    const MD = (O.metadata && O.metadata.StudyMetadata) || (O.viewerbase && O.viewerbase.metadata && O.viewerbase.metadata.StudyMetadata);
+    let sm = null;
+    if (MD) {
+      sm = new MD(st, uid);
+      let ds = st.displaySets;
+      if (!Array.isArray(ds) || !ds.length) { const SM = O.viewerbase && O.viewerbase.sortingManager; ds = SM && typeof SM.getDisplaySets === 'function' ? SM.getDisplaySets(sm) : []; st.displaySets = ds; }
+      try { if (typeof sm.setDisplaySets === 'function') sm.setDisplaySets(ds); } catch (e) {}
+    }
+    const ref = apViewerStudies()[1] || apViewerStudies()[0];
+    if (ref && 'selected' in ref && !('selected' in st)) st.selected = ref.selected;
+    try { if (O.viewerbase && typeof O.viewerbase.updateMetaDataManager === 'function') O.viewerbase.updateMetaDataManager(st); } catch (e) {}
+    v.Studies.insert(st);
+    try { if (sm && v.StudyMetadataList && typeof v.StudyMetadataList.insert === 'function') v.StudyMetadataList.insert(sm); } catch (e) {}
+    try { if (v.data && Array.isArray(v.data.studyInstanceUids) && !v.data.studyInstanceUids.includes(uid)) v.data.studyInstanceUids.push(uid); } catch (e) {}
+    return 'added';
+  }
+  async function apRun(rows) {
+    if (AP.state === 'loading' || AP.state === 'done') return;
+    const M = pkg('Meteor'); const req = apReq();
+    if (!M || typeof M.call !== 'function' || !req) { AP.state = 'failed'; AP.why = !req ? 'opening request not found' : 'OnePacs\u2019s server connection is not reachable'; return; }
+    const cur = apViewerStudies(); if (!cur.length) { AP.state = 'waiting'; AP.why = 'the viewer has not loaded its studies yet'; return; }
+    const curUid = String(req.studyUids[0]);
+    const main = cur.find((s) => apUid(s) === curUid) || cur[0];
+    const pid = main && main.patientId != null ? String(main.patientId) : '';
+    if (!pid) { AP.state = 'failed'; AP.why = 'the current study has no patient ID to check against'; return; }
+    const have = new Set(cur.map(apUid));
+    const miss = rows.filter((r) => r.uid && !have.has(r.uid)).sort((a, b) => (b.t || 0) - (a.t || 0)).slice(0, Math.max(0, +cfg.allPriorsMax || 60));
+    AP.rows = rows.length; AP.want = miss.length;
+    if (!miss.length) { AP.state = 'done'; AP.why = 'nothing missing'; return; }
+    AP.state = 'loading'; AP.why = 'loading ' + miss.length + ' priors'; AP.listRows[0] = apListCount();
+    const wado = M.settings && M.settings.public && M.settings.public.OnePacsWADOUrl;
+    const call = (uids) => new Promise((res) => {
+      const q = JSON.parse(JSON.stringify(req)); q.studyUids = uids; q.includeHistory = false;
+      const t0 = performance.now(); AP.calls++;
+      const timer = setTimeout(() => res({ err: 'no answer in 60 s' }), 60000);
+      try { M.call('getStudies', q, wado, (e, n) => { clearTimeout(timer); AP.ms += performance.now() - t0; res(e ? { err: String(e.error || '') + ' ' + String(e.reason || e.message || '') } : { n }); }); }
+      catch (e) { clearTimeout(timer); res({ err: e.message }); }
+    });
+    for (let i = 0; i < miss.length; i += 4) {
+      if (cfg.allPriors === false || !cfg.enabled) { AP.state = 'stopped'; AP.why = 'switched off in \u2699'; return; }
+      const part = miss.slice(i, i + 4).map((r) => r.uid);
+      const r = await call(part);
+      if (r.err) { part.forEach((u) => AP.failed.push(u)); AP.lastErr = r.err.slice(0, 160); continue; }
+      const cases = (r.n && Array.isArray(r.n.studiesToOpen)) ? r.n.studiesToOpen : [];
+      for (const u of part) {
+        const c = cases.find((x) => x && String(x.primaryStudyUid) === u);
+        const st = c && Array.isArray(c.studies) ? c.studies.find((s) => apUid(s) === u) : null;
+        if (!st) { AP.failed.push(u); continue; }
+        if (String(st.patientId == null ? '' : st.patientId) !== pid) { AP.skipped.push(u); continue; }   // never another patient's study
+        try { if (apInsert(st) === 'added') AP.added.push(u); } catch (e) { AP.failed.push(u); AP.lastErr = 'add: ' + e.message; }
+      }
+      try { swStudiesMemo.t = 0; } catch (e) {}
+    }
+    AP.state = 'done';
+    AP.why = AP.added.length + ' added' + (AP.skipped.length ? ', ' + AP.skipped.length + ' skipped (other patient)' : '') + (AP.failed.length ? ', ' + AP.failed.length + ' not loaded' : '');
+    setTimeout(() => {
+      AP.listRows[1] = apListCount();
+      try { swStudiesMemo.t = 0; swCurMemo.t = 0; if (swDoc()) { swRender(); swMapRender(true); } } catch (e) {}
+      if (AP.added.length) try { toast('Added ' + AP.added.length + ' more prior' + (AP.added.length === 1 ? '' : 's') + ' from Study History'); } catch (e) {}
+    }, 800);
+    log('all priors: ' + AP.why + ' (' + AP.calls + ' calls, ' + Math.round(AP.ms) + ' ms)');
+  }
+  function activateAllPriors() {
+    try {
+      const bc = new BroadcastChannel(CMP_CHANNEL_());
+      bc.addEventListener('message', (e) => {
+        const m = e.data; if (!m || m.type !== 'history-reply' || m.host !== location.host || cfg.allPriors === false || !cfg.enabled) return;
+        const req = apReq(); if (!req || String(req.studyUids[0]) !== String(m.uid) || !Array.isArray(m.rows)) return;
+        apRun(m.rows.filter((r) => r && typeof r.uid === 'string' && /^\d+(\.\d+)+$/.test(r.uid))).catch((er) => { AP.state = 'failed'; AP.why = 'error ' + er.message; });
+      });
+    } catch (e) { AP.state = 'failed'; AP.why = 'no BroadcastChannel'; return; }
+    const tick = () => { if (cfg.allPriors === false || !cfg.enabled) { if (AP.state === 'asking') AP.state = 'off'; return; } if (AP.state === 'done' || AP.state === 'loading' || AP.state === 'failed') return; if (AP.asked > 60) { AP.state = 'waiting'; AP.why = 'no reporting window with this case answered'; return; } if (apViewerStudies().length) apAsk(); };
+    setTimeout(tick, 1500);
+    every(5000, 'ask report for its Study History', tick, true);
+  }
+  // ⚙ "Copy the all-priors check" (no names, IDs or UIDs: counts only)
+  function apDiag() {
+    const O = pkg('OHIF');
+    return ['All-priors check, v' + SCRIPT_VERSION + ', ' + new Date().toISOString().slice(0, 16),
+      'setting: ' + (cfg.allPriors === false ? 'OFF' : 'on') + ', most ' + cfg.allPriorsMax,
+      'state: ' + AP.state + (AP.why ? ' (' + AP.why + ')' : ''),
+      'opening request found: ' + !!apReq() + ', asked the reporting window ' + AP.asked + 'x',
+      'Study History rows: ' + (AP.rows == null ? 'no answer yet' : AP.rows) + ', missing to load: ' + AP.want,
+      'added ' + AP.added.length + ', other patient skipped ' + AP.skipped.length + ', not loaded ' + AP.failed.length + (AP.lastErr ? ' (last error: ' + AP.lastErr.replace(/\d+(\.\d+){4,}/g, '<uid>') + ')' : ''),
+      'server calls ' + AP.calls + ', ' + Math.round(AP.ms) + ' ms',
+      'viewer studies now: ' + apViewerStudies().length + ', side-list rows before/after: ' + AP.listRows.join(' / ') + ', now ' + apListCount(),
+      'viewer parts: StudyMetadata ' + !!(O && O.metadata && O.metadata.StudyMetadata) + ', sortingManager ' + !!(O && O.viewerbase && O.viewerbase.sortingManager) + ', updateMetaDataManager ' + !!(O && O.viewerbase && O.viewerbase.updateMetaDataManager)].join('\n');
+  }
+  try { PAGE.__panRevertAllPriorsDiag = () => { const t = apDiag(); console.log(t); return t; }; } catch (e) {}
   function stampOfStudy(s) {
     const x = stampOf(s.key); if (!x) return null;
     if (x.h == null && s.timeText) { const t = /^(\d{1,2}):(\d{2})/.exec(s.timeText); if (t) { x.h = +t[1]; x.mi = +t[2]; } }
@@ -9608,6 +9741,14 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
           const have = [];
           for (const rec of P.recs) { try { const u = String(rec.get('studyInstanceUID') || ''); if (u && (q.uids || []).includes(u)) { const done = rec.get('reportCompletedTime'); have.push({ uid: u, reported: done == null ? (/^(read|final|reported|complete)/i.test(String(rec.get('studyStatus') || '')) ? true : null) : true }); } } catch (er) {} }
           bc.postMessage({ type: 'impression-pong', id: q.id, have }); return;
+        }
+        if (e.data && e.data.type === 'history-request') {   // v3.94.0: the viewer asks for this report's whole Study History (UIDs + date/modality only)
+          const q = e.data; if (cfg.allPriors === false || q.host !== location.host || !q.uid) return;
+          const P = priorsRecords(); if (!P || !P.recs || !P.recs.length) return;
+          const rows = [];
+          for (const rec of P.recs) { try { const u = String(rec.get('studyInstanceUID') || ''); if (!u) continue; const w = rec.get('studyDateTime'); const t = w instanceof Date ? w.getTime() : typeof w === 'number' ? w : Date.parse(w); rows.push({ uid: u, mod: String(rec.get('modalitiesInStudy') || ''), t: isNaN(t) ? null : t }); } catch (er) {} }
+          if (!rows.some((r) => r.uid === q.uid)) return;   // only the report whose Study History holds the viewer's own study answers
+          bc.postMessage({ type: 'history-reply', id: q.id, uid: q.uid, host: location.host, rows }); return;
         }
         if (e.data && e.data.type === 'impression-request') { const q = e.data; impressionFor(q).then((r) => { if (r) bc.postMessage(Object.assign({ type: 'impression-reply', id: q.id }, r)); }, (er) => bc.postMessage({ type: 'impression-reply', id: q.id, ok: false, why: 'error ' + er.message })); return; }   // v3.55.0
         take(e.data);
