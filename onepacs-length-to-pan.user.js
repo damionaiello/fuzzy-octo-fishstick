@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      3.94.0
+// @version      3.95.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '3.94.0';
+  const SCRIPT_VERSION = '3.95.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
   // v3.84: CLAHE is DISABLED (regulatory caution: it changes local contrast, unlike W/L). This is a code
   // constant, not a setting, so no saved setting, backup or panel can turn it on. The CLAHE code (Plain films section) stays
@@ -243,7 +243,9 @@
     impressionW: 430,           // impression box width (px)
     impressionSr: true,         // v3.59.0: also read SR report objects in the viewer (separate SR studies matched by date + description)
     impressionPrefetch: true,   // v3.61.3: read each shown prior's report in the background so hovering is instant and empty ones are crossed out
-    allPriors: true,            // v3.94.0: list every Study History prior in the pop-out; one the viewer lacks is fetched only when clicked (OnePacs's own viewer call; same patient only)
+    impressionSide: 'left',     // v3.94.0 (the radiologist works from the left): which bottom corner of a prior pane holds the Impression button: 'left' | 'right'
+    impressionBtnSize: 'large',  // v3.94.0: 'square' | 'large' | 'small' (small = the pill before v3.94.0)
+    allPriors: true,            // v3.95.0: list every Study History prior in the pop-out; one the viewer lacks is fetched only when clicked (OnePacs's own viewer call; same patient only)
     impressionButton: true,     // v3.57.0: small "Impression" button above OnePacs's bottom-right text on each prior pane; hover = show, click = keep open
     // v3.24: every color-coded element (⚙ > Colors). Defaults = the colors used so far.
     colorPillFill: '#ff9500',   // date pills: fill (drawn at 48% strength)
@@ -1701,7 +1703,7 @@
     activateSeriesKeys();
     activateCompareAnnounce();
     activatePriorImpression();   // v3.55.0: prior's impression box
-    activateAllPriors();         // v3.94.0: every Study History prior in the viewer
+    activateAllPriors();         // v3.95.0: every Study History prior in the viewer
     activatePaneDates();
     activateSuv();         // v3.28: PET volume SUVmax (off unless ⚙ suvVolume)
     every(1000, 'pane borders', paneBorderTick);
@@ -2541,7 +2543,9 @@
       { k: 'impressionW', label: 'Impression box width', type: 'num', min: 280, max: 800, step: 10, unit: 'px' },
       { k: 'impressionSr', label: 'Also read SR reports in the viewer (when OnePacs has none)', type: 'bool', help: 'SR studies are matched to the prior by date and description; an SR inside the prior\u2019s own study counts first.' },
       { k: 'impressionPrefetch', label: 'Read shown priors\u2019 reports ahead of time (instant hover, \u2715 when there is none)', type: 'bool' },
-      { k: 'impressionButton', label: 'Impression button on each prior pane (bottom right)', type: 'bool', help: 'Hover to read, click to keep open.' },
+      { k: 'impressionButton', label: 'Impression button on each prior pane', type: 'bool', help: 'Hover to read, click to keep open.' },
+      { k: 'impressionSide', label: 'Impression button corner', type: 'select', opts: [['left', 'Bottom left'], ['right', 'Bottom right']], help: 'It sits just above OnePacs\u2019s own text in that corner.' },
+      { k: 'impressionBtnSize', label: 'Impression button shape', type: 'select', opts: [['large', 'Large pill'], ['square', 'Square box'], ['small', 'Small pill']] },
       { k: 'allPriors', label: 'List every Study History prior in the pop-out (loaded when clicked)', type: 'bool', when: 'on the next case', help: 'OnePacs opens the viewer with only the priors it rates related (about 10 with the same exam name). With this on, the pop-out also lists the rest of the reporting window’s Study History. A prior is asked from OnePacs only when you click it, through OnePacs’s own viewer call. Only studies of the same patient are added. Needs this case’s report open.' },
       { label: 'Copy the all-priors check', type: 'action', run: () => { const t = apDiag(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { h: 'Whole script' },
@@ -2620,7 +2624,7 @@
       { t: 'Pane map and sizes', ids: ['swPaneDrag', 'swShowSelected', 'swMapH', 'swAsideW'] },
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
-      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
+      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
       { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportLinked'] },
     ] },
@@ -4787,7 +4791,7 @@
   // (loads into the active pane), then a synthetic drag onto the pane. Each try is
   // checked by watching the pane's image change.
   async function swLoad(entry, idx) {
-    if (entry && entry.__apDs) { try { cmpSoon(); } catch (e) {} return apLoadInto(entry.__apDs, idx); }   // v3.94.0: a study added from Study History
+    if (entry && entry.__apDs) { try { cmpSoon(); } catch (e) {} return apLoadInto(entry.__apDs, idx); }   // v3.95.0: a study added from Study History
     try { cmpSoon(); } catch (e) {}
     const panes = swPanes();
     const pane = panes[idx];
@@ -4929,7 +4933,7 @@
     every(10000, 'ask report for links', () => { if (!rptLinked || Date.now() - rptLinked.t > 30000) rptLinkedAsk(); }, true);   // v3.52.0
   }
 
-  // --- v3.94.0: every Study History prior in the viewer --------------------------
+  // --- v3.95.0: every Study History prior in the viewer --------------------------
   // OnePacs opens the viewer with the current study plus the priors its server picks
   // (same exam name, about 10). The reporting window's Study History lists them all.
   // The viewer asks that window for its list (BroadcastChannel only, nothing stored) and the
@@ -5283,7 +5287,7 @@
     { const seen = new Map(); for (const s of studies) { const c = (seen.get(s.key) || 0) + 1; seen.set(s.key, c); if (c > 1) s.key += '#' + c; } }
     // Series belong to the study that contains them, or else the last study above them.
     const entries = [...new Set([...root.querySelectorAll('canvas, img')].map((c) => seriesEntryOf(c, root)).filter(Boolean))];
-    // v3.94.0: a study added from Study History shows in OnePacs's list WITHOUT a date, so it isn't
+    // v3.95.0: a study added from Study History shows in OnePacs's list WITHOUT a date, so it isn't
     // read as a row here (the pop-out lists it from Study History). Its thumbnails must not be
     // taken for the dated study above it.
     const undated = outer([...root.querySelectorAll('.studyBrowserItem, [class*="studyBrowserItem"], [class*="study-browser-item"], [class*="studyItemContainer"]')]).filter((el) => !studies.some((s) => s.item === el || el.contains(s.item) || s.item.contains(el)));
@@ -5330,7 +5334,7 @@
       s.showTime = perDay.get(s.dateText) > 1;
       if (s.showTime && !s.timeText) s.timeText = swOhifTime(s);
     }
-    // v3.94.0: Study History priors the viewer wasn't opened with (fetched only when clicked).
+    // v3.95.0: Study History priors the viewer wasn't opened with (fetched only when clicked).
     let virt = []; try { virt = apVirtualStudies(studies); } catch (e) {}
     for (const s of virt) {
       s.current = false; s.linked = false;
@@ -6036,7 +6040,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       dd.style.display = s.dateText ? '' : 'none';   // no date found: no pill (never other text)
       n.classList.toggle('bigdate', (cfg.swDateStyle || 'big') === 'big');
       const row = n.querySelector('.row');
-      if (s.virtual && !s.series.length) {   // v3.94.0: a Study History prior: loaded only now that it was clicked
+      if (s.virtual && !s.series.length) {   // v3.95.0: a Study History prior: loaded only now that it was clicked
         const v = apStripText(s);
         const h = (v.wait ? '<div class="wait"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>' : '') + '<div class="none">' + esc(v.text) + '</div>';
         if (row.innerHTML !== h) row.innerHTML = h;
@@ -6140,7 +6144,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     });
   }
   function swEnsureOpen(s) {
-    if (s.virtual) { apFetchOne(s.uid); return; }   // v3.94.0: the only time the server is asked for it
+    if (s.virtual) { apFetchOne(s.uid); return; }   // v3.95.0: the only time the server is asked for it
     if (s.series.length) return;
     swExpandedByUs.add(s.key);
     swClickRow(s).then((ok) => { if (!ok) swToast('Couldn\u2019t open ' + (s.desc || 'that study') + ' in the viewer list.'); });
@@ -8979,7 +8983,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (opts.at) pos = 'left:' + Math.round(opts.at.left) + 'px;top:' + Math.round(Math.min(opts.at.top, innerHeight - 160)) + 'px;';   // v3.93.0: beside the ring
     else if (opts.anchor) {   // v3.57.0: from the pane's button: the box's bottom-right sits just above the button
       const a = opts.anchor.getBoundingClientRect();
-      pos = 'left:' + Math.max(4, Math.min(a.right - W, innerWidth - W - 4)) + 'px;bottom:' + Math.max(4, Math.min(innerHeight - a.top + 4, innerHeight - 80)) + 'px;';
+      pos = 'left:' + Math.max(4, Math.min(opts.anchor.dataset.side === 'left' ? a.left : a.right - W, innerWidth - W - 4)) + 'px;bottom:' + Math.max(4, Math.min(innerHeight - a.top + 4, innerHeight - 80)) + 'px;';
     } else {
       const left = IMP.pos ? IMP.pos.x : r.left + 18, top = IMP.pos ? IMP.pos.y : null;
       pos = 'left:' + Math.max(4, Math.min(left, innerWidth - W - 4)) + 'px;' + (top != null ? 'top:' + Math.max(4, Math.min(top, innerHeight - 60)) + 'px;' : 'bottom:' + Math.max(4, innerHeight - r.bottom + 22) + 'px;');
@@ -9072,9 +9076,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   // element laid over that spot (OnePacs's overlay is not edited). Hover shows the box,
   // moving away hides it; a click keeps it open (click again or ✕ to close). The button sits
   // on the image: an approved exception to the never-cover-pixels rule (owner, 2026-12-17).
-  function impOverlayBR(pane) {
+  function impOverlayBR(pane, left) {
     for (let host = pane.parentElement, k = 0; host && k < 4; host = host.parentElement, k++) {
-      const br = host.querySelector('.bottomright, [class*="bottomRight"]');
+      const br = host.querySelector(left ? '.bottomleft, [class*="bottomLeft"]' : '.bottomright, [class*="bottomRight"]');
       if (br && !br.contains(pane)) return br;
       if (host.classList && host.classList.contains('removable')) break;
     }
@@ -9087,7 +9091,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     b.setAttribute('data-imp-btn', '1');
     b.innerHTML = '<span style="pointer-events:none">\u{1F4C4} Impression</span>';
     b.title = 'Hover: this prior\u2019s IMPRESSION and who signed it. Click: keep it open.';
-    b.style.cssText = UI_BASE + 'position:fixed;z-index:2147483645;padding:1px 8px;border-radius:9px;cursor:pointer;font:600 12px/18px system-ui,sans-serif;' +
+    b.style.cssText = UI_BASE + 'position:fixed;z-index:2147483645;cursor:pointer;' + impBtnSizeCss() +
       'color:#e8d6ff;background:rgba(20,16,26,.78);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.85) + ';white-space:nowrap;';
     for (const t of ['pointerdown', 'mousedown', 'mouseup', 'contextmenu', 'dblclick', 'wheel']) b.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'contextmenu') e.preventDefault(); });
     b.addEventListener('mouseenter', () => {
@@ -9105,6 +9109,12 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     });
     IMP.btns.set(pane, b);
     return b;
+  }
+  // v3.94.0: the button is bigger by default (an easier hover target); 'small' is the old size.
+  function impBtnSizeCss() {
+    const pill = 'width:auto;height:auto;white-space:nowrap;border-width:1px;';
+    if (cfg.impressionBtnSize === 'square') return 'width:92px;height:66px;padding:4px 6px;border-radius:7px;border-width:2px;white-space:normal;text-align:center;font:700 14px/19px system-ui,sans-serif;';   // the radiologist's sketch: a square-ish box
+    return pill + (cfg.impressionBtnSize === 'small' ? 'padding:1px 8px;border-radius:9px;font:600 12px/18px system-ui,sans-serif;' : 'padding:5px 14px;border-radius:14px;font:700 15px/22px system-ui,sans-serif;');
   }
   // v3.61.3 (owner): cross the button out when there is nothing to show, so nobody waits.
   function impBtnState(b, inf) {
@@ -9145,11 +9155,16 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         if (!inf || inf.isCurrent || !inf.prior.stamp) continue;
         const b = impBtnFor(pane);
         impBtnState(b, inf);
-        const br = impOverlayBR(pane), bb = br && br.getBoundingClientRect();
-        const useBr = bb && bb.height && bb.top > r.top + r.height * 0.4 && bb.right <= r.right + 4;
-        const right = Math.round(innerWidth - (useBr ? bb.right : r.right - 20));
+        const onLeft = cfg.impressionSide !== 'right';   // v3.94.0: bottom left by default, above OnePacs's text there
+        const sz = cfg.impressionBtnSize === 'small' || cfg.impressionBtnSize === 'square' ? cfg.impressionBtnSize : 'large';
+        if (b.dataset.size !== sz) { b.dataset.size = sz; b.style.cssText += impBtnSizeCss(); }
+        b.dataset.side = onLeft ? 'left' : 'right';
+        const br = impOverlayBR(pane, onLeft), bb = br && br.getBoundingClientRect();
+        const useBr = bb && bb.height && bb.top > r.top + r.height * 0.4 && bb.right <= r.right + 4 && bb.left >= r.left - 4;
         const bottom = Math.round(innerHeight - (useBr ? bb.top - 4 : r.bottom - 96));
-        b.style.right = right + 'px'; b.style.bottom = bottom + 'px'; b.style.left = 'auto'; b.style.top = 'auto';
+        b.style.bottom = bottom + 'px'; b.style.top = 'auto';
+        if (onLeft) { b.style.left = Math.round(useBr ? bb.left : r.left + 20) + 'px'; b.style.right = 'auto'; }
+        else { b.style.right = Math.round(innerWidth - (useBr ? bb.right : r.right - 20)) + 'px'; b.style.left = 'auto'; }
         mountUi(b);
         keep.add(pane);
       }
@@ -9857,7 +9872,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
           for (const rec of P.recs) { try { const u = String(rec.get('studyInstanceUID') || ''); if (u && (q.uids || []).includes(u)) { const done = rec.get('reportCompletedTime'); have.push({ uid: u, reported: done == null ? (/^(read|final|reported|complete)/i.test(String(rec.get('studyStatus') || '')) ? true : null) : true }); } } catch (er) {} }
           bc.postMessage({ type: 'impression-pong', id: q.id, have }); return;
         }
-        if (e.data && e.data.type === 'history-request') {   // v3.94.0: the viewer asks for this report's whole Study History (UIDs + date/modality only)
+        if (e.data && e.data.type === 'history-request') {   // v3.95.0: the viewer asks for this report's whole Study History (UIDs + date/modality only)
           const q = e.data; if (cfg.allPriors === false || q.host !== location.host || !q.uid) return;
           const P = priorsRecords(); if (!P || !P.recs || !P.recs.length) return;
           const rows = [];
