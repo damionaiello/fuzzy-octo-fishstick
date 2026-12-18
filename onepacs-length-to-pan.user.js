@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.0.0
+// @version      4.2.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.0.0';
+  const SCRIPT_VERSION = '4.2.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -92,6 +92,9 @@
     // v3.98.0 (owner, Dec 18): other tools that go back to the default tool after one measurement,
     // however they were picked (shortcut key, toolbar, ring), exactly like Length.
     returnAfterTools: ['Ellipse'],
+    // v4.2.0 (owner, Dec 18): one switch: EVERY measuring tool (all of RETURN_AFTER_ALL, Cobb) and
+    // Free rotate go back to the default left-button tool when the measurement / rotation is let go.
+    allToolsReturn: false,
     // Element(s) that are the image viewports. Empty = any <canvas> or <svg> on the page.
     viewportSelector: '',
     // CSS selector of the toolbar element showing the left-button tool's name.
@@ -513,7 +516,7 @@
   const RA_ALIAS = { ellipse: 'ellip(?:se|tical)' };
   let raMemo = { k: null, re: null };
   function returnRe() {
-    const ra = cfg.returnAfterTools, k = cfg.lengthPattern + '\u0000' + (Array.isArray(ra) ? ra.join(',') : String(ra || ''));
+    const ra = cfg.allToolsReturn === true ? RETURN_AFTER_ALL : cfg.returnAfterTools, k = cfg.lengthPattern + '\u0000' + (Array.isArray(ra) ? ra.join(',') : String(ra || ''));
     if (raMemo.k === k) return raMemo.re;
     const extra = (Array.isArray(ra) ? ra : String(ra || '').split(/[,;]+/)).map((x) => String(x).trim().toLowerCase()).filter(Boolean)
       .map((x) => RA_ALIAS[x] || x.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'));
@@ -979,20 +982,44 @@
     if (!isViewport(e.target)) { notePaletteClick(e); trackToolChoice(e); return; }
     const lenOn = lengthIsActive();
     if (!lenOn && !oneShotActive()) { down = null; if (e.isTrusted && e.buttons === 1) noteLeftTool(readLeftTool()); return; }
-    down = { x: e.clientX, y: e.clientY, t: Date.now(), os: !lenOn };   // os: a one-shot ring tool (v3.43)
+    down = { x: e.clientX, y: e.clientY, t: Date.now(), os: !lenOn, tool: (readLeftTool() || '').toLowerCase() };   // os: a one-shot ring tool (v3.43)
+  }
+  // v4.2.0: tools that a single drag or two clicks don't finish. Angle = a drag then a click (or
+  // three clicks); Probe = one click; Polygon / Freehand = closed by a click back on the first point
+  // (from the 3rd point on) or, Freehand only, one long drawn drag.
+  let meas = null;   // { tool, ups, drags, x0, y0 }
+  const MULTI_STEP = /\b(angle|probe|polygon|freehand)\b/;
+  function multiStepDone(tool, e, moved) {
+    const kind = (tool.match(MULTI_STEP) || [])[1];
+    if (!meas || meas.tool !== tool) meas = { tool, ups: 0, drags: 0, x0: e.clientX, y0: e.clientY };
+    meas.ups++; if (moved >= cfg.minDragPx) meas.drags++;
+    let done = false;
+    if (kind === 'probe') done = true;
+    else if (kind === 'angle') done = (meas.drags >= 1 && meas.ups >= 2) || meas.ups >= 3;
+    else {
+      if (kind === 'freehand' && moved >= cfg.minDragPx * 4) done = true;
+      else if (meas.ups >= 3 && Math.hypot(e.clientX - meas.x0, e.clientY - meas.y0) <= 12) done = true;
+    }
+    if (done) meas = null;
+    else dbg(kind + ' step ' + meas.ups);
+    return done;
   }
 
   function onPointerUp(e) {
     if (!cfg.enabled || replaying || !down || e.button !== 0) return;
     const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-    const os = down.os;
+    const os = down.os, dtool = down.tool || '';
     down = null;
     if (os) {   // v3.43: a ring-picked measuring tool goes back to the default after one measurement
       if (!oneShot) return;
       oneShot.ups++; if (moved >= cfg.minDragPx) oneShot.drags++;
       const t = oneShot.tool.toLowerCase();
-      const done = t === 'probe' ? oneShot.ups >= 1 : t === 'angle' ? ((oneShot.drags >= 1 && oneShot.ups >= 2) || oneShot.ups >= 3) : (oneShot.drags >= 1 || oneShot.ups >= 2);
+      const done = MULTI_STEP.test(t) ? multiStepDone(t, e, moved) : (oneShot.drags >= 1 || oneShot.ups >= 2);
       if (done) { const tl = oneShot.tool; oneShot = null; clearTimeout(pendingSwitch); pendingSwitch = setTimeout(() => switchToDefault(tl + ' done'), cfg.delayMs); }
+      return;
+    }
+    if (MULTI_STEP.test(dtool) && !lengthRe().test(dtool)) {   // v4.2.0
+      if (multiStepDone(dtool, e, moved)) { clickCount = 0; clearTimeout(pendingSwitch); pendingSwitch = setTimeout(() => switchToDefault(dtool + ' done'), cfg.delayMs); }
       return;
     }
     const dragDone = moved >= cfg.minDragPx && cfg.completion !== 'clicks';
@@ -1016,7 +1043,7 @@
     if (!cfg.leftLabelSelector && cfg.lengthHotkeys.length) {
       if (cfg.lengthHotkeys.map((k) => k.toLowerCase()).includes((e.key || '').toLowerCase())) { armedFallback = true; dbg('Length hotkey pressed'); }
     }
-    if (e.key === 'Escape') { clickCount = 0; oneShot = null; }
+    if (e.key === 'Escape') { clickCount = 0; oneShot = null; meas = null; }
   }
 
 
@@ -2378,6 +2405,7 @@
     { id: 'mouse', name: 'Mouse & tools', items: [
       { h: 'Length → default tool' },
       { k: 'lengthToPan', label: 'After a Length measurement, go back to the default tool', type: 'bool' },
+      { k: 'allToolsReturn', label: 'Every measuring tool and Free rotate go back to the default tool when let go', type: 'bool', help: 'Length, Ellipse, ROI, Rectangle, Angle, Probe, Arrow, Freehand, Polygon and Cobb after one measurement; Free rotate after one turn. While on, the list below is not used: all of them go back.' },
       { k: 'returnAfterTools', label: 'These tools also go back after one measurement (like Length, however they were picked: key, toolbar or ring)', type: 'tools', all: RETURN_AFTER_ALL, min: 0 },
       { k: 'returnTool', label: 'Default tool for the left button', type: 'select', opts: [['auto', 'Automatic: whatever tool was on before Length'], ['Pan', 'Pan'], ['Stack', 'Stack'], ['W/L', 'W/L'], ['Zoom', 'Zoom'], ['Mag', 'Mag']], help: 'Automatic: the left button goes back to the tool it had right before Length (any tool). When the viewer opens, that is your OnePacs Preferences default.' },
       { k: 'delayMs', label: 'Wait before switching back', type: 'num', min: 0, max: 1000, step: 25, unit: 'ms' },
@@ -2604,7 +2632,7 @@
       { t: 'When a study opens', ids: ['openCurrentOnly', 'openExtraPanes', 'L:Last study opened'] },
     ] },
     { id: 'mouse', icon: '⌖', name: 'Mouse & tools', desc: 'What the mouse buttons do, and the right-click tool menu.', sections: [
-      { t: 'After measuring', d: 'Go back to your usual tool after a measurement.', ids: ['lengthToPan', 'returnAfterTools', 'returnTool', 'completion', 'ringOneShot'] },
+      { t: 'After measuring', d: 'Go back to your usual tool after a measurement.', ids: ['lengthToPan', 'allToolsReturn', 'returnAfterTools', 'returnTool', 'completion', 'ringOneShot'] },
       { t: 'Right-click tool menu (the ring)', d: 'A right click without dragging opens a ring of tools.', ids: ['radialMenu', 'radialModifier', 'radialIcons', 'radialTools', 'radialMore'] },
       { t: 'Brightness/contrast presets', d: 'The W/L preset circle under the ring.', ids: ['wlPresetsOn', 'wlPresetModalities', 'wlPresets'] },
       { t: 'Two-button drags', d: 'Hold two mouse buttons on an image and drag.', ids: ['L:Wheel + right drag', 'L:Left + right drag', 'invertZoom'] },
@@ -7914,7 +7942,10 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   function rotMouseUp(e) {
     if (!rot.drag || !e.isTrusted) return;
     block(e);
-    if (e.button === 0) rot.drag = null;
+    if (e.button === 0) {
+      const moved = rot.drag.moved; rot.drag = null;
+      if (moved && cfg.allToolsReturn === true) setRotateMode(false, 'turned');   // v4.2.0: the left button was never taken from the default tool
+    }
   }
   // Pointer events of our drags never reach OnePacs either (no preventDefault on them).
   function rotPointer(e) {
@@ -8154,7 +8185,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (on) {
       for (const el of enabledEls()) cobbHookPane(el);
       toast('Cobb angle: draw a line along each endplate (drag, or click, move, click).\n' +
-        (cfg.cobbAfter === 'default' ? 'Esc cancels.' : 'Every further line is measured against the one before.\nEsc or a double-click ends it.'), 3800);
+        (cfg.cobbAfter === 'default' || cfg.allToolsReturn === true ? 'Esc cancels.' : 'Every further line is measured against the one before.\nEsc or a double-click ends it.'), 3800);
     } else if (why && why !== 'measured') {
       const cut = d && (d.cur || (d.l0 && !cobbChained(d)));
       toast((cut ? 'Cobb cancelled' : 'Cobb off') + (why === 'key' || why === 'ring' || why === 'Esc' || why === 'done' ? '' : ' (' + why + ')'), 1200);
@@ -8178,7 +8209,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (!d.l0) { d.l0 = line; cobbRedraw(d.pane); return; }
     const it = { n: COBB.seq++, l: [d.l0, line] };
     COBB.items.set(d.id, cobbList(d.id).concat([it]));
-    if (cfg.cobbAfter === 'default') { COBB.draft = null; setCobbMode(false, 'measured'); }
+    if (cfg.cobbAfter === 'default' || cfg.allToolsReturn === true) { COBB.draft = null; setCobbMode(false, 'measured'); }
     else { COBB.draft = { pane: d.pane, id: d.id, l0: line }; cobbRedraw(d.pane); }
   }
   function cobbRemove(id, it) {
