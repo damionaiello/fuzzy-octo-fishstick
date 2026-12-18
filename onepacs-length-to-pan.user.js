@@ -5368,14 +5368,8 @@ header{position:relative;display:flex;flex-direction:column;gap:10px;padding:10p
 .lpg div{height:22px;border-radius:4px;background:rgba(255,255,255,.08);cursor:pointer;transition:background .08s}
 .lpg div.on{background:var(--blue)}
 .lps{text-align:center;color:var(--sub);font-size:12px;margin:8px 0 10px;font-variant-numeric:tabular-nums}
-.lpc{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;cursor:pointer;background:rgba(255,255,255,.05);font-size:12px}
-.lpc:hover,.lpc.hl{background:rgba(255,255,255,.1)}.lpc.cur{box-shadow:inset 0 0 0 1.5px var(--blue)}
 .lpd{margin-top:8px;text-align:center;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:600;color:#fff;background:var(--blue)}
 .lpd:hover{filter:brightness(1.12)}.lpd.same{background:rgba(255,255,255,.06);color:var(--sub);cursor:default;font-weight:400}
-.lpc .ico{position:relative;width:30px;height:22px;flex:none}
-.lpc .ico i{position:absolute;background:var(--blue);border-radius:2px}
-.lpc .ico i:nth-child(1){left:0;top:0;width:14px;height:10px}.lpc .ico i:nth-child(2){left:0;top:12px;width:14px;height:10px}
-.lpc .ico i:nth-child(3){left:16px;top:0;width:6px;height:22px}.lpc .ico i:nth-child(4){left:24px;top:0;width:6px;height:22px}
 #bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-width:0;min-height:26px;flex:none}
 #bar .t{font-size:15px;font-weight:600;letter-spacing:-.01em}
 #bar .s{flex:1 1 0;min-width:0;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
@@ -7227,7 +7221,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (old) { old.remove(); return; }
     const R = 4, C = 4;
     const lp = el(doc, 'div', null); lp.id = 'lp';
-    lp.innerHTML = '<div class="lpt">Layout</div><div class="lpg"></div><div class="lps">1 × 1</div><div class="lpc"><div class="ico"><i></i><i></i><i></i><i></i></div><span>Stacked left · split right</span></div><div class="lpd" title="New studies of this modality open in the highlighted layout (⚙ › Hanging protocols)"></div>';
+    lp.innerHTML = '<div class="lpt">Layout</div><div class="lpg"></div><div class="lps">1 × 1</div><div class="lpd" title="New studies of this modality open in the highlighted layout (⚙ › Hanging protocols)"></div>';
     const g = lp.querySelector('.lpg'), s = lp.querySelector('.lps');
     // v3.92: "Set CT default": the highlighted layout (it stays highlighted when the mouse leaves) becomes the layout new studies of this modality open in.
     const dflt = lp.querySelector('.lpd');
@@ -7249,16 +7243,14 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     for (let r = 1; r <= R; r++) for (let c = 1; c <= C; c++) {
       const cell = el(doc, 'div', null); cell.dataset.r = r; cell.dataset.c = c; g.appendChild(cell);
     }
-    const mark = (r, c) => { for (const x of g.children) x.classList.toggle('on', +x.dataset.r <= r && +x.dataset.c <= c); s.textContent = r + ' × ' + c; sel = { r, c }; lp.querySelector('.lpc').classList.remove('hl'); dfltDraw(); };
+    const mark = (r, c) => { for (const x of g.children) x.classList.toggle('on', +x.dataset.r <= r && +x.dataset.c <= c); s.textContent = r + ' × ' + c; sel = { r, c }; dfltDraw(); };
     g.addEventListener('mouseover', (e) => { const x = e.target.closest('[data-r]'); if (x) mark(+x.dataset.r, +x.dataset.c); });
     g.addEventListener('click', (e) => { const x = e.target.closest('[data-r]'); if (!x) return; lp.remove(); swSetLayout(+x.dataset.r, +x.dataset.c, false); });
-    lp.querySelector('.lpc').addEventListener('click', () => { lp.remove(); swSetLayout(2, 2, true); });
-    lp.querySelector('.lpc').addEventListener('mouseenter', () => { for (const x of g.children) x.classList.remove('on'); s.textContent = 'Split'; sel = { split: true }; lp.querySelector('.lpc').classList.add('hl'); dfltDraw(); });
-    lp.querySelector('.lpc').classList.toggle('cur', !!cfg.customLayout && panes === 4);
+    // v3.92: the Split (stacked left · split right) choice left this picker: it has its own button right of the map (key Q).
     // Show the current layout.
     const rs = swPanes().map((p) => p.getBoundingClientRect());
     const rows = new Set(rs.map((r) => Math.round(r.top / 8))).size, cols = new Set(rs.map((r) => Math.round(r.left / 8))).size;
-    if (cfg.customLayout && panes === 4) { s.textContent = 'Split'; sel = { split: true }; dfltDraw(); }
+    if (cfg.customLayout && panes === 4) mark(2, 2);
     else if (rs.length && rows * cols === rs.length) mark(rows, cols);
     doc.body.appendChild(lp);
     const a = anchor.getBoundingClientRect();
