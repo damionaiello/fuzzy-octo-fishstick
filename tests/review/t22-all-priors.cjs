@@ -1,4 +1,4 @@
-// T22 (v3.95.0): every Study History prior in the viewer. The viewer asks the reporting window for
+// T22 (v3.96.0): every Study History prior in the viewer. The viewer asks the reporting window for
 // its Study History and the pop-out lists the priors the viewer wasn't opened with. NOTHING is asked
 // from the server until one is clicked; then only that one is fetched through OnePacs's own
 // 'getStudies' call (mocked here) and added to OHIF.viewer.Studies. Same patient only.
