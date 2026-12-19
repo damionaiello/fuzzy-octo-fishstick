@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.2.1
+// @version      4.3.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.2.1';
+  const SCRIPT_VERSION = '4.3.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -215,6 +215,7 @@
     wheelSeries: true,          // v3.69: mouse wheel = Page Up/Down on a pane whose series has ONE image (plain films)
     wheelSeriesMod: 'shift',    // v3.69: hold this key + wheel to step series on ANY pane (stacks too): 'shift' | 'alt' | 'off'
     paneDatePill: true,         // orange pill on the study date in each viewer pane's overlay
+    paneDateFallback: true,     // v4.3.0: only when the viewer shows no date line of its own, add a small one at the top right
     swDragToViewer: true,       // v3.73: drag a thumbnail out of the series window onto a viewer pane
     swQBtn1: '1', swQBtn2: '2', swQBtn3: '8', swQBtn4: 'c',   // v4.1.0: what each of the four layout-button spaces left of the pop-out map shows ('' = blank space)
     swPaneDrag: 'swap',         // v3.82: drag one map pane onto another: 'swap' (the two trade places), 'copy' (both show it) or 'off'
@@ -2529,7 +2530,8 @@
       { k: 'cueFontPx', label: 'Text size of the age and the pane date', type: 'num', min: 10, max: 24, step: 1, unit: 'px', apply: refreshPanes, help: 'One size for both, bold.' },
       { h: 'Study date' },
       { k: 'dateStyle', label: 'Study dates (panes and pop-out cards)', type: 'select', opts: [['text', 'Bold orange text'], ['pill', 'Orange pill']], apply: () => { recolor(); }, help: 'Earlier-year priors keep the blue year either way. The pop-out study list has its own setting (Series window page).' },
-      { k: 'paneDatePill', label: 'Orange pill on each pane’s study date', type: 'bool', apply: refreshPanes, help: 'An earlier-year prior shows its year in blue.' },
+      { k: 'paneDatePill', label: 'Orange pill on each pane’s study date', type: 'bool', apply: refreshPanes, help: 'Colors the viewer\u2019s own date and time line. An earlier-year prior shows its year in blue.' },
+      { k: 'paneDateFallback', label: 'Add a date when the viewer shows none', type: 'bool', apply: refreshPanes, help: 'Only for panes whose overlay has no date line: a small date at the top right. Off = never add one.' },
       { h: 'PET: volume SUVmax (test studies only until validated)' },
       { k: 'suvVolume', label: 'Ellipse on a PET pane → SUVmax in a sphere around it (one numbered chip per ellipse)', type: 'bool', apply: suvApply, help: 'Draw OnePacs’s Ellipse on a PET (PT) pane. The highest SUVbw in a sphere centred on it (radius = the ellipse’s mean radius, through every slice it reaches) shows in a chip on the toolbar; click it to go to that slice. Validate against a reference workstation before any diagnostic use.' },
       { k: 'suvShowSphere', label: 'Show the sphere while stacking', type: 'bool', apply: () => suvRedraw(), help: 'A thin dashed circle on each slice the sphere reaches; solid orange with “max” on the slice with the highest value. Drawn on the image (an agreed exception, like the label line).' },
@@ -2674,7 +2676,7 @@
       { t: 'Mammograms: CAD marks', d: 'Show or hide the marks from the study’s CAD report (key K, toolbar chip, ring).', ids: ['cadOnOpen', 'cadChip', 'cadRing', 'cadTomoNear', 'cadMatchView', 'cadModalities', 'cadKey', 'L:Copy the CAD check (mammograms)'] },
       { t: 'Mammograms: tomo loading and memory', d: 'Make tomosynthesis load faster and use less memory. Off until you switch them on.', ids: ['tomoNearOnly', 'tomoNearSlices', 'tomoAhead', 'tomoFreeHidden', 'tomoCacheMB', 'L:Copy the tomo memory check', 'L:Free images and measure (10 s test)'] },
       { t: 'Current vs prior frames', d: 'A colored frame round each image. It never covers the image.', ids: ['paneBorders', 'paneFramePx', 'paneFrameRadius'] },
-      { t: 'Text on the image', d: 'Patient age and study date in each pane.', ids: ['ageHighlight', 'cueFontPx', 'dateStyle', 'paneDatePill'] },
+      { t: 'Text on the image', d: 'Patient age and study date in each pane.', ids: ['ageHighlight', 'cueFontPx', 'dateStyle', 'paneDatePill', 'paneDateFallback'] },
     ] },
     { id: 'colors', icon: '●', name: 'Colors', desc: 'Every color the script uses. Changes show at once.', fromGroup: 'colors' },
     { id: 'sw', icon: '⧉', name: 'Series window', desc: 'The pop-out window that lists the studies and their series.', sections: [
@@ -10118,29 +10120,96 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const e = String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     return older ? e.replace(/\b(\d{4})\b/, '<span class="yr" style="color:' + (cfg.colorYear || '#8fd0ff') + '">$1</span>') : e;
   }
+  // v4.3.0: the viewer's OWN date/time line ("Oct 15, 2025 10:28:44 CST") carries the
+  // color code, the way the age does: the date bold orange (pill if chosen), the year
+  // of an earlier-year prior blue, the time muted orange. Only that text is wrapped in
+  // a span; if the viewer rewrites the line the wrap is undone and redone. The script's
+  // own top-right date is no longer added when such a line exists.
+  const DATE_LINE_RE = /^(\s*)((?:[A-Z][a-z]{2,8}\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2}))(\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?(?:\s+[A-Z]{2,5})?)?\s*$/;
+  const dateMarks = new Set();
+  function paneOverlay(pane) {
+    for (let host = pane.parentElement, k = 0; host && k < 4; host = host.parentElement, k++) {
+      const ov = host.querySelector('.imageViewerViewportOverlay');
+      if (ov && !ov.contains(pane)) return ov;
+      if (host.classList && host.classList.contains('removable')) break;
+    }
+    return pane.querySelector('.imageViewerViewportOverlay') || null;
+  }
+  function dateUnmark(m) {
+    const untouched = m.orig.isConnected && m.orig.nodeValue === m.origVal;
+    try { m.span.remove(); } catch (e) {}
+    try { if (m.after) m.after.remove(); } catch (e) {}
+    if (untouched) m.orig.nodeValue = m.full;   // put the line back as the viewer wrote it
+  }
+  function dateMarksCheck() {
+    for (const m of [...dateMarks]) {
+      const ok = m.span.isConnected && m.orig.isConnected && m.orig.nodeValue === m.origVal && m.span.textContent === m.val && (!m.after || (m.after.isConnected && m.after.nodeValue === m.afterVal));
+      if (!ok) { dateUnmark(m); dateMarks.delete(m); }
+    }
+  }
+  function dateMarkDraw(m, pane) {
+    const kind = paneKind(pane, m.val);
+    const key = kind + '|' + pillCss() + '|' + (cfg.colorYear || '#8fd0ff') + '|' + (cfg.swTimeColor || '#c47f36');
+    if (m.span.dataset.k === key) return;
+    m.span.dataset.k = key; m.span.dataset.prvKind = kind;
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    m.span.innerHTML = '<span class="prv-d" style="' + pillCss() + '">' + yearHtml(m.date, kind === 'prior') + '</span>' +
+      (m.time ? '<span class="prv-t" style="color:' + (cfg.swTimeColor || '#c47f36') + '!important;font-weight:700!important;font-size:' + cuePx() + '!important">' + esc(m.time) + '</span>' : '');
+  }
+  function dateMarkPane(pane) {
+    const ov = paneOverlay(pane);
+    const root = ov || pane.closest('.viewportContainer') || null;
+    if (!root) return false;
+    for (const m of dateMarks) if (root.contains(m.span)) { dateMarkDraw(m, pane); return true; }
+    const blocks = [...root.querySelectorAll('.topright, [class*="topRight"]')];
+    if (!blocks.length) blocks.push(root);
+    for (const b of blocks) {
+      const tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      for (let t = tw.nextNode(); t; t = tw.nextNode()) {
+        const par = t.parentElement;
+        if (!par || par.closest('[data-pan-revert-ui]') || par.closest('.prv-age')) continue;
+        const v = t.nodeValue; if (v.length > 60) continue;
+        const x = DATE_LINE_RE.exec(v); if (!x) continue;
+        if (/DOB|birth/i.test((par.textContent || '').slice(0, 80))) continue;   // never a birth date
+        const val = x[2] + (x[3] || '');
+        const mid = t.splitText(x[1].length);
+        const after = val.length < mid.nodeValue.length ? mid.splitText(val.length) : null;
+        const span = document.createElement('span'); span.className = 'prv-date';
+        mid.replaceWith(span); span.textContent = val;
+        const m = { orig: t, origVal: t.nodeValue, span, val, date: x[2], time: x[3] || '', after, afterVal: after ? after.nodeValue : null, full: v };
+        dateMarks.add(m); dateMarkDraw(m, pane);
+        return true;
+      }
+    }
+    return false;
+  }
+  function dateDiag() {
+    const shape = (t) => t.replace(/[A-Za-z]+/g, (w) => /^(Acq|Loc|AM|PM|[A-Z]{3})$/.test(w) ? w : 'a' + w.length).replace(/\d/g, '#');
+    const L = ['date line: ' + (cfg.paneDatePill === false ? 'OFF' : 'on') + ', marked ' + dateMarks.size + ', own dates ' + ownPills.size + ', fallback ' + (cfg.paneDateFallback === false ? 'OFF' : 'on')];
+    const pane = bigPanes()[0], ov = pane && paneOverlay(pane);
+    L.push('  overlay for pane 1: ' + (ov ? 'found' : 'NOT found'));
+    if (ov) for (const b of ov.querySelectorAll('.topright, [class*="topRight"]')) {
+      const tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT); let n = 0;
+      for (let t = tw.nextNode(); t && n < 10; t = tw.nextNode()) { if (!t.nodeValue.trim()) continue; n++; const pe = t.parentElement; L.push('  topright ' + pe.tagName.toLowerCase() + (typeof pe.className === 'string' && pe.className.trim() ? '.' + pe.className.trim().split(/\s+/).slice(0, 2).join('.') : '') + ' "' + shape(t.nodeValue).slice(0, 60) + '"' + (DATE_LINE_RE.test(t.nodeValue) ? ' <- date' : '')); }
+    }
+    return L.join('\n');
+  }
   function paneDateTick() {
     if (cfg.paneDatePill === false || !cfg.enabled) {
       for (const [, t] of ownPills) t.remove(); ownPills.clear();
       unshiftOverlays();
+      for (const m of [...dateMarks]) { dateUnmark(m); dateMarks.delete(m); }
       for (const el of document.querySelectorAll('[data-prv-pill]')) { el.style.cssText = el.dataset.prvOrig || ''; delete el.dataset.prvPill; delete el.dataset.prvOrig; }
       return;
     }
     const panes = bigPanes();
+    dateMarksCheck();
     for (const pane of panes) {
-      const scope = pane.closest('.imageViewerViewport, .viewportContainer, [class*="viewport"]') || pane.parentElement || pane;
-      let styled = false;
-      for (const el of scope.querySelectorAll('div, span, p, td, li')) {
-        if (el.closest('[data-pan-revert-ui]') || el.children.length) continue;
-        const t = (el.textContent || '').trim();
-        if (t.length > 40 || !PANE_DATE_RE.test(t)) continue;
-        const kind = paneKind(pane, t);
-        const css = pillCss(); if (el.dataset.prvPill !== '1' || el.dataset.prvKind !== kind || el.dataset.prvSig !== css || !el.style.boxShadow) { if (el.dataset.prvPill !== '1') el.dataset.prvOrig = el.style.cssText; el.dataset.prvPill = '1'; el.dataset.prvKind = kind; el.dataset.prvSig = css; el.style.cssText = (el.dataset.prvOrig || '') + ';' + css; }
-        styled = true;
-      }
+      const styled = dateMarkPane(pane);
       let own = ownPills.get(pane);
       if (styled) { if (own) { own.remove(); ownPills.delete(pane); unshiftOverlays(pane); } continue; }
       // No date text in this pane's overlay: show our own.
-      const d = paneStudyDate(pane);
+      const d = cfg.paneDateFallback === false ? '' : paneStudyDate(pane);
       if (!d) { if (own) { own.remove(); ownPills.delete(pane); unshiftOverlays(pane); } continue; }
       if (!own) {
         own = document.createElement('div');
@@ -10335,6 +10404,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const panes = bigPanes();
     L.push('panes: ' + panes.length + ', own pills: ' + ownPills.size + ', shifted: ' + shifted.size);
     try { L.push(ageDiag()); } catch (e) { L.push('age diag err ' + e.message); }
+    try { L.push(dateDiag()); } catch (e) { L.push('date diag err ' + e.message); }
     try { L.push(linkedDiag()); } catch (e) { L.push('linked diag err ' + e.message); }
     for (const [blk, pn] of shifted) L.push('  shifted ' + nm(blk) + ' pane#' + panes.indexOf(pn) + ' shift=' + blk.dataset.prvShift + ' inlineTranslate=' + blk.style.translate + ' inlineTransform=' + blk.style.transform + ' rect=' + R(blk.getBoundingClientRect()));
     panes.slice(0, 2).forEach((pane, i) => {
