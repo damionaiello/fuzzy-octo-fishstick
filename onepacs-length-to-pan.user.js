@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.2.0
+// @version      4.2.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.2.0';
+  const SCRIPT_VERSION = '4.2.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -227,7 +227,7 @@
     colorDayBracket: '#ff9f0a', // v3.39: that bracket's color (orange, like the pill outline)
     swListDate: 'soft',         // v3.46: left-list dates: 'soft' (amber text, chosen Dec 16), 'text' (bold orange), 'rect' (orange box, no outline), 'pill'
     colorListDate: '#e0a050',   // v3.46: color of the left-list dates (amber)
-    swSameMod: 'fill',          // v3.97.0: priors with the current study's modality get a pink cue on their modality box: 'fill', 'letters', 'dot', 'off'
+    swSameMod: 'off',           // v3.97.0: priors with the current study's modality get a pink cue on their modality box: 'fill', 'letters', 'dot', 'off' (off by default since v4.2.1, owner's choice)
     swPriorRows: 'pane',        // v3.46: prior rows in the list: 'pane' (soft purple while hung in a viewer pane, other ticked rows gray; chosen Dec 16), 'checked', 'off'
     colorTicked: '#b9a6e6',     // v3.83: ticked prior not in a pane: faint lavender check + row (was gray; owner's pick Dec 17)
     colorPriorRow: '#bf5af2',   // v3.46: that purple (same as the prior pane frame)
@@ -301,7 +301,7 @@
   // e.g. the ring went back to the default list once more), and a backup made by an older
   // version gets the moves that are newer than it when it is imported. A NEW one-time flag goes
   // in this list, with the version that made the move.
-  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87' };
+  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87', sameModOff421: '4.2.1' };
   const MIGRATION_FLAGS = Object.keys(MIGRATIONS);
   const verLt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; } return false; };
   function migrateCfg() {
@@ -340,6 +340,8 @@
   if (!cfg.ring370) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Stack')) rt.unshift('Stack'); cfg.radialTools = rt; cfg.radialMore = (Array.isArray(cfg.radialMore) ? cfg.radialMore : DEFAULTS.radialMore).filter((t) => t !== 'Stack'); cfg.ring370 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   // v3.87: put the new Cobb tool in a saved ring once (right after Angle); it can be unticked in ⚙.
   if (!cfg.cobbRing387) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Cobb') && !(Array.isArray(cfg.radialMore) && cfg.radialMore.includes('Cobb'))) { const i = rt.indexOf('Angle'); rt.splice(i >= 0 ? i + 1 : rt.length, 0, 'Cobb'); } cfg.radialTools = rt; cfg.cobbRing387 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  // v4.2.1: the pink same-modality cue is off by default now. A saved 'fill' was the old default, so it turns off once; a look picked in ⚙ later stays.
+  if (!cfg.sameModOff421) { if (cfg.swSameMod === 'fill') cfg.swSameMod = 'off'; cfg.sameModOff421 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   }
   migrateCfg();
   const RETURN_AFTER_ALL = ['Ellipse', 'ROI', 'Rectangle', 'Angle', 'Probe', 'Arrow', 'Freehand', 'Polygon'];   // v3.98.0
@@ -5729,7 +5731,7 @@ aside{border-right:.5px solid var(--line);display:flex;flex-direction:column;min
 #list[data-sm="dot"] .study.samemod .mod::after{content:"";position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:#ff4fa0;box-shadow:0 0 0 2px var(--bg,#1c1c1e)}
 .study .d{color:var(--sub);font-size:11.5px;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;row-gap:2px;column-gap:6px}
 .study .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.study.virt .n{font-style:italic;opacity:.8}.study.virt .mod{border-style:dashed}
+.study.virt .n{font-style:italic;opacity:.8}
 .study.cur{position:relative;background:var(--g10,rgba(48,209,88,.1))}.study.cur.on{background:var(--g16,rgba(48,209,88,.16))}
 .study.cur::before,.study.cur::after{content:"";position:absolute;top:2px;bottom:2px;width:7px;border:2.5px solid var(--green,#30d158);pointer-events:none}
 .study.cur::before{left:0;border-right:0;border-radius:6px 0 0 6px}.study.cur::after{right:0;border-left:0;border-radius:0 6px 6px 0}
@@ -6061,7 +6063,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     list.classList.toggle('dayb', dayPos.size > 0);
     list.dataset.ds = cfg.swListDate || 'soft';      // v3.46: left-list date style
     list.dataset.pr = cfg.swPriorRows || 'pane';     // v3.46: purple prior rows
-    list.dataset.sm = cfg.swSameMod || 'fill';       // v3.97.0: pink cue on same-modality priors
+    list.dataset.sm = cfg.swSameMod || 'off';       // v3.97.0: pink cue on same-modality priors
     const curMods = swImageMods((studies.find((x) => x.current) || {}).mod);
     reconcile(list, shown, (s) => s.key, (s) => {
       const n = el(doc, 'div', 'study', '<div class="check"></div><div class="mod"></div><div class="meta"><div class="n"></div><div class="d"></div></div><span class="lkb" title="Reading this study too (linked)? Click to show it blue like the current study. Click again to undo.">🔗</span>');

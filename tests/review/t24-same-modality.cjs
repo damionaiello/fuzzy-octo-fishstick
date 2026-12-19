@@ -23,9 +23,12 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   const rows = () => pop.evaluate(() => ({ sm: document.querySelector('#list').dataset.sm, rows: [...document.querySelectorAll('.study[data-key]')].map((n) => { const m = n.querySelector('.mod'), cs = getComputedStyle(m), dot = getComputedStyle(m, '::after'); return { mod: m.textContent, cur: n.classList.contains('cur'), same: n.classList.contains('samemod'), bg: cs.backgroundColor, color: cs.color, dot: dot.content !== 'none' && dot.content !== '' ? dot.backgroundColor : '' }; }) }));
   const pinkBg = (c) => /rgba\(255, 55, 140/.test(c);
   let r = await rows();
-  console.log('T24a default: pink modality box');
+  console.log('T24a default: off; with "fill" the prior CT gets a pink modality box');
+  { const r0 = await rows(); R.check('T24a off by default: no pink anywhere', r0.sm === 'off' && r0.rows.every((x) => !/rgba\(255, 55, 140/.test(x.bg)), r0); }
+  await vp.evaluate(() => { window.__T.cfg.swSameMod = 'fill'; window.__T.swRender && window.__T.swRender(); }); await sleep(1200);
+  r = await rows();
   R.check('T24a three studies: current CT, prior CT, prior CR', r.rows.length === 3 && r.rows[0].cur && r.rows[0].mod === 'CT' && r.rows[1].mod === 'CT' && r.rows[2].mod === 'CR', r.rows);
-  R.check('T24a the list style is "fill" by default', r.sm === 'fill', r.sm);
+  R.check('T24a the list style is "fill" once picked', r.sm === 'fill', r.sm);
   R.check('T24a the prior CT is marked and its box is pink', r.rows[1].same && pinkBg(r.rows[1].bg), r.rows[1]);
   R.check('T24a the current CT has no cue', !r.rows[0].same && !pinkBg(r.rows[0].bg), r.rows[0]);
   R.check('T24a the prior CR has no cue', !r.rows[2].same && !pinkBg(r.rows[2].bg), r.rows[2]);

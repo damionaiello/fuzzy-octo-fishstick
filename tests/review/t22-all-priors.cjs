@@ -86,6 +86,7 @@ const hist = (uids) => uids.map((u, i) => ({ id: 'r' + i, cur: i === 0, stamp: '
     let L = await popList(t.pop);
     R.check('T22a no server call before any click', s.calls.length === 0, s.calls.length);
     R.check('T22a the pop-out lists the 4 missing priors as Study History rows', L.filter((x) => x.virt).length === 4 && L.length === 7, L.map((x) => (x.virt ? '*' : '') + x.text));
+    R.check('T22a Study History rows have no outline on their modality box (italic text is the cue)', (await t.pop.evaluate(() => [...document.querySelectorAll('#list .study.virt .mod')].every((m) => getComputedStyle(m).borderTopStyle === 'none'))));
     R.check('T22a they sit in date order with the rest (CT Oct 2026 right after the current study)', L[1] && L[1].text === 'CT CHEST WO CONTRAST' && L[1].virt, L.map((x) => x.text));
     R.check('T22a modality shown for a Study History row', L[1] && L[1].mod === 'CT', L[1]);
     R.check('T22a nothing added to the viewer yet', s.inserted.length === 0, s.inserted);
