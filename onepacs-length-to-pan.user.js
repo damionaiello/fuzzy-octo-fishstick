@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.4.0
+// @version      4.4.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.4.0';
+  const SCRIPT_VERSION = '4.4.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -9372,7 +9372,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   // when a blank line follows it.
   // v3.62.6: lines after the impression that are not part of it (tech notes, contrast, workstation, "*****").
   function RPT_STOP_RE_() { return /^(tech(nologist)?\s+comments?|contrast\s+(amount|name|type|volume)|iv\s+contrast|dictated\s+on\s+workstation|transcribed\s+by|\*{3,})/i; }
-  function rptOkName(n) { n = String(n || '').trim(); return !!n && /[a-z]{2}/i.test(n) && !/\bunknown\b/i.test(n) && !/^s:\s*\d/i.test(n) && !/\d{4}-\d{2}-\d{2}/.test(n); }
+  function rptOkName(n) { n = String(n || '').trim(); return !!n && /[a-z]{2}/i.test(n) && !/\bunk[a-z]*own\b|\bunknwn\b/i.test(n) && !/^s:/i.test(n) && !/\bverifying\s+(organi[sz]ation|observer)\b/i.test(n) && !/\d{4}-\d{2}-\d{2}/.test(n); }   // v4.2.2: also "s:-- - UNKOWN, Verifying Organization" (an SR's empty verifier)
   function tidyReportText(t) {
     const src = String(t || '').split('\n').map((l) => l.trim());
     const out = []; let blank = false;
@@ -9383,6 +9383,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       const prev = out[out.length - 1];
       const ends = /[.:;!?)\]"]$/.test(prev);
       if (item.test(l)) out.push('', l);
+      else if (/^[A-Za-z][A-Za-z .\/#()-]{1,30}:(\s|$)/.test(l) || /:$/.test(prev) || (prev.length < 40 && /^[A-Za-z][A-Za-z .\/#()-]{1,30}:\s/.test(prev))) out.push(l);   // v4.2.2: "MRN: …", "Comparison:" keep their own line
       else if (ends && blank) out.push('', l);
       else out[out.length - 1] = prev + (/-$/.test(prev) && !/\s-$/.test(prev) ? '' : ' ') + l;
       blank = false;
@@ -9399,12 +9400,14 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const sig = si >= 0 ? lines[si] : '';
     const GEN_HEAD = /^([A-Z][A-Z0-9 \/&(),-]{2,40}):\s*(.*)$/;
     const isHead = (l) => { const h = HEAD_RE.exec(l); return (h && (l === l.toUpperCase() || /:/.test(l.slice(0, 30)))) || GEN_HEAD.test(l); };
-    const grab = (i, nameRe, cap) => {
+    const grab = (i, nameRe, cap, loose) => {   // v4.2.2: loose = FINDINGS: keep going past "Label:" lines (MRN:, Comparison:, INDICATION:) down to the signature
       const first = lines[i].replace(new RegExp('^.*?\\b(' + nameRe + ')\\b\\s*:?\\s*', 'i'), '').replace(/\s*(Electronically\s+signed\b.*)$/i, '');
       const body = first ? [first] : [];
       for (let k = i + 1; k < lines.length && body.join('\n').length < cap; k++) {
         const l = lines[k];
-        if (SIG_RE.test(l) || isHead(l) || RPT_STOP_RE_().test(l)) break;                                 // signature or next section heading
+        if (SIG_RE.test(l) || RPT_STOP_RE_().test(l)) break;                                 // signature
+        if (loose ? /^(IMPRESSIONS?|CONCLUSIONS?)\b\s*:?/i.test(l) : isHead(l)) break;                   // next section heading
+        if (loose && !body.filter(Boolean).length && new RegExp('^(' + nameRe + ')\\s*:?$', 'i').test(l)) continue;   // the heading repeated ("FINDING:" then "Finding:")
         if (!l && body.length && !body[body.length - 1]) continue;              // no double blank lines
         body.push(l);
       }
@@ -9419,7 +9422,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (i >= 0) { out.impression = grab(i, 'IMPRESSIONS?|CONCLUSIONS?', 2500); out.section = /CONCLUSION/i.test(lines[i]) && !/IMPRESSION/i.test(lines[i]) ? 'CONCLUSION' : 'IMPRESSION'; }
     if (!out.impression) {
       const f = find('FINDINGS?');
-      if (f >= 0) { out.impression = grab(f, 'FINDINGS?', 4000); out.section = 'FINDINGS'; i = f; }
+      if (f >= 0) { out.impression = grab(f, 'FINDINGS?', 4000, true); out.section = 'FINDINGS'; i = f; }
     }
     if (!out.impression) {   // the lowest section: back from the signature to the nearest heading, else the last paragraph
       const end = si >= 0 ? si : lines.length;
@@ -9454,7 +9457,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (sig && !/electronically\s+signed|e-?signed/i.test(sig)) { out.signer = ''; out.signedAt = ''; }   // labelled lines below are more precise
     const val = (re) => { for (const l of lines) { const mm = re.exec(l); if (mm && mm[1].trim()) return mm[1].trim(); } return ''; };
     if (!out.signer) {
-      const n = val(/^signed\s+by\s*:\s*(.+)$/i);
+      const n = val(/^signed\s+by\s*:?\s*(.+)$/i);   // v4.2.2: "Signed By Name" without a colon too
       if (rptOkName(n)) { out.signer = n.slice(0, 80); out.signedAt = (val(/^signed\s*\((?:electronic\s+signature|e-?sig\w*)\)\s*:\s*(.+)$/i) || val(/^signed\s+(?:dt\/tm|date(?:\/time)?|on)\s*:\s*(.+)$/i) || out.signedAt).slice(0, 60); out.sigKind = 'signed'; }
     }
     if (!out.signer) {
@@ -9622,6 +9625,12 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       const h = parseReport(f.html);
       if (h.impression && (!p || !p.impression || /^(IMPRESSION|CONCLUSION)$/.test(h.section || ''))) p = Object.assign({}, h, p ? (rptOkName(p.signer) ? { signer: p.signer, signedAt: p.signedAt || h.signedAt, sigKind: p.sigKind, status: p.status || h.status } : { signer: h.signer, signedAt: h.signedAt, sigKind: h.sigKind, status: p.status || h.status }) : {});
     }
+    // v4.2.2 (owner: "s:-- - UNKOWN, Verifying Organization" while the page said "Signed By <name>"):
+    // the SR's own fields had no usable signer, so take it from the report page's text.
+    if (p && p.impression && !rptOkName(p.signer) && f.html) {
+      try { const h = parseReport(f.html); if (rptOkName(h.signer)) { p = Object.assign({}, p, { signer: h.signer, signedAt: p.signedAt || h.signedAt, sigKind: h.sigKind }); } } catch (e) {}
+    }
+    if (p && p.signer && !rptOkName(p.signer)) p = Object.assign({}, p, { signer: '' });
     p = p || { impression: '', lines: 0 };
     const r = p.impression ? Object.assign({ ok: true, source: 'sr', how: m.how + (f.ds ? '' : ', HTML page') }, p) : { ok: false, why: 'the SR has no report text' + (f.html ? ' (HTML page, ' + f.html.length + ' chars)' : '') };
     if (key) { SR_CACHE.set(key, r); capMap(SR_CACHE, 150); }
