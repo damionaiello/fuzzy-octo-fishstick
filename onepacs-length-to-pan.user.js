@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.3.0
+// @version      4.4.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.3.0';
+  const SCRIPT_VERSION = '4.4.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -258,6 +258,7 @@
     swColorCur: '#0a84ff',      // series window: current-study panes on the map, its thumbnail rings/badges
     swColorPrior: '#9b4dca',    // series window: prior panes on the map, their thumbnail rings/badges
     swColorCurStudy: '#0a84ff', // v3.79: blue like the viewer and linked studies (was green #30d158); // series window: CURRENT badge, brackets and outline of the current study     // v3.23.3: same-day time left of the list's date pill (soft mint; was white)
+    swEarlyTiles: true,         // v4.4.0: a picked study lists its series at once, before OnePacs's thumbnails arrive
     swThumbNum: 'images',       // v3.78: number in a thumbnail's corner: 'images' (image count), 'both' (count + series #) or 'series' (OnePacs's series #)
     swDateStyle: 'big',         // pop-out study dates: 'big' (larger orange/gray pill before the name) or 'pill' (pill after the name)
     priorsFollow: 'link',       // Page Up/Down on the current study also moves panes showing a prior: 'link' (only while Link is on), 'always', 'off'
@@ -1838,6 +1839,12 @@
       'watchers: list ' + (swObs ? 'on' : 'off') + ', right-click menu ' + (nativeWatch ? 'ON (should be off)' : 'off') + ', tool row ' + (hideObs ? 'ON' : 'off') + ', shifted overlays ' + shifted.size,
       'job: runs, avg ms, max ms, ms per minute'];
     for (const [k, r] of Object.entries(PERF.t).sort((a, b) => b[1].ms - a[1].ms)) L.push('  ' + k + ': ' + r.n + ', ' + (r.ms / r.n).toFixed(1) + ', ' + r.max.toFixed(1) + ', ' + (r.ms / mins).toFixed(0));
+    // v4.4.0: how long a study picked in the pop-out took to show its series (newest last)
+    try {
+      const c = SWE.clicks.filter((x) => !x.had);
+      L.push('pop-out picks: series listed early ' + SWE.shown + 'x, pictures from the cache ' + SWE.painted + (cfg.swEarlyTiles === false ? ' (early series OFF)' : ''));
+      for (const x of c.slice(-8)) L.push('  ' + Math.round((Date.now() - x.t) / 1000) + ' s ago: row reacted ' + (x.react != null ? x.react + ' ms (' + x.how + ')' : '-') + ', early series ' + (x.early != null ? x.early + ' ms' : '-') + ', OnePacs thumbnails ' + (x.list != null ? x.list + ' ms' : 'not yet'));
+    } catch (e) {}
     return L.join('\n');
   }
   function copyPerfReport() {
@@ -2582,6 +2589,7 @@
       { k: 'swAlign', label: 'Align views (same series order in every study)', type: 'bool', apply: swRefresh },
       { k: 'swGroupOrder', label: 'Align views order', type: 'select', opts: Object.keys(SW_GROUP_ORDERS).map((k) => [k, SW_GROUP_ORDERS[k].map((g) => SW_GROUP_NAMES[g]).join(', ')]), apply: swRefresh, help: 'Paperwork (dose sheets, scanned documents, reports) is always last. Lung windows = CT series with a lung window or lung kernel. X-ray views (AP, LAT…) sit in \u201cMIPs and other\u201d. Your own drags in a study always win.' },
       { label: 'Learned view order', type: 'info', text: () => (cfg.swViewOrder ? 'Learned from your drags' : 'Default (AP, PA, LAT, OBL…)'), action: ['Forget', () => { cfg.swViewOrder = null; save(); swRefresh(); }] },
+      { k: 'swEarlyTiles', label: 'Show a picked study\u2019s series right away', type: 'bool', apply: () => { swStudiesMemo.t = 0; swRefresh(); }, help: 'Lists the series (name and image count) as soon as you pick a study, from the viewer\u2019s own records, while OnePacs is still drawing its thumbnails. Pictures fill in when OnePacs has them. Nothing extra is downloaded.' },
       { k: 'swThumbNum', label: 'Number on each thumbnail', type: 'select', opts: [['images', 'Number of images'], ['both', 'Images and series number'], ['series', 'Series number (OnePacs)']], apply: swRefresh, help: 'Number of images helps pick the thicker slices (e.g. 150 images instead of the 600-image source). The series number is always in the thumbnail\u2019s tooltip.' },
       { k: 'swDateStyle', label: 'Study dates', type: 'select', opts: [['big', 'Big pill before the name'], ['pill', 'Pill after the name']], apply: swRefresh },
       { k: 'swListDate', label: 'Dates in the study list (left)', type: 'select', opts: [['soft', 'Softer amber text'], ['text', 'Bold orange text'], ['rect', 'Soft orange box, no outline'], ['pill', 'Orange pill (as before)']], apply: swRefresh, help: 'The cards on the right and the viewer panes keep the pill.' },
@@ -2683,7 +2691,7 @@
       { t: 'The window', ids: ['L:Series window', 'swButton', 'swHideInViewer', 'swRaise', 'swDragToViewer'] },
       { t: 'Which studies are shown', ids: ['swMaxStudies', 'swRelevantOnly', 'swAutoPrior', 'swPriorRows', 'swSameMod', 'swOpenedLinked'] },
       { t: 'Order of the series', d: 'Line up the same views across studies.', ids: ['swAlign', 'swGroupOrder', 'L:Learned view order'] },
-      { t: 'Thumbnails', d: 'The number in each thumbnail\u2019s corner.', ids: ['swThumbNum'] },
+      { t: 'Thumbnails', d: 'Series shown right away, and the number in each thumbnail\u2019s corner.', ids: ['swEarlyTiles', 'swThumbNum'] },
       { t: 'Dates', ids: ['swDateStyle', 'swListDate', 'swDayBracket'] },
       { t: 'Layout buttons', d: 'The four spaces left of the pane map, top to bottom.', ids: ['swQBtn1', 'swQBtn2', 'swQBtn3', 'swQBtn4'] },
       { t: 'Pane map and sizes', ids: ['swPaneDrag', 'swShowSelected', 'swMapH', 'swAsideW'] },
@@ -5145,6 +5153,77 @@
       try { swThumbs(); } catch (e) {}
     } catch (e) { log('all priors: thumbnail: ' + e.message); }
   }
+  // --- v4.4.0: a picked prior's series at once -------------------------------------
+  // OnePacs's side list shows a prior's series only once their thumbnail pictures have come from
+  // the server. While the viewer is busy downloading other images that takes seconds (the gray
+  // boxes the radiologist waited on, Dec 18). The viewer already holds every opened study's series
+  // records (OHIF display sets), so the pop-out lists them right away: name, image count, and
+  // click, drag and Page Up/Down work (they load through OHIF, like a Study History prior). The
+  // picture is drawn only from an image OnePacs has already downloaded or is downloading (nothing
+  // extra is asked from the server); OnePacs's own thumbnails replace these tiles when they arrive.
+  const SW_EARLY = new Map();   // study key -> { uid, list }
+  const SWE = { clicks: [], shown: 0, painted: 0 };
+  function swEarlyStudy(s, all) {
+    const want = Date.parse(s.dateText); if (isNaN(want)) return null;
+    const words = (t) => new Set(String(t || '').toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length > 1));
+    const sw = words(s.desc); let best = -1, pick = null, tie = false;
+    for (const st of all) {
+      const x = stampOfDicom(st.studyDate, st.studyTime); if (!x) continue;
+      if (Date.parse(MON3[x.mo - 1] + ' ' + x.d + ', ' + x.y) !== want) continue;
+      let n = [...words(st.studyDescription)].filter((w) => sw.has(w)).length;
+      if (s.timeText && st.studyTime && String(st.studyTime).replace(/\D/g, '').slice(0, 4) === s.timeText.replace(':', '')) n += 5;
+      if (n > best) { best = n; pick = st; tie = false; } else if (n === best) tie = true;
+    }
+    return pick && !tie ? pick : null;   // two equally good matches: wait for OnePacs's own thumbnails
+  }
+  function swEarlySeries(s) {
+    if (cfg.swEarlyTiles === false || !cfg.enabled || s.virtual) return [];
+    const mods = String(s.mod || '').split(/[^A-Z]+/).filter(Boolean);
+    if (mods.length && mods.every((m) => SW_NONIMAGE.test(m))) return [];
+    const all = ohifStudies(); if (!all.length) return [];
+    const st = swEarlyStudy(s, all); if (!st) return [];
+    const uid = String(st.studyInstanceUid || st.studyInstanceUID || '');
+    const m = SW_EARLY.get(s.key);
+    if (m && m.uid === uid) return m.list;
+    let sets = []; try { sets = typeof st.getDisplaySets === 'function' ? st.getDisplaySets() : st.displaySets; } catch (e) {}
+    if (!Array.isArray(sets) || !sets.length) return [];
+    const list = sets.map((ds, k) => {
+      const g = (n) => { try { return typeof ds.getAttribute === 'function' ? ds.getAttribute(n) : ds[n]; } catch (e) { return ds[n]; } };
+      const entry = document.createElement('div'); entry.__apDs = ds;
+      const thumb = document.createElement('canvas'); thumb.width = 128; thumb.height = 128;
+      const desc = String(g('seriesDescription') || ('Series ' + (g('seriesNumber') || k + 1))).trim();
+      const x = { entry, thumb, desc, count: String(g('seriesNumber') || ''), shown: false, early: true, painted: false, key: s.key + '#' + k + '|' + desc };
+      x._ids = [g('displaySetInstanceUid'), g('seriesInstanceUid')].filter(Boolean).map(String);
+      return x;
+    });
+    SW_EARLY.set(s.key, { uid, list }); capMap(SW_EARLY, 40);
+    return list;
+  }
+  // The picture, only from cornerstone's own cache (an image OnePacs downloaded or is downloading).
+  function swEarlyPaint(x) {
+    if (x.painted || Date.now() - (x.tried || 0) < 1000) return;
+    x.tried = Date.now();
+    const C = cs(); const ic = C && C.imageCache;
+    const imgs = x.entry && x.entry.__apDs && x.entry.__apDs.images;
+    if (!ic || typeof ic.getImageLoadObject !== 'function' || !Array.isArray(imgs) || !imgs.length) return;
+    const idOf = (im) => {
+      try { if (im && typeof im.getImageId === 'function') return im.getImageId(); } catch (e) {}
+      try { const O = pkg('OHIF'); const id = O.viewerbase.getImageId(im); if (id) return id; } catch (e) {}
+      return im && im.imageId;
+    };
+    for (const i of [...new Set([Math.floor((imgs.length - 1) / 2), 0, imgs.length - 1])]) {
+      const id = idOf(imgs[i]); if (!id) continue;
+      let lo = null; try { lo = ic.getImageLoadObject(id); } catch (e) {}
+      if (!lo || !lo.promise) continue;
+      x.painted = 'waiting';
+      lo.promise.then((image) => {
+        try { if (typeof C.renderToCanvas === 'function') C.renderToCanvas(x.thumb, image); else if (typeof image.getCanvas === 'function') { const c = image.getCanvas(); x.thumb.width = c.width; x.thumb.height = c.height; x.thumb.getContext('2d').drawImage(c, 0, 0); } else throw new Error('no way to draw'); x.painted = true; SWE.painted++; }
+        catch (e) { x.painted = false; }
+        try { swThumbs(); } catch (e) {}
+      }, () => { x.painted = false; });
+      return;
+    }
+  }
   function apLoadInto(ds, idx) {
     const O = pkg('OHIF'); const lm = O && O.viewerbase && O.viewerbase.layoutManager;
     if (!lm || typeof lm.rerenderViewportWithNewDisplaySet !== 'function') return false;
@@ -5370,6 +5449,8 @@
       });
     }
     for (const s of studies) s.series.forEach((x, k) => { x.key = s.key + '#' + k + '|' + x.desc; });
+    // v4.4.0: a picked study whose thumbnails OnePacs hasn't drawn yet lists its series at once.
+    try { for (const s of studies) if (!s.series.length && swSel && swSel.has(s.key)) { const e = swEarlySeries(s); if (e.length) { s.series = e; s.early = true; } } } catch (e) {}
     // Current study = first in OnePacs's list. Relevant = same body region as the
     // current study (from the description: chest, foot/ankle, lumbar spine…). If the
     // current study names no body region, same modality counts instead. If OnePacs
@@ -5815,6 +5896,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
 .th .im{position:relative;width:120px;height:90px;border-radius:8px;overflow:hidden;background:#000;box-shadow:0 0 0 .5px var(--line);transition:transform .16s var(--ease),box-shadow .16s var(--ease)}
 .th:hover .im{transform:translateY(-2px);box-shadow:0 0 0 .5px var(--line),0 8px 18px rgba(0,0,0,.45)}
 .th .im canvas,.th .im img{width:100%;height:100%;object-fit:contain;display:block}
+.th.early .im{background:linear-gradient(100deg,#1c1c1e 30%,#2c2c2e 50%,#1c1c1e 70%);background-size:220% 100%;animation:sheen 1.1s linear infinite}
 .th .im .c{position:absolute;right:5px;bottom:4px;font-size:10px;color:#fff;background:rgba(0,0,0,.55);border-radius:4px;padding:0 4px}
 .th .im .c.n{font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.7)}
 .th .im .dot{position:absolute;left:6px;top:6px;width:7px;height:7px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 2px rgba(0,0,0,.5)}
@@ -6116,6 +6198,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       dd.style.display = s.dateText ? '' : 'none';   // no date found: no pill (never other text)
       n.classList.toggle('bigdate', (cfg.swDateStyle || 'big') === 'big');
       const row = n.querySelector('.row');
+      { const ck = SWE.clicks.find((c) => c.key === s.key && c.list == null && !c.had); if (ck && s.series.length) { if (s.early) { if (ck.early == null) { ck.early = Date.now() - ck.t; SWE.shown++; } } else ck.list = Date.now() - ck.t; } }   // v4.4.0
       if (s.virtual && !s.series.length) {   // v3.96.0: a Study History prior: loaded only now that it was clicked
         const v = apStripText(s);
         const h = (v.wait ? '<div class="wait"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>' : '') + '<div class="none">' + esc(v.text) + '</div>';
@@ -6139,6 +6222,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         return t;
       }, (t, x) => {
         t._series = x;
+        t.classList.toggle('early', !!x.early && x.painted !== true);   // v4.4.0: listed before its picture came
         const im = t.querySelector('.im');
         const isImg = x.thumb && x.thumb.tagName === 'IMG';
         let pic = im.querySelector(isImg ? 'img' : 'canvas');
@@ -6195,8 +6279,12 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     swQueue = swQueue.then(async () => {
       const cands = [['date', s.dEl], ['name', s.descEl], ['modality', s.modEl], ['row', s.header]].filter(([, e]) => e && e.isConnected);
       cands.sort((a, b) => (b[0] === cfg.swExpandHow) - (a[0] === cfg.swExpandHow));
+      const ck = SWE.clicks.find((c) => c.key === s.key && c.react == null), t0 = Date.now();
       for (const [kind, e] of cands) {
-        if (await clickAndWatch(e, 500)) {
+        // v4.4.0: the way that worked before gets 2.5 s (OnePacs can be slow to react while it is
+        // downloading); a second click too early would close the row again.
+        if (await clickAndWatch(e, kind === cfg.swExpandHow ? 2500 : 500)) {
+          if (ck) { ck.react = Date.now() - t0; ck.how = kind; }
           if (cfg.swExpandHow !== kind) { cfg.swExpandHow = kind; save(); }
           log('study row reacted to a click on its ' + kind);
           return true;
@@ -6221,7 +6309,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   }
   function swEnsureOpen(s) {
     if (s.virtual) { apFetchOne(s.uid); return; }   // v3.96.0: the only time the server is asked for it
-    if (s.series.length) return;
+    if (s.series.length && !s.early) return;
     swExpandedByUs.add(s.key);
     swClickRow(s).then((ok) => { if (!ok) swToast('Couldn\u2019t open ' + (s.desc || 'that study') + ' in the viewer list.'); });
   }
@@ -6242,6 +6330,8 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         swToast('Showing up to ' + max + ' studies');
       }
       swSel.add(key);
+      SWE.clicks.push({ key, t: Date.now(), had: s.series.length > 0 }); if (SWE.clicks.length > 12) SWE.clicks.shift();   // v4.4.0: timing for the performance check
+      swStudiesMemo.t = 0;   // re-read now, so a picked study's series show at once
       swEnsureOpen(s);
     }
     swRender();
@@ -6265,6 +6355,8 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (!doc || doc.visibilityState === 'hidden') return;
     for (const t of doc.querySelectorAll('.th')) {
       const x = t._series, c = t.querySelector('.im canvas');
+      if (x && x.early && x.painted !== true) { swEarlyPaint(x); continue; }   // v4.4.0: no picture yet: keep the shimmer
+      t.classList.remove('early');
       if (x && c && x.thumb && x.thumb.tagName === 'CANVAS') drawInto(c, x.thumb, false);
     }
   }
@@ -6797,6 +6889,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   // own "frames" field is the last resort. Remembered per thumbnail entry.
   const swCountMemo = new WeakMap();
   function swDisplaySetOf(x) {
+    if (x.entry && x.entry.__apDs) return x.entry.__apDs;   // v4.4.0: series from OHIF's own records
     const B = pkg('Blaze');
     if (B && B.getData && x.entry) for (const n of [x.entry, ...x.entry.querySelectorAll('*')]) {
       let d = null; try { d = B.getData(n); } catch (e) {}
