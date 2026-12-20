@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.7.0
+// @version      4.7.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.7.0';
+  const SCRIPT_VERSION = '4.7.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -5105,6 +5105,26 @@
   }
   // Rows for the pop-out's list: Study History priors the viewer doesn't have (or loaded on
   // click but not shown in OnePacs's own list). real = the rows read from OnePacs's list.
+  // v4.7.1: a Study History row's date/time as the reporting window SHOWS it (its time zone),
+  // the year taken from the raw value (Study History shows "12/19 18:36"). Falls back to the raw value.
+  function apShownOk(x) {
+    if (!x || typeof x !== 'object') return null;
+    const n = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+    const o = { mo: n(x.mo), d: n(x.d), h: n(x.h), mi: n(x.mi), y: n(x.y) };
+    return o.mo && o.d && o.h != null && o.mi != null ? o : null;
+  }
+  function apHistDate(r) {
+    const raw = r.t != null ? new Date(r.t) : null;
+    const x = r.shown;
+    if (!x) return raw;
+    let best = null;
+    const years = x.y ? [x.y] : raw && !isNaN(raw) ? [raw.getFullYear() - 1, raw.getFullYear(), raw.getFullYear() + 1] : [];
+    for (const y of years) {
+      const c = new Date(y, x.mo - 1, x.d, x.h, x.mi);
+      if (!best || (raw && Math.abs(c - raw) < Math.abs(best - raw))) best = c;
+    }
+    return best || raw;
+  }
   function apVirtualStudies(real) {
     if (!apOn() || !AP.hist || !AP.hist.length) return [];
     const all = apViewerStudies();
@@ -5114,7 +5134,7 @@
     for (const r of AP.hist) {
       if (listed.has(r.uid)) continue;
       if (inViewer.has(r.uid) && !AP.load.has(r.uid)) continue;   // opened with the viewer: OnePacs lists it itself
-      const d = r.t != null ? new Date(r.t) : null;
+      const d = apHistDate(r);
       const ok = d && !isNaN(d);
       const dateText = ok ? MON3[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear() : '';
       const timeText = ok ? String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : '';
@@ -5270,7 +5290,7 @@
         const req = apReq(); if (!req || String(req.studyUids[0]) !== String(m.uid) || !Array.isArray(m.rows)) return;
         const sig = JSON.stringify(m.rows.map((r) => r && r.uid));
         const changed = sig !== AP.histSig; AP.histSig = sig;
-        AP.hist = m.rows.filter((r) => r && typeof r.uid === 'string' && /^\d+(\.\d+)+$/.test(r.uid)).map((r) => ({ uid: r.uid, mod: String(r.mod || '').slice(0, 20), desc: String(r.desc || '').slice(0, 90), t: typeof r.t === 'number' ? r.t : null }));
+        AP.hist = m.rows.filter((r) => r && typeof r.uid === 'string' && /^\d+(\.\d+)+$/.test(r.uid)).map((r) => ({ uid: r.uid, mod: String(r.mod || '').slice(0, 20), desc: String(r.desc || '').slice(0, 90), t: typeof r.t === 'number' ? r.t : null, shown: apShownOk(r.shown) }));
         AP.state = 'listed';
         const have = new Set(apViewerStudies().map(apUid));
         AP.why = AP.hist.filter((r) => !have.has(r.uid)).length + ' Study History priors not opened with the viewer are listed in the pop-out (loaded on click)';
@@ -5501,6 +5521,19 @@
     }
     for (const s of virt) s.showTime = perDay.get(s.dateText) > 1;
     for (const s of studies) if (!s.showTime && perDay.get(s.dateText) > 1) { s.showTime = true; if (!s.timeText) s.timeText = swOhifTime(s); }
+    // v4.7.1: a time shown on a row OnePacs listed comes from the image header (DICOM study time),
+    // which can differ from Study History's time. Where Study History has the study, show its time.
+    try {
+      if (apOn() && AP.hist && AP.hist.some((r) => r.shown)) {
+        const all = apViewerStudies(); const byUid = new Map(AP.hist.filter((r) => r.shown).map((r) => [r.uid, r]));
+        for (const s of studies) {
+          if (!s.showTime) continue;
+          const r = byUid.get(ohifUidOf(s, all)); if (!r) continue;
+          const d = apHistDate(r); if (!d || isNaN(d) || Date.parse(s.dateText) !== new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) continue;
+          s.timeText = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        }
+      }
+    } catch (e) {}
     try { apMigrateSel(studies); } catch (e) {}
     const sorted = [...studies, ...virt].sort((a, b) => (b.when ?? -1) - (a.when ?? -1) || a.i - b.i);
     return sorted;
@@ -10246,6 +10279,40 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         return { g, view: typeof g.getView === 'function' ? g.getView() : null, recs: g.getStore().getRange() };
       } catch (e) { return null; }
     }
+    // v4.7.1: the date and time exactly as Study History SHOWS them (e.g. "12/19 18:36 CST").
+    // OnePacs draws that column in its own time zone, which can differ from the raw studyDateTime
+    // value read in this browser (a chest film showed 13:36 in the pop-out but 18:36 CST here).
+    // Uses the column's own renderer, else the drawn cell's text. Returns {mo, d, y?, h, mi} or null.
+    function histTimeCol(P) {
+      try {
+        const g = P && P.g; if (!g) return null;
+        const cols = typeof g.getColumns === 'function' ? g.getColumns() : g.headerCt && typeof g.headerCt.getGridColumns === 'function' ? g.headerCt.getGridColumns() : [];
+        return (cols || []).find((c) => c && c.dataIndex === 'studyDateTime') || null;
+      } catch (e) { return null; }
+    }
+    function histParseShown(txt) {
+      const m = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?/i.exec(String(txt || '').replace(/<[^>]*>/g, ' '));
+      if (!m) return null;
+      let h = +m[4]; if (m[6]) { if (/pm/i.test(m[6]) && h < 12) h += 12; if (/am/i.test(m[6]) && h === 12) h = 0; }
+      const out = { mo: +m[1], d: +m[2], h, mi: +m[5] };
+      if (m[3]) out.y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+      return out.mo >= 1 && out.mo <= 12 && out.d >= 1 && out.d <= 31 && h < 24 && out.mi < 60 ? out : null;
+    }
+    function histShownTime(P, col, rec, w) {
+      if (!col) return null;
+      try {
+        if (typeof col.renderer === 'function') {
+          const x = histParseShown(col.renderer.call(col.scope || col, w, {}, rec, 0, 0, P.g.getStore(), P.view));
+          if (x) return x;
+        }
+      } catch (e) {}
+      try {
+        const v = P.view; const node = v && typeof v.getNode === 'function' ? v.getNode(rec) : null;
+        const cell = node && col.getCellSelector ? node.querySelector(col.getCellSelector()) : null;
+        if (cell) return histParseShown(cell.textContent);
+      } catch (e) {}
+      return null;
+    }
     function recOfRow(P, row) {
       try { if (!P || !P.view) return null; const it = typeof P.view.findItemByChild === 'function' ? P.view.findItemByChild(row) : row; const r = it ? P.view.getRecord(it) : null; return r && typeof r.get === 'function' ? r : null; } catch (e) { return null; }
     }
@@ -10462,7 +10529,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           const q = e.data; if (cfg.allPriors === false || q.host !== location.host || !q.uid) return;
           const P = priorsRecords(); if (!P || !P.recs || !P.recs.length) return;
           const rows = [];
-          for (const rec of P.recs) { try { const u = String(rec.get('studyInstanceUID') || ''); if (!u) continue; const w = rec.get('studyDateTime'); const t = w instanceof Date ? w.getTime() : typeof w === 'number' ? w : Date.parse(w); rows.push({ uid: u, mod: String(rec.get('modalitiesInStudy') || ''), desc: String(rec.get('studyDescription') || '').slice(0, 90), t: isNaN(t) ? null : t }); } catch (er) {} }
+          const tc = histTimeCol(P);
+          for (const rec of P.recs) { try { const u = String(rec.get('studyInstanceUID') || ''); if (!u) continue; const w = rec.get('studyDateTime'); const t = w instanceof Date ? w.getTime() : typeof w === 'number' ? w : Date.parse(w); rows.push({ uid: u, mod: String(rec.get('modalitiesInStudy') || ''), desc: String(rec.get('studyDescription') || '').slice(0, 90), t: isNaN(t) ? null : t, shown: histShownTime(P, tc, rec, w) }); } catch (er) {} }
           if (!rows.some((r) => r.uid === q.uid)) return;   // only the report whose Study History holds the viewer's own study answers
           bc.postMessage({ type: 'history-reply', id: q.id, uid: q.uid, host: location.host, rows }); return;
         }
