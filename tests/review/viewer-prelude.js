@@ -9,6 +9,10 @@
   const PANES = window.__MOCK_PANES || [[0, 0], [0, 1], [1, 0], [1, 1]];   // [study index, series index] per pane
   window.__mock = { loads: [], studies: STUDIES };
   const imageId = (si, ki, n) => 'mock:' + STUDIES[si].uid + ':' + ki + ':' + n;
+  // Ultrasound-style studies: a study's seriesNo (one entry per display set) lets several display sets
+  // share ONE series UID, and multiframe makes each display set a single instance (one SOP for all frames).
+  const serUid = (st, ki) => st.uid + '.' + (st.seriesNo ? st.seriesNo[ki] : ki);
+  const sopUid = (st, ki, n) => st.uid + '.' + ki + (st.multiframe ? '.mf' : '.' + n);
   const parse = (id) => { const m = /^mock:([\d.]+):(\d+):(\d+)$/.exec(id || ''); if (!m) return null; const si = STUDIES.findIndex((s) => s.uid === m[1]); return { si, ki: +m[2], n: +m[3], st: STUDIES[si] }; };
   const tiny = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
@@ -94,9 +98,9 @@
     pixelToCanvas: (el, p) => p, canvasToPixel: (el, p) => p,
     metaData: { get: (type, id) => {
       const p = parse(id); if (!p || p.si < 0) return undefined;
-      if (type === 'generalSeriesModule') return { modality: p.st.mod, seriesInstanceUID: p.st.uid + '.' + p.ki, seriesDescription: p.st.series[p.ki][0], seriesNumber: p.ki + 1 };
+      if (type === 'generalSeriesModule') return { modality: p.st.mod, seriesInstanceUID: serUid(p.st, p.ki), seriesDescription: p.st.series[p.ki][0], seriesNumber: p.ki + 1 };
       if (type === 'generalStudyModule') return { studyInstanceUID: p.st.uid, studyDescription: p.st.desc, studyDate: p.st.dicomDate, studyTime: p.st.dicomTime };
-      if (type === 'sopCommonModule') return { sopInstanceUID: p.st.uid + '.' + p.ki + '.' + p.n };
+      if (type === 'sopCommonModule') return { sopInstanceUID: sopUid(p.st, p.ki, p.n) };
       return undefined;
     } },
     imageCache: { getCacheInfo: () => ({ maximumSizeInBytes: 1e9, cacheSizeInBytes: 0, numberOfImagesCached: 0 }), getImageLoadObject: () => null, cachedImages: [] },
@@ -113,22 +117,22 @@
     const dsMemo = new Map();
     const dsOf = (si, ki) => {
       const k = si + ':' + ki;
-      if (!dsMemo.has(k)) { const st = STUDIES[si]; dsMemo.set(k, { displaySetInstanceUid: st.uid + '.' + ki + '.ds', seriesInstanceUid: st.uid + '.' + ki, studyInstanceUid: st.uid, seriesDescription: st.series[ki][0], modality: st.mod, numImageFrames: st.series[ki][1], images: Array.from({ length: st.series[ki][1] }, (_, n) => ({ imageId: imageId(si, ki, n) })), _si: si, _ki: ki }); }
+      if (!dsMemo.has(k)) { const st = STUDIES[si]; dsMemo.set(k, { displaySetInstanceUid: st.uid + '.' + ki + '.ds', seriesInstanceUid: serUid(st, ki), studyInstanceUid: st.uid, seriesDescription: st.series[ki][0], modality: st.mod, numImageFrames: st.series[ki][1], images: Array.from({ length: st.series[ki][1] }, (_, n) => ({ imageId: imageId(si, ki, n) })), _si: si, _ki: ki }); }
       return dsMemo.get(k);
     };
     for (const e of sb.querySelectorAll('.thumbnailEntry')) e.__blaze = { thumbnail: { stack: dsOf(+e.dataset.si, +e.dataset.ki) } };
     window.Blaze = { getData: (n) => (n && n.__blaze) || null };
     const meta = STUDIES.map((st, si) => ({ studyInstanceUid: st.uid, studyDate: st.dicomDate, studyTime: st.dicomTime, studyDescription: st.desc, modalities: st.mod, getDisplaySets: () => st.series.map((_, ki) => dsOf(si, ki)) }));
     window.OHIF.viewer.Studies = { all: () => meta };
-    window.OHIF.viewer.metadataProvider = { getMetadata: (id) => { const p = parse(id); return p && p.si >= 0 ? { study: { studyInstanceUid: p.st.uid }, series: { seriesInstanceUid: p.st.uid + '.' + p.ki }, instance: {} } : null; } };
-    const vdOf = (si, ki, i) => ({ viewportIndex: i, studyInstanceUid: STUDIES[si].uid, seriesInstanceUid: STUDIES[si].uid + '.' + ki, displaySetInstanceUid: STUDIES[si].uid + '.' + ki + '.ds' });
+    window.OHIF.viewer.metadataProvider = { getMetadata: (id) => { const p = parse(id); return p && p.si >= 0 ? { study: { studyInstanceUid: p.st.uid }, series: { seriesInstanceUid: serUid(p.st, p.ki) }, instance: {} } : null; } };
+    const vdOf = (si, ki, i) => ({ viewportIndex: i, studyInstanceUid: STUDIES[si].uid, seriesInstanceUid: serUid(STUDIES[si], ki), displaySetInstanceUid: STUDIES[si].uid + '.' + ki + '.ds' });
     window.OHIF.viewerbase = { layoutManager: {
       viewportData: PANES.map(([si, ki], i) => vdOf(si, ki, i)),
       layoutProps: { rows: 2, columns: 2 },
       // OHIF v1 takes a display set or a viewportData record (study / series / display set ids).
       rerenderViewportWithNewDisplaySet(i, ds) {
         let si = ds._si, ki = ds._ki;
-        if (si == null) { const m = /^([\d.]+)\.(\d+)$/.exec(String(ds.seriesInstanceUid || '').trim()) || /^([\d.]+)\.(\d+)\.ds$/.exec(String(ds.displaySetInstanceUid || '')); if (!m) throw new Error('mock: unknown display set'); si = STUDIES.findIndex((s) => s.uid === m[1]); ki = +m[2]; }
+        if (si == null) { const m = /^([\d.]+)\.(\d+)\.ds$/.exec(String(ds.displaySetInstanceUid || '')) || /^([\d.]+)\.(\d+)$/.exec(String(ds.seriesInstanceUid || '').trim()); if (!m) throw new Error('mock: unknown display set'); si = STUDIES.findIndex((s) => s.uid === m[1]); ki = +m[2]; }
         this.viewportData[i] = vdOf(si, ki, i); window.__mock.load(i, si, ki, 'OHIF');
         if (ds.currentImageIdIndex != null) window.__mock.scroll(i, ds.currentImageIdIndex);
       },
