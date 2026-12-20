@@ -42,11 +42,11 @@ const KEY = 'gm:onepacs-pan-revert-config';
     await ctx.close();
   }
 
-  console.log('T2b all three reporting-window switches OFF when it opened, comparison switched ON later');
+  console.log('T2b all four reporting-window switches OFF (v4.9.0: + clinical history) when it opened, comparison switched ON later');
   {
     const { ctx } = await newContext(browser, { script });
     const sender = await ctx.newPage(); await sender.goto(HOST + '/mock/sender.html');
-    await setCfg(sender, { reportCompare: false, reportLinked: false, priorImpression: false });
+    await setCfg(sender, { reportCompare: false, reportLinked: false, priorImpression: false, clinicalHistory: false });
     const rp = await ctx.newPage(); await rp.goto(HOST + '/web/main/#report/1002');
     await rp.evaluate((rows) => window.setRows(1002, rows), rows());
     await sleep(1500);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.8.1
+// @version      4.9.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.8.1';
+  const SCRIPT_VERSION = '4.9.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -252,6 +252,11 @@
     impressionSide: 'left',     // v3.94.0 (the radiologist works from the left): which bottom corner of a prior pane holds the Impression button: 'left' | 'right'
     impressionBtnSize: 'large',  // v3.94.0: 'square' | 'large' | 'small' (small = the pill before v3.94.0)
     allPriors: true,            // v3.96.0: list every Study History prior in the pop-out; one the viewer lacks is fetched only when clicked (OnePacs's own viewer call; same patient only)
+    clinicalHistory: true,      // v4.9.0: "📋 History" chip + box: the current study's order history (reporting window) and DICOM history, larger than OnePacs's blue top-left text
+    historyChip: true,          // v4.9.0: the chip in the toolbar row (hover = read, click = keep open)
+    historyList: true,          // v4.9.0: hovering the CURRENT study's modality box in the series window shows the same box
+    historyHideBlue: true,      // v4.9.0 (owner): hide OnePacs's small blue history line at the top left (the History box replaces it)
+    historyW: 480,              // v4.9.0: history box width (px)
     impressionButton: true,     // v3.57.0: small "Impression" button above OnePacs's bottom-right text on each prior pane; hover = show, click = keep open
     // v3.24: every color-coded element (⚙ > Colors). Defaults = the colors used so far.
     colorPillFill: '#ff9500',   // date pills: fill (drawn at 48% strength)
@@ -509,13 +514,13 @@
   function reportCfgRefresh() {
     if (Date.now() - reportCfgAt < 1000) return;
     reportCfgAt = Date.now();
-    try { const s = safeParse(GM_getValue(KEY, '{}')); for (const k of ['reportCompare', 'reportLinked', 'priorImpression', 'reportRemember']) cfg[k] = k in s ? s[k] : DEFAULTS[k]; } catch (e) {}
+    try { const s = safeParse(GM_getValue(KEY, '{}')); for (const k of ['reportCompare', 'reportLinked', 'priorImpression', 'reportRemember', 'clinicalHistory']) cfg[k] = k in s ? s[k] : DEFAULTS[k]; } catch (e) {}
   }
   // Reporting window: only the comparison-toggle helper runs there, nothing else.
   if (/^\/web\//i.test(location.pathname) && !onViewerPage()) {
     try { reportWindowMemory(); } catch (e) {}
     let bridgeOn = false;
-    const bridgeStart = () => { if (!bridgeOn && (cfg.reportCompare !== false || cfg.reportLinked !== false || cfg.priorImpression !== false)) { bridgeOn = true; reportBridge(); } };
+    const bridgeStart = () => { if (!bridgeOn && (cfg.reportCompare !== false || cfg.reportLinked !== false || cfg.priorImpression !== false || cfg.clinicalHistory !== false)) { bridgeOn = true; reportBridge(); } };
     bridgeStart();
     setInterval(() => { if (document.hidden) return; reportCfgRefresh(); try { bridgeStart(); } catch (e) {} }, 4000);   // v3.86.0: a switch turned on later starts the helper without a reload
     slowMonitor('web');   // v3.81.0: slowdown recorder (read only)
@@ -1589,6 +1594,7 @@
       const panes = cadPanes();
       for (const el of panes) { cadHookPane(el); const r = cadImageRef(el); if (r && r.study) cadStudy(r.study); }
       cadChipRender();
+      try { histChipRender(); } catch (e) {}   // v4.9.0: same job, placed right of the CAD chip (no new timer)
     });
     try { PAGE.__panRevertCadCheck = () => { const t = cadCheck(); console.log(t); return t; }; } catch (e) {}
   }
@@ -1754,6 +1760,7 @@
     activateSeriesKeys();
     activateCompareAnnounce();
     activatePriorImpression();   // v3.55.0: prior's impression box
+    activateHistory();           // v4.9.0: clinical history chip + box
     activateAllPriors();         // v3.96.0: every Study History prior in the viewer
     activatePaneDates();
     activateSuv();         // v3.28: PET volume SUVmax (off unless ⚙ suvVolume)
@@ -2630,6 +2637,12 @@
       { k: 'impressionButton', label: 'Impression button on each prior pane', type: 'bool', help: 'Hover to read, click to keep open.' },
       { k: 'impressionSide', label: 'Impression button corner', type: 'select', opts: [['left', 'Bottom left'], ['right', 'Bottom right']], help: 'It sits just above OnePacs\u2019s own text in that corner.' },
       { k: 'impressionBtnSize', label: 'Impression button shape', type: 'select', opts: [['large', 'Large pill'], ['square', 'Square box'], ['small', 'Small pill']] },
+      { k: 'clinicalHistory', label: 'Clinical history box (order + DICOM history of the current study)', type: 'bool', apply: () => { try { histChipRender(); } catch (e) {} }, when: 'within a few seconds, in an open reporting window too', help: 'The order\u2019s history is read (read only) from the open reporting window; the DICOM history from the current study\u2019s images.' },
+      { k: 'historyChip', label: '\u201c\ud83d\udccb History\u201d chip in the toolbar row', type: 'bool', apply: () => { try { histChipRender(); } catch (e) {} }, help: 'Hover to read, click to keep open. Never on the image.' },
+      { k: 'historyHideBlue', label: 'Hide OnePacs\u2019s small blue history text at the top left (the box replaces it)', type: 'bool', apply: () => { try { histChipRender(); } catch (e) {} }, help: 'Only hidden, never changed. Comes back when this or the History chip is off.' },
+      { k: 'historyList', label: 'History when hovering the current study\u2019s modality box in the series window', type: 'bool' },
+      { k: 'historyW', label: 'History box width', type: 'num', min: 300, max: 800, step: 10, unit: 'px' },
+      { label: 'Copy the history check', type: 'action', run: () => { const t = histCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { k: 'allPriors', label: 'List every Study History prior in the pop-out (loaded when clicked)', type: 'bool', when: 'on the next case', help: 'OnePacs opens the viewer with only the priors it rates related (about 10 with the same exam name). With this on, the pop-out also lists the rest of the reporting window’s Study History. A prior is asked from OnePacs only when you click it, through OnePacs’s own viewer call. Only studies of the same patient are added. Needs this case’s report open.' },
       { label: 'Copy the all-priors check', type: 'action', run: () => { const t = apDiag(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { h: 'Whole script' },
@@ -2710,6 +2723,7 @@
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
       { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
+      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyChip', 'historyHideBlue', 'historyList', 'historyW', 'L:Copy the history check'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
       { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportLinked'] },
     ] },
@@ -6201,7 +6215,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     reconcile(list, shown, (s) => s.key, (s) => {
       const n = el(doc, 'div', 'study', '<div class="check"></div><div class="mod"></div><div class="meta"><div class="n"></div><div class="d"></div></div><span class="lkb" title="Reading this study too (linked)? Click to show it blue like the current study. Click again to undo.">🔗</span>');
       n.addEventListener('click', () => swToggleStudy(n.dataset.key));
-      { const m = n.querySelector('.mod'); m.addEventListener('mouseenter', () => swImpEnter(n)); m.addEventListener('mouseleave', () => swImpLeave()); }   // v3.95.0
+      { const m = n.querySelector('.mod'); m.addEventListener('mouseenter', () => { swImpEnter(n); swHistEnter(n); }); m.addEventListener('mouseleave', () => { swImpLeave(); swHistLeave(); }); }   // v3.95.0, v4.9.0 history on the current study
       n.querySelector('.lkb').addEventListener('click', (e) => { e.stopPropagation(); swToggleLinked(n.dataset.key); });
       return n;
     }, (n, s) => {
@@ -9787,6 +9801,294 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     SWIMP.last = uids;
     return uids;
   }
+  // ---------------------------------------------------------------------------
+  // v4.9.0 Clinical history (owner + the radiologist, Dec 20): OnePacs shows the DICOM history
+  // in small blue text at the viewer's top left, and nothing at all when the history is only on
+  // the order. A "📋 History" chip in the toolbar row (never on the image) opens a larger box
+  // with both: the order's history, read from the open reporting window (same BroadcastChannel
+  // as the impression; nothing is clicked there, nothing goes to localStorage: it is PHI), and
+  // the history in the current study's own DICOM tags. Hover shows it, click keeps it open.
+  // In the series window, hovering the CURRENT study's gray modality box shows the same box.
+  // ---------------------------------------------------------------------------
+  const HIST = { chip: null, el: null, pinned: false, hideT: 0, showT: 0, order: new Map(), asked: new Map(), lw: null, lwHideT: 0, lwT: 0, lastWhere: [] };
+  const HIST_TAGS = [['x001021b0', 'Additional patient history'], ['x00321030', 'Reason for study'], ['x00401002', 'Reason for requested procedure'], ['x00081080', 'Admitting diagnoses'], ['x00401400', 'Requested procedure comments'], ['x00402400', 'Service request comments'], ['x00324000', 'Study comments']];
+  const HIST_KEY_RE = /hist|reason|indicat|clinic|complaint|symptom|admitting|diagnos/i;
+  const HIST_SKIP_KEY_RE = /uid|date|time|url|^id$|Id$|_id$|pk$|count|flag|include|study.?history|priors?/i;
+  const histNorm = (t) => String(t == null ? '' : t).replace(/<[^>]{0,200}>/g, ' ').replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+  const histKeyLabel = (k) => String(k).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_.]+/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+  function histOn() { return cfg.enabled && cfg.clinicalHistory !== false; }
+  function histCurUid() { try { refreshPriorMemo(); } catch (e) {} return String(priorMemo.curUid || ''); }
+  // v4.9.0 (owner): the chip follows the SELECTED pane, so a prior shows its own history too.
+  function histTarget() {
+    const cur = histCurUid();
+    let uid = '';
+    try { const ps = swPanes(); const i = swActiveIndex(ps); if (ps[i]) uid = String(paneIds(ps[i], i).study || ''); } catch (e) {}
+    if (!uid) uid = cur;
+    const isCur = !!uid && (uid === cur || !!(swCurMemo.uids && swCurMemo.uids.has(uid)));
+    let sub = '';
+    if (isCur) sub = histSubText();
+    else {
+      try { const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === uid); if (st) { const d = stampOfDicom(st.studyDate, st.studyTime); sub = 'PRIOR \u00b7 ' + (st.studyDescription || '') + (d ? ' \u00b7 ' + MONTHS3[d.mo - 1] + ' ' + d.d + (d.y ? ', ' + d.y : '') : ''); } } catch (e) {}
+      if (!sub) sub = 'PRIOR';
+    }
+    return { uid, isCur, sub };
+  }
+  // v4.9.0 (owner): the box replaces OnePacs's small blue history line at the top left of each
+  // pane, so that line is hidden (visibility only; OnePacs's text is untouched and comes back
+  // when the switch or the chip is off).
+  function histHideBlue() {
+    const on = histOn() && cfg.historyChip && cfg.historyHideBlue !== false;
+    if (!document.getElementById('prv-hist-css')) { const st = document.createElement('style'); st.id = 'prv-hist-css'; st.textContent = '.prv-hist-hide{visibility:hidden!important}'; (document.head || document.documentElement).appendChild(st); }
+    if (!on) { for (const x of document.querySelectorAll('.prv-hist-hide')) x.classList.remove('prv-hist-hide'); return; }
+    for (const ov of document.querySelectorAll('.imageViewerViewportOverlay')) for (const b of ov.querySelectorAll('.topleft, [class*="topLeft"]')) for (const x of b.querySelectorAll('*')) {
+      if (x.children.length || x.closest('[data-pan-revert-ui]') || x.classList.contains('prv-age') || x.classList.contains('prv-hist-hide')) continue;
+      if ((x.textContent || '').trim().length < 3) continue;
+      let c = null; try { c = getComputedStyle(x).color.match(/\d+(\.\d+)?/g).map(Number); } catch (e) {}
+      if (c && c[2] >= 140 && c[2] > c[0] + 50) x.classList.add('prv-hist-hide');
+    }
+  }
+  function histAdd(list, label, text, from) {
+    const t = histNorm(text); if (!t || t.length < 2 || /^(none|n\/a|na|null|undefined|-+|\.+|unknown)$/i.test(t)) return;
+    const k = t.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    if (!k) return;
+    for (const x of list) { const xk = x.text.toLowerCase().replace(/[^a-z0-9]+/g, ''); if (xk === k || xk.includes(k)) return; if (k.includes(xk)) { x.text = t.slice(0, 2000); x.label = label; x.from = from; return; } }
+    list.push({ label, text: t.slice(0, 2000), from });
+  }
+  // Objects scanned for history-like fields: string values under keys that look like history.
+  function histScanObj(o, list, from, depth, seen) {
+    if (!o || typeof o !== 'object' || depth > 2) return;
+    seen = seen || new Set(); if (seen.has(o)) return; seen.add(o);
+    let keys = []; try { keys = Object.keys(o).slice(0, 200); } catch (e) { return; }
+    for (const k of keys) {
+      let v; try { v = o[k]; } catch (e) { continue; }
+      if (typeof v === 'string') { if (HIST_KEY_RE.test(k) && !HIST_SKIP_KEY_RE.test(k)) histAdd(list, histKeyLabel(k), v, from); }
+      else if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Node) && depth < 2 && /data|meta|study|order|request|patient|info/i.test(k)) histScanObj(v, list, from, depth + 1, seen);
+    }
+  }
+  function histDsRead(ds, list) {
+    if (!ds || typeof ds.string !== 'function') return;
+    for (const [tag, label] of HIST_TAGS) { try { histAdd(list, label, ds.string(tag), 'dicom'); } catch (e) {} }
+    try { const sq = ds.elements && ds.elements.x00400275; for (const it of (sq && sq.items) || []) for (const [tag, label] of HIST_TAGS) { try { histAdd(list, label, it.dataSet.string(tag), 'dicom'); } catch (e) {} } } catch (e) {}   // Request Attributes Sequence
+  }
+  // History in the current study's images (DICOM tags), OnePacs's study record, and the blue
+  // text OnePacs itself draws at the top left (whatever it is, so nothing it shows is lost).
+  function histDicom(uid) {
+    const list = [], where = [];
+    if (!uid) return { list, where: ['current study not known yet'] };
+    let panes = 0;
+    for (const el of enabledEls()) {
+      let ds = null; try { ds = cs().getEnabledElement(el).image.data; } catch (e) {}
+      let su = ''; try { su = ds && ds.string ? ds.string('x0020000d') || '' : ''; } catch (e) {}
+      if (!su) { try { su = paneIds(el).study || ''; } catch (e) {} }
+      if (su !== uid) continue;
+      panes++;
+      const n0 = list.length; histDsRead(ds, list); if (list.length > n0) where.push('image tags');
+      // OnePacs's own top-left text, the blue line(s)
+      let root = el; for (let k = 0; k < 5 && root.parentElement && !root.querySelector('.imageViewerViewportOverlay'); k++) root = root.parentElement;
+      const ov = root.querySelector('.imageViewerViewportOverlay');
+      if (ov) for (const b of ov.querySelectorAll('.topleft, [class*="topLeft"]')) for (const x of b.querySelectorAll('*')) {
+        if (x.closest('[data-pan-revert-ui]') || x.children.length) continue;
+        const t = (x.textContent || '').trim(); if (t.length < 3) continue;
+        let c = null; try { c = getComputedStyle(x).color.match(/\d+(\.\d+)?/g).map(Number); } catch (e) {}
+        if (c && c[2] >= 140 && c[2] > c[0] + 50) { const n1 = list.length; histAdd(list, 'Shown by OnePacs (top left)', t, 'overlay'); if (list.length > n1) where.push('OnePacs top-left text'); }
+      }
+      if (panes >= 4) break;
+    }
+    try {
+      const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === uid);
+      if (st) {
+        const n0 = list.length;
+        histScanObj(st, list, 'record', 0);
+        try { histScanObj(st._data || (typeof st.getData === 'function' ? st.getData() : null), list, 'record', 0); } catch (e) {}
+        try { const se = (st.seriesList || st.series || [])[0]; const inst = se && (se.instances || [])[0]; if (inst) histScanObj(inst._data || inst, list, 'record', 1); } catch (e) {}
+        if (list.length > n0) where.push('OnePacs study record');
+      }
+    } catch (e) {}
+    if (!panes) where.push('no pane shows the current study (image tags not read)');
+    return { list, where };
+  }
+  // Order history from the reporting window: one question on the compare channel, answered only
+  // by a reporting window whose Study History holds this study. Cached per study for 60 s.
+  function histOrder(uid, force) {
+    const c = HIST.order.get(uid);
+    if (c && !force && (c.pending || Date.now() - c.t < (c.answered ? 60e3 : 15e3))) return c.pending || Promise.resolve(c);
+    let bc = null; try { bc = new BroadcastChannel(CMP_CHANNEL_()); } catch (e) { return Promise.resolve({ answered: false, list: [], where: ['no channel'] }); }
+    const id = Math.random().toString(36).slice(2);
+    const ent = { t: Date.now(), answered: false, list: [], where: [], forThis: false, pending: null };
+    ent.pending = new Promise((resolve) => {
+      bc.onmessage = (e) => {
+        const d = e.data; if (!d || d.type !== 'clinhist-reply' || d.id !== id || d.uid !== uid) return;
+        ent.answered = true; ent.forThis = ent.forThis || !!d.forThis;
+        for (const x of d.items || []) histAdd(ent.list, x.label || 'History', x.text, 'order');
+        for (const w of d.where || []) if (!ent.where.includes(w)) ent.where.push(w);
+      };
+      bc.postMessage({ type: 'clinhist-request', id, uid, host: location.host, t: Date.now() });
+      setTimeout(() => { try { bc.close(); } catch (e) {} ent.t = Date.now(); ent.pending = null; resolve(ent); }, 1200);
+    });
+    HIST.order.set(uid, ent); capMap(HIST.order, 30);
+    return ent.pending;
+  }
+  function histBuild(doc, win, at, opts) {
+    opts = opts || {};
+    const W = Math.max(300, Math.min(+cfg.historyW || 480, win.innerWidth - 12));
+    const box = doc.createElement('div');
+    box.setAttribute('data-hist-box', opts.list ? 'list' : '1');
+    box.style.cssText = (opts.list ? '' : UI_BASE) + 'position:fixed;z-index:' + (opts.list ? 99999 : 2147483646) + ';left:' + Math.round(Math.max(4, Math.min(at.left, win.innerWidth - W - 4))) + 'px;top:' + Math.round(Math.max(4, at.top)) + 'px;width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
+      'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(opts.prior ? cfg.paneColorPrior || '#bf5af2' : cfg.paneColorCur || '#0a84ff', 0.8) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:15px/21px system-ui,sans-serif;text-align:left;cursor:default;padding:0;';
+    const hd = doc.createElement('div');
+    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:12.5px;color:#bbb;white-space:nowrap;';
+    const ttl = doc.createElement('b'); ttl.textContent = 'HISTORY'; ttl.style.cssText = 'color:#fff;letter-spacing:.06em;font-size:12px;';
+    const sub = doc.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;'; sub.textContent = opts.sub || '';
+    hd.append(ttl, sub);
+    if (!opts.list) {
+      const x = doc.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.title = 'Close (Esc)';
+      x.style.cssText = 'margin-left:auto;flex:none;width:20px;height:20px;border-radius:10px;border:0;padding:0;background:rgba(255,255,255,.12);color:#ddd;font:12px/20px system-ui;cursor:pointer;';
+      x.addEventListener('click', (e) => { e.stopPropagation(); histClose(); });
+      hd.appendChild(x);
+    }
+    const bd = doc.createElement('div'); bd.setAttribute('data-hist-body', '1');
+    bd.style.cssText = 'padding:6px 12px 10px;overflow:auto;flex:1 1 auto;min-height:20px;';
+    box.append(hd, bd);
+    for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click', 'contextmenu', 'wheel', 'dblclick']) box.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'contextmenu') e.preventDefault(); });
+    return box;
+  }
+  function histFill(box, dic, ord) {
+    const bd = box && box.querySelector('[data-hist-body]'); if (!bd) return;
+    const doc = box.ownerDocument;
+    bd.textContent = '';
+    const sec = (name, color, items, empty) => {
+      const h = doc.createElement('div'); h.textContent = name; h.style.cssText = 'margin:8px 0 3px;font:700 11px/14px system-ui,sans-serif;letter-spacing:.07em;color:' + color + ';';
+      bd.appendChild(h);
+      if (!items.length) { const p = doc.createElement('div'); p.textContent = empty; p.style.cssText = 'color:#8a8a92;font-size:13px;line-height:18px;'; bd.appendChild(p); return; }
+      for (const it of items) {
+        const p = doc.createElement('div'); p.setAttribute('data-hist-item', it.from); p.style.cssText = 'margin:2px 0 6px;white-space:pre-wrap;';
+        if (items.length > 1 || !/history/i.test(it.label)) { const l = doc.createElement('div'); l.textContent = it.label; l.style.cssText = 'font-size:11.5px;line-height:15px;color:#9a9aa6;'; p.appendChild(l); }
+        const t = doc.createElement('div'); t.textContent = it.text; t.style.cssText = 'color:#fff;'; p.appendChild(t);
+        bd.appendChild(p);
+      }
+    };
+    if (ord && ord.list.length) {   // the same text on the order and in the images: show it once, under the order
+      const ok = new Set(ord.list.map((x) => x.text.toLowerCase().replace(/[^a-z0-9]+/g, '')));
+      dic = { list: dic.list.filter((x) => { const k = x.text.toLowerCase().replace(/[^a-z0-9]+/g, ''); return ![...ok].some((o) => o === k || o.includes(k)); }), where: dic.where };
+    }
+    const oEmpty = !ord ? 'Asking the reporting window…' : ord.answered ? 'None on the order.' : 'No reporting window answered. Open this case\u2019s report to see the order history.';
+    if (!ord || !ord.answered || ord.list.length || !dic.list.length) sec('FROM THE ORDER', '#30d158', ord ? ord.list : [], oEmpty);
+    sec('FROM THE IMAGES (DICOM)', '#64d2ff', dic.list, ord && ord.list.length ? 'Nothing else in the images.' : 'None in the images.');
+    if (ord && ord.answered && !ord.list.length && dic.list.length) sec('FROM THE ORDER', '#30d158', [], oEmpty);
+    try { const r = box.getBoundingClientRect(), win = doc.defaultView; if (r.bottom > win.innerHeight - 6) box.style.top = Math.max(4, Math.round(win.innerHeight - 6 - r.height)) + 'px'; } catch (e) {}
+  }
+  function histSubText() {
+    try { const st = swStudies(); const c = st && st.find((x) => x.current); if (c) return (c.desc || '') + (c.dateText ? ' \u00b7 ' + c.dateText : ''); } catch (e) {}
+    return 'Current study';
+  }
+  function histShow(box, uid, force) {
+    const dic = histDicom(uid);
+    const c = HIST.order.get(uid);
+    histFill(box, dic, c && !c.pending ? c : null);
+    histOrder(uid, force).then((o) => { if (box.isConnected) histFill(box, histDicom(uid), o); histChipRender(); });
+  }
+  function histClose() {
+    clearTimeout(HIST.hideT); clearTimeout(HIST.showT);
+    if (HIST.el) { try { HIST.el.remove(); } catch (e) {} }
+    HIST.el = null; HIST.pinned = false;
+  }
+  function histOpen(pin) {
+    if (!histOn()) return;
+    const tg = histTarget(), uid = tg.uid;
+    if (!uid) { toast('History: the study in this pane is not known yet.', 2000); return; }
+    if (HIST.el) { if (pin) HIST.pinned = true; return; }
+    const a = HIST.chip && HIST.chip.isConnected ? HIST.chip.getBoundingClientRect() : { left: 20, bottom: 60 };
+    const box = histBuild(document, window, { left: a.left, top: a.bottom + 6 }, { sub: tg.sub, prior: !tg.isCur });
+    HIST.elUid = uid;
+    box.addEventListener('mouseenter', () => clearTimeout(HIST.hideT));
+    box.addEventListener('mouseleave', () => { if (!HIST.pinned) histHideSoon(); });
+    box.addEventListener('click', () => { HIST.pinned = true; });
+    HIST.el = box; HIST.pinned = !!pin;
+    mountUi(box);
+    histShow(box, uid, !!pin);
+  }
+  function histHideSoon() { clearTimeout(HIST.hideT); HIST.hideT = setTimeout(() => { if (!HIST.pinned) histClose(); }, 350); }
+  // The chip: toolbar row, right of OnePacs's icons (and of the SUV / CAD chips when they show).
+  function histChipRender() {
+    try { histHideBlue(); } catch (e) {}
+    if (!histOn() || !cfg.historyChip) { if (HIST.chip) HIST.chip.style.display = 'none'; if (HIST.el) histClose(); return; }
+    const tg = histTarget(), uid = tg.uid;
+    if (HIST.el && HIST.elUid && uid && HIST.elUid !== uid) { const pinned = HIST.pinned; histClose(); if (pinned) histOpen(true); }   // another pane picked: the box follows it
+    if (!HIST.chip) {
+      const c = HIST.chip = document.createElement('button');
+      c.type = 'button'; c.setAttribute('data-pan-revert-ui', '1'); c.setAttribute('data-hist-chip', '1');
+      c.addEventListener('mouseenter', () => { clearTimeout(HIST.hideT); clearTimeout(HIST.showT); HIST.showT = setTimeout(() => histOpen(false), 120); });
+      c.addEventListener('mouseleave', () => { clearTimeout(HIST.showT); if (HIST.el && !HIST.pinned) histHideSoon(); });
+      c.addEventListener('click', (e) => { e.stopPropagation(); if (HIST.el && HIST.pinned) histClose(); else if (HIST.el) HIST.pinned = true; else histOpen(true); });
+      for (const t of ['pointerdown', 'mousedown', 'mouseup']) c.addEventListener(t, (e) => e.stopPropagation());
+    }
+    const c = HIST.chip;
+    if (uid && HIST.last !== uid) { HIST.last = uid; histOrder(uid).then(() => histChipRender()); }   // a new case: ask the reporting window once now
+    else if (uid) { const o = HIST.order.get(uid); if (o && !o.pending && !o.answered && Date.now() - o.t > 15e3) histOrder(uid).then(() => histChipRender()); }
+    const o = uid ? HIST.order.get(uid) : null;
+    let n = 0;
+    if (uid) { if (!HIST.dm || HIST.dm.uid !== uid || Date.now() - HIST.dm.t > 4000) { let v = 0; try { v = histDicom(uid).list.length; } catch (e) {} HIST.dm = { uid, t: Date.now(), n: v }; } n = HIST.dm.n; }
+    const no = o && !o.pending ? o.list.length : 0;
+    const any = n + no > 0, known = o && !o.pending && o.answered;
+    c.textContent = '📋 History' + (any ? '' : known ? ': none' : '');
+    c.title = (tg.isCur ? 'Current study' : 'Selected prior') + ' \u2014 ' + (!uid ? 'clinical history' : (any ? 'Clinical history: ' + (no ? 'order' + (n ? ' + images' : '') : 'images only') : known ? 'No history on the order or in the images' : 'No history in the images; the order is read from the reporting window when it is open')) + '.\nShows the selected pane\u2019s study. Hover to read, click to keep open.';
+    const col = tg.isCur ? cfg.paneColorCur || '#0a84ff' : cfg.paneColorPrior || '#bf5af2';
+    if (!tg.isCur) c.textContent = c.textContent.replace('History', 'History \u00b7 prior');
+    c.style.cssText = UI_BASE + 'position:fixed;z-index:2147483646;display:block;padding:3px 10px;border-radius:10px;cursor:pointer;white-space:nowrap;font:600 12px/1.4 system-ui,sans-serif;' +
+      'border:1px solid ' + (any ? col : '#666') + ';background:' + (any ? hexRgba(col, 0.25) : 'rgba(20,20,20,.92)') + ';color:' + (any ? '#fff' : '#999') + ';';
+    mountUi(c);
+    const link = document.getElementById('linkStackScroll');
+    let bar = link; while (bar && bar.parentElement && bar.getBoundingClientRect().width < innerWidth * 0.5) bar = bar.parentElement;
+    const r = bar && bar.getBoundingClientRect();
+    if (!r || !(r.height > 0 && r.height < 160)) { c.style.display = 'none'; return; }
+    let right = r.left;
+    for (const x of bar.querySelectorAll('*')) {
+      if (x.closest('[data-pan-revert-ui]')) continue;
+      const q = x.getBoundingClientRect();
+      if (q.width > 0 && q.width < 240 && q.height > 0 && q.bottom > r.top && q.top < r.bottom && q.right > right) right = q.right;
+    }
+    for (const o2 of [suvChip, CAD.chip]) if (o2 && o2.style.display !== 'none' && o2.isConnected) { const q = o2.getBoundingClientRect(); if (q.width) right = Math.max(right, q.right - 8); }
+    c.style.left = Math.round(Math.min(right + 16, innerWidth - 110)) + 'px'; c.style.right = 'auto'; c.style.bottom = 'auto';
+    c.style.top = Math.round(r.top + (r.height - c.offsetHeight) / 2) + 'px';
+  }
+  // Series window: hover the current study's modality box.
+  function swHistEnter(n) {
+    clearTimeout(HIST.lwHideT); clearTimeout(HIST.lwT);
+    HIST.lwT = setTimeout(() => {
+      if (!histOn() || cfg.historyList === false || !n.isConnected) return;
+      let studies = null; try { studies = swStudies(); } catch (e) {}
+      const s = (studies || []).find((x) => x.key === n.dataset.key);
+      if (!s || !s.current) return;
+      const uid = histCurUid(); if (!uid) return;
+      swHistHide();
+      const doc = n.ownerDocument, win = doc.defaultView; if (!win) return;
+      const m = n.querySelector('.mod').getBoundingClientRect();
+      const box = histBuild(doc, win, { left: m.right + 8, top: m.top }, { list: true, sub: (s.desc || '') + (s.dateText ? ' \u00b7 ' + s.dateText : '') });
+      box.addEventListener('mouseenter', () => clearTimeout(HIST.lwHideT));
+      box.addEventListener('mouseleave', swHistLeave);
+      doc.body.appendChild(box);
+      HIST.lw = box;
+      histShow(box, uid);
+    }, 180);
+  }
+  function swHistLeave() { clearTimeout(HIST.lwT); clearTimeout(HIST.lwHideT); HIST.lwHideT = setTimeout(swHistHide, 300); }
+  function swHistHide() { clearTimeout(HIST.lwT); if (HIST.lw) { try { HIST.lw.remove(); } catch (e) {} } HIST.lw = null; }
+  function histCheck() {
+    const uid = histCurUid();
+    const L = ['History check v' + (scriptVersion() || '?') + ' · ' + (histOn() ? 'on' : 'OFF') + ', chip ' + (cfg.historyChip ? 'on' : 'off') + ', list hover ' + (cfg.historyList === false ? 'off' : 'on')];
+    L.push('current study ' + (uid ? 'found' : 'NOT found'));
+    if (uid) {
+      const d = histDicom(uid);
+      L.push('images: ' + d.list.length + ' item(s) [' + d.list.map((x) => x.label + ' ' + x.text.length + ' chars').join('; ') + '] from ' + (d.where.join(', ') || 'nothing'));
+      const o = HIST.order.get(uid);
+      L.push('order: ' + (!o ? 'not asked yet' : o.pending ? 'waiting' : !o.answered ? 'no reporting window answered' : o.list.length + ' item(s) [' + o.list.map((x) => x.label + ' ' + x.text.length + ' chars').join('; ') + ']') + (o && o.where.length ? ' · looked in: ' + o.where.join(', ') : ''));
+    }
+    return L.join('\n');
+  }
+  function activateHistory() {
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && HIST.el) histClose(); }, true);
+    try { PAGE.__panRevertHistoryCheck = () => { const t = histCheck(); console.log(t); return t; }; } catch (e) {}
+  }
   function impPaneUnderMouse() {
     const under = paneOf(document.elementFromPoint(lastXY.x, lastXY.y) || document.body);
     if (under) return under;
@@ -10634,6 +10936,65 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       try { if (rec && rec.get('hasAddenda') === true) p.addendum = true; } catch (e) {}
       return Object.assign({ ok: true, url: location.origin + url }, p);
     }
+    // v4.9.0: the current study's ORDER history, for the viewer's History box. Read only. Answers
+    // only when this window's Study History holds the study. Looked for in: OnePacs's records for
+    // that study (Study History and any other loaded list), then, when this report is for that
+    // study, form fields and page text labelled History / Indication / Reason for exam.
+    const CH_KEY_RE = /hist|reason|indicat|clinic|complaint|symptom|admitting|diagnos|order.?(note|comment)/i;
+    const CH_SKIP_RE = /uid|date|time|url|^id$|Id$|_id$|pk$|Fk$|count|flag|include|status|study.?history|priors?|template|macro/i;
+    const CH_LABEL_RE = /^\s*((clinical|patient|pertinent|order|exam|relevant)\s+)?(history|hx|indications?|reason(\s+for\s+(the\s+)?(exam|examination|study|visit|order|procedure))?|clinical\s+(info|information|notes?|indication)|order\s+(notes?|comments?)|admitting\s+diagnos[ie]s)\s*:?\s*/i;
+    const chNorm = (t) => String(t == null ? '' : t).replace(/<[^>]{0,200}>/g, ' ').replace(/&nbsp;/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+    const chLabel = (k) => String(k).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_.]+/g, ' ').trim().toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+    function clinHistFor(uid) {
+      const items = [], where = [];
+      const add = (label, text, from) => {
+        const t = chNorm(text); if (!t || t.length < 2 || t.length > 4000 || /^(none|n\/a|na|null|undefined|-+|\.+|unknown|false|true)$/i.test(t)) return;
+        const k = t.toLowerCase().replace(/[^a-z0-9]+/g, ''); if (!k) return;
+        for (const x of items) { const xk = x.text.toLowerCase().replace(/[^a-z0-9]+/g, ''); if (xk === k || xk.includes(k)) return; if (k.includes(xk)) { x.text = t.slice(0, 2000); x.label = label; return; } }
+        items.push({ label, text: t.slice(0, 2000) });
+        if (!where.includes(from)) where.push(from);
+      };
+      const scanRec = (rec, from) => {
+        let d = null; try { d = typeof rec.getData === 'function' ? rec.getData() : rec.data; } catch (e) {}
+        if (!d || typeof d !== 'object') return;
+        for (const k of Object.keys(d).slice(0, 300)) { const v = d[k]; if (typeof v === 'string' && CH_KEY_RE.test(k) && !CH_SKIP_RE.test(k)) add(chLabel(k), v, from); }
+      };
+      const uidOf = (rec) => { try { return String(rec.get('studyInstanceUID') || rec.get('studyInstanceUid') || rec.get('studyUid') || rec.get('studyUID') || ''); } catch (e) { return ''; } };
+      let holds = false;
+      const P = priorsRecords();
+      if (P && P.recs) for (const rec of P.recs) if (uidOf(rec) === uid) { holds = true; scanRec(rec, 'Study History record'); }
+      try {   // other OnePacs lists loaded in this window (the case's own study record, the worklist)
+        const X = RPAGE.Ext; const SM = X && X.data && X.data.StoreManager;
+        if (SM && typeof SM.each === 'function') SM.each((st) => {
+          try { if (!st || typeof st.getRange !== 'function' || (typeof st.getCount === 'function' && st.getCount() > 3000)) return; for (const rec of st.getRange()) if (uidOf(rec) === uid) { holds = true; scanRec(rec, 'OnePacs record (' + String(st.storeId || st.$className || 'store').slice(0, 40) + ')'); } } catch (e) {}
+        });
+      } catch (e) {}
+      let forThis = false; try { forThis = reportIsFor(rows(), { uid }); } catch (e) {}
+      if (forThis) {
+        try {   // labelled fields of the open case (ExtJS forms)
+          const X = RPAGE.Ext;
+          for (const f of (X && X.ComponentQuery ? X.ComponentQuery.query('field') : []).slice(0, 600)) {
+            const lb = String(f.fieldLabel || f.boxLabel || f.emptyText || f.name || ''); if (!lb || !CH_LABEL_RE.test(lb.replace(/<[^>]*>/g, '') + ':') && !(f.name && CH_KEY_RE.test(f.name) && !CH_SKIP_RE.test(f.name))) continue;
+            let v = null; try { v = f.getValue(); } catch (e) {}
+            if (typeof v === 'string') add(chLabel(lb.replace(/<[^>]*>/g, '').replace(/:\s*$/, '')), v, 'case form field');
+          }
+        } catch (e) {}
+        try {   // page text: "History: …" or a "History" label beside its value (never inside the report editor or Study History)
+          const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          let n = 0;
+          for (let t = tw.nextNode(); t && n < 20000; t = tw.nextNode(), n++) {
+            const v = t.nodeValue; if (!v || v.length > 3000) continue;
+            const m = v.match(CH_LABEL_RE); if (!m || !m[0].trim()) continue;
+            const el = t.parentElement; if (!el || el.closest('[contenteditable="true"], textarea, iframe, .x-grid-row, [data-pan-revert-ui], script, style')) continue;
+            let val = v.slice(m[0].length).trim();
+            if (!/:\s*$/.test(m[0]) && val) continue;    // "History of …" in a sentence, not a label
+            if (!val) { let nx = el.nextElementSibling; if (!nx && el.parentElement && el.parentElement.children.length <= 3) nx = el.parentElement.nextElementSibling; val = nx ? (nx.innerText || nx.textContent || '') : ''; }
+            if (val && val.length < 2000) add(chLabel(m[0].replace(/:\s*$/, '').trim()), val, 'case page text');
+          }
+        } catch (e) {}
+      } else where.push('form/page skipped (this report is not for that study)');
+      return { holds: holds || forThis, forThis, items, where };
+    }
     const msgKey = (m) => { try { return JSON.stringify([(m.prior || {}).stamp, normDesc((m.prior || {}).desc), (m.current || {}).stamp, (m.prior || {}).uid || '', (m.current || {}).uid || '']); } catch (e) { return String(m.t); } };   // v3.82.2: same prior + same current = one entry
     const queue = (msg) => { const k = msgKey(msg); if (pending.some((p) => p.k === k)) return false; pending.push({ msg, k, t0: Date.now() }); if (pending.length > 60) pending.splice(0, pending.length - 60); return true; };
     const take = (msg) => { if (msg && msg.type === 'prior-viewed') { reportCfgRefresh(); if (queue(msg)) run(); } };   // v3.86.0: with the settings as they are now
@@ -10670,6 +11031,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           if (apply.was === 'off') return reply('off');
           setTimeout(() => { let s2 = ''; try { rowsMemo.t = 0; apply(q, { force: true, dry: true }); s2 = apply.was; } catch (er) {} reply(s2 === 'on' ? 'on' : 'no', s2 === 'on' ? '' : 'OnePacs did not take the click (the toggle still reads off). Use the toggle in Study History.', true); badge(); }, 800);
           return;
+        }
+        if (e.data && e.data.type === 'clinhist-request') {   // v4.9.0: the viewer's History box asks for the order's history
+          const q = e.data; if (cfg.clinicalHistory === false || q.host !== location.host || !q.uid) return;
+          let r = null; try { r = clinHistFor(String(q.uid)); } catch (er) { return; }
+          if (!r.holds) return;
+          bc.postMessage({ type: 'clinhist-reply', id: q.id, uid: q.uid, host: location.host, forThis: r.forThis, items: r.items, where: r.where }); return;
         }
         if (e.data && e.data.type === 'impression-request') { const q = e.data; impressionFor(q).then((r) => { if (r) bc.postMessage(Object.assign({ type: 'impression-reply', id: q.id }, r)); }, (er) => bc.postMessage({ type: 'impression-reply', id: q.id, ok: false, why: 'error ' + er.message })); return; }   // v3.55.0
         take(e.data);
