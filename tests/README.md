@@ -54,6 +54,7 @@ are run from; it is ignored by git.
 | `t16-popout-narrow.cjs` | 28 | The series pop-out fits any width (1100 down to 200 px): nothing runs off the right edge, the layout buttons move off the map's sides when narrow and come back when wide, and below 560 px the study list sits above the cards |
 | `t17-monitor-fill.cjs` | 40 | With the viewer over two monitors, a double-click fills only the monitor under the mouse (edge between or inside a column, both monitors at once, back on a second double-click, re-fitted after a window resize, let go when OnePacs redraws its layout, with the split layout on); one monitor or the setting off leaves OnePacs's own double-click alone; works without the monitor permission |
 | `t18-popout-keys.cjs` | 6 | OnePacs shortcut letters pressed while the series pop-out has the keyboard go to the viewer once; other keys and Page Up/Down keep their pop-out meaning; counted in the key check |
+| `t27-native-step.cjs` | 8 | Page Up/Down on the current study with Align views on: the pane steps in the series window's order and OnePacs's own Next/Previous Series does not step it too (its command is skipped, its keyup is kept from it, and a pane it moves anyway is put back); OnePacs's own order when the setting is off; a 2-image CT page with no plane word sorts with the paperwork |
 
 `cobb/` (103 checks): a mock viewer with the real cornerstone, a copy of the viewer's hotkey manager and a fake preferences server.
 

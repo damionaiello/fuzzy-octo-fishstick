@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.4.1
+// @version      4.5.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.4.1';
+  const SCRIPT_VERSION = '4.5.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -4862,7 +4862,8 @@
   // Load a series into pane `idx`. Tries OHIF's own call, then its double-click
   // (loads into the active pane), then a synthetic drag onto the pane. Each try is
   // checked by watching the pane's image change.
-  async function swLoad(entry, idx) {
+  async function swLoad(entry, idx, putBack) {
+    if (!putBack && idx === NSG.watchIdx) nsgSeq++;   // v4.5.0: a load asked for here ends the watch on that pane
     if (entry && entry.__apDs) { try { cmpSoon(); } catch (e) {} return apLoadInto(entry.__apDs, idx); }   // v3.96.0: a study added from Study History
     try { cmpSoon(); } catch (e) {}
     const panes = swPanes();
@@ -6032,6 +6033,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       e.preventDefault(); e.stopPropagation();
       swStep(e.key === 'PageDown' ? 1 : -1);
     }, true);
+    doc.addEventListener('pointerdown', (e) => { if (e.isTrusted) nsgSeq++; }, true);   // v4.5.0: ends the watch after a step
     krPopoutKeys(doc);   // v3.91.0: OnePacs letter keys pressed here go to the viewer
     doc.addEventListener('contextmenu', (e) => e.preventDefault(), true);
     doc.addEventListener('dragstart', (e) => e.preventDefault(), true);
@@ -6674,6 +6676,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       const plan = seriesStepPlan(1);
       const st = swStudies() || [];
       return JSON.stringify({ selectedPane: idx + 1, panes: panes.map((p, i) => paneIds(p, i)), plan: stepWhy, hasPlan: !!plan,
+        nativeStep: { hooked: NSG.hooked, skipped: NSG.skipped, ran: NSG.ran, keyupEaten: NSG.keyupEaten, putBack: NSG.putBack, last: NSG.last },
         studies: st.map((s) => ({ date: s.dateText, current: !!s.current, series: s.series.map((x) => x.desc + ' = ' + entryIds(x).join(',')) })),
         ohifStudies: ohifStudies().map((o) => { let n = -1; try { const d = typeof o.getDisplaySets === 'function' ? o.getDisplaySets() : o.displaySets; n = d ? d.length : -1; } catch (e) {} return (o.studyDate || '') + ' ' + (o.studyDescription || '') + ' sets:' + n; }) }, null, 1);
     };
@@ -6693,6 +6696,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       } else how = await swLoad(x.entry, p.idx);
     } finally { swBusy = false; }
     console.log('[Pan-revert] series step: ' + x.desc + ' -> pane ' + (p.idx + 1) + ' via ' + (how || 'NOTHING (load failed)'));
+    if (how) nsgWatch(p, x);
     toast((how ? '' : 'Could not load: ') + x.desc + '  (' + (p.j + 1) + '/' + p.list.length + ')', 900);
     swMapRender();
     return how ? 'loaded ' + x.desc + ' via ' + how : 'load failed for ' + x.desc;
@@ -6790,6 +6794,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   function activateSeriesKeys() {
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'PageUp' && e.key !== 'PageDown') return;
+      try { nsgHook(); } catch (er) {}
       if (!e.isTrusted || !cfg.enabled || cfg.priorSeriesKeys === false || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || isTyping(e.target)) return;
       const dir = e.key === 'PageDown' ? 1 : -1;
       const p = seriesStepPlan(dir);
@@ -6800,6 +6805,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       console.log('[Pan-revert] Page ' + (e.key === 'PageDown' ? 'Down' : 'Up') + ' in viewer: ' + (p ? stepWhy : stepWhy + ' -> left to OnePacs'));
       if (!p) { if (cfg.debug) dbg('Page Up/Down: ' + stepWhy); return; }   // not a prior (or unknown): OnePacs handles it
       e.preventDefault(); e.stopImmediatePropagation();
+      nsgClaim();   // v4.5.0: OnePacs's own Next/Previous Series must not run too
       if (e.repeat && swBusy) return;
       if (p.current) {
         // The script steps the current pane in the series window order; priors follow it as before.
@@ -6807,6 +6813,97 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         seriesStepRun(p).then((r) => { if (/^loaded/.test(r || '')) priorsFollow(p.idx, before, dir); });
       } else seriesStepRun(p);
     }, true);
+    // v4.5.0: the key's keyup/keypress belong to the step too (OnePacs may listen to those).
+    for (const t of ['keyup', 'keypress']) window.addEventListener(t, (e) => {
+      if ((e.key === 'PageUp' || e.key === 'PageDown') && performance.now() - NSG.claimAt < 1500) { e.preventDefault(); e.stopImmediatePropagation(); NSG.keyupEaten++; }
+    }, true);
+    // Anything the radiologist does next (a click, a drag, another key) ends the watch below.
+    const userAct = (e) => { if (!e.isTrusted) return; if (e.type === 'keydown' && (e.key === 'PageUp' || e.key === 'PageDown')) return; nsgSeq++; };
+    for (const t of ['pointerdown', 'dblclick', 'drop', 'keydown']) window.addEventListener(t, userAct, true);
+    // Hooked a few times while the viewer starts, and again at every Page Up/Down (cheap; no timer job).
+    nsgHook(); for (const ms of [1000, 3000, 6000, 12000, 30000]) setTimeout(() => { try { nsgHook(); } catch (e) {} }, ms);
+  }
+  // ---------------------------------------------------------------------------
+  // v4.5.0 (the radiologist's screen capture, Dec 19, Align views on, CT A/P): Page Down on the
+  //   current study went AX > page > COR > SAG > scout while the series window shows SAG before COR,
+  //   and a pane could show the sagittal pictures under the coronal's name. Both the script (series
+  //   window order) and OnePacs (its own order) stepped the same pane, and whichever finished last
+  //   won. Now, when the script steps a pane itself:
+  //   1) OnePacs's own Next/Previous Series command is skipped (its command, found by the Page Up/
+  //      Page Down keys in the user's OnePacs shortcut list, is wrapped: it runs as before unless the
+  //      script has just taken that key). It waits one turn first, in case OnePacs hears the key
+  //      before the script does.
+  //   2) The key's keyup and keypress are kept from OnePacs too.
+  //   3) For 1.5 s the pane is watched: if something other than the radiologist moves it off the
+  //      series the script loaded, that series is put back (once).
+  //   Console: __panRevertSeriesDiag() shows the counts in "nativeStep".
+  // ---------------------------------------------------------------------------
+  const NSG = { claimAt: -1e9, hooked: [], skipped: 0, ran: 0, keyupEaten: 0, putBack: 0, last: '', watchIdx: -1 };
+  let nsgSeq = 0;
+  function nsgClaim() { NSG.claimAt = performance.now(); }
+  const nsgClaimed = () => performance.now() - NSG.claimAt < 700;
+  const NSG_IDS = ['nextDisplaySet', 'previousDisplaySet', 'nextSeries', 'previousSeries', 'nextViewportDisplaySet', 'previousViewportDisplaySet'];
+  function nsgHook() {
+    if (!cfg.enabled) return;
+    let cc = null;
+    try { const O = PAGE.OHIF; cc = O && O.commands && O.commands.contexts; } catch (e) {}
+    if (!cc || typeof cc !== 'object') return;
+    const ids = new Set(NSG_IDS);
+    try {
+      const L = opLive();
+      if (L) for (const [id, v] of Object.entries(L.defs)) for (const k of Array.isArray(v) ? v : [v]) {
+        const h = opParseKey(k);
+        if (h && /^page ?(up|down)$|^pg ?(up|dn|down)$/i.test(String(h.key))) ids.add(id);
+      }
+    } catch (e) {}
+    for (const [cn, ctx] of Object.entries(cc)) {
+      if (!ctx || typeof ctx !== 'object') continue;
+      for (const id of ids) {
+        const d = ctx[id];
+        if (!d || typeof d !== 'object' || typeof d.action !== 'function' || d.action.__prvStep) continue;
+        const orig = d.action;
+        const w = function (...a) {
+          const self = this;
+          if (!cfg.enabled) return orig.apply(self, a);
+          if (nsgClaimed()) { NSG.skipped++; NSG.last = id + ' skipped'; console.log('[Pan-revert] OnePacs ' + id + ' skipped: the script stepped the pane'); return undefined; }
+          // OnePacs may hear the key before the script: look again once the key has gone round.
+          setTimeout(() => {
+            if (nsgClaimed()) { NSG.skipped++; NSG.last = id + ' skipped (late)'; console.log('[Pan-revert] OnePacs ' + id + ' skipped: the script stepped the pane'); return; }
+            NSG.ran++; NSG.last = id + ' ran';
+            try { orig.apply(self, a); } catch (e) { console.log('[Pan-revert] OnePacs ' + id + ' failed: ' + e.message); }
+          }, 0);
+          return undefined;
+        };
+        w.__prvStep = true; w.__orig = orig;
+        try { d.action = w; if (d.action === w && !NSG.hooked.includes(cn + '.' + id)) NSG.hooked.push(cn + '.' + id); } catch (e) {}
+      }
+    }
+  }
+  const nsgVd = (idx) => { try { const vd = PAGE.OHIF.viewerbase.layoutManager.viewportData[idx]; return vd ? [vd.displaySetInstanceUid, vd.seriesInstanceUid].filter(Boolean).map(String) : []; } catch (e) { return []; } };
+  async function nsgWatch(p, x) {
+    if (!p || !x || cfg.enabled === false) return;
+    const seq = ++nsgSeq;
+    NSG.watchIdx = p.idx;
+    const want = p.ohif ? (x.ids || []) : entryIds(x);
+    if (!want.length || !nsgVd(p.idx).length) return;
+    const t0 = performance.now();
+    let put = false;
+    while (performance.now() - t0 < 1500) {
+      await sleep(50);
+      if (seq !== nsgSeq) return;                 // another step, or the radiologist did something
+      const v = nsgVd(p.idx);
+      if (!v.length || v.some((id) => want.includes(id))) continue;
+      if (put || swBusy) return;
+      put = true; NSG.putBack++;
+      console.log('[Pan-revert] pane ' + (p.idx + 1) + ' was moved off ' + x.desc + ' right after the step (OnePacs stepped too): putting it back');
+      swBusy = true;
+      try {
+        if (p.ohif) PAGE.OHIF.viewerbase.layoutManager.rerenderViewportWithNewDisplaySet(p.idx, x.ds);
+        else await swLoad(x.entry, p.idx, true);
+      } catch (e) { console.log('[Pan-revert] put back failed: ' + e.message); } finally { swBusy = false; }
+      if (seq !== nsgSeq) return;
+      swMapRender();
+    }
   }
 
   // Mouse wheel steps series (v3.69.0), like Page Up/Down:
@@ -7062,6 +7159,10 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         // reformats are almost always named SAG/COR, and paperwork, scouts and MIPs were caught above.
         // Not for a name with nothing in it ("Series", "Series 3", blank): that is often a scanned page.
         if (g === 'MISC' && !pn && cross && /\bCT\b/.test(t.mod || studyMod || '') && !SW_GENERIC_RE.test(desc)) g = 'AX';
+        // v4.5.0 (the radiologist's CT A/P, Dec 19): "CT ABDOMENPELVIS WITH CONTRAST", 2 images, was a scanned
+        // page that came 2nd, right after the axial. An axial has many images: a CT series with no plane
+        // word and 3 images or fewer is paperwork (always last).
+        if (g === 'AX' && !pn && cross) { const n = swImageCount(x); if (n > 0 && n <= 3) g = 'DOC'; }
       }
     }
     const out = { g, by, desc: x.desc, at: Date.now() };
