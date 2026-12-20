@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.5.0
+// @version      4.6.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.5.0';
+  const SCRIPT_VERSION = '4.6.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -5136,6 +5136,7 @@
       apThumb(ds, thumb);
       return x;
     });
+    dedupeIds(out);
     if (out.length) AP_SER.set(skey, out);
     return out;
   }
@@ -5197,6 +5198,7 @@
       x._ids = [g('displaySetInstanceUid'), g('seriesInstanceUid')].filter(Boolean).map(String);
       return x;
     });
+    dedupeIds(list);
     SW_EARLY.set(s.key, { uid, list }); capMap(SW_EARLY, 40);
     return list;
   }
@@ -5449,7 +5451,7 @@
         shown: /\bactive\b/.test(e.className && e.className.baseVal === undefined ? e.className : ''),
       });
     }
-    for (const s of studies) s.series.forEach((x, k) => { x.key = s.key + '#' + k + '|' + x.desc; });
+    for (const s of studies) s.series.forEach((x, k) => { x.key = s.key + '#' + k + '|' + x.desc; x._sib = s.series; });
     // v4.4.0: a picked study whose thumbnails OnePacs hasn't drawn yet lists its series at once.
     try { for (const s of studies) if (!s.series.length && swSel && swSel.has(s.key)) { const e = swEarlySeries(s); if (e.length) { s.series = e; s.early = true; } } } catch (e) {}
     // Current study = first in OnePacs's list. Relevant = same body region as the
@@ -6568,14 +6570,31 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const om = imageId ? ohifMeta(imageId) : null;
     if (om) { add(om.series); ids.study = ids.study || om.study; }
     add(seriesKeyOf(pane));
+    add(sopIdOf(imageId));
     if (!ids.study && imageId) {
       try { const st = cs().metaData.get('generalStudyModule', imageId); if (st && st.studyInstanceUID) ids.study = st.studyInstanceUID; } catch (e) {}
       try { const ds = cs().getEnabledElement(pane).image.data; if (!ids.study && ds && ds.string) ids.study = ds.string('x0020000d') || ''; } catch (e) {}
     }
     return ids;
   }
-  function entryIds(x) {
-    if (x._ids) return x._ids;
+  // v4.6.0: the picture's own instance (SOP) as an id, "img:<uid>". Ultrasound cine clips are
+  //   one multi-frame instance each, and OnePacs (OHIF v1) makes each its own thumbnail, but they all
+  //   share ONE series UID, so the series UID can't tell them apart; the instance can.
+  const swNotImg = (v) => !/^img:/.test(v);   // the picture's id changes with every slice
+  function sopIdOf(imageId) {
+    if (!imageId) return '';
+    try {
+      const O = pkg('OHIF'); const mp = O && O.viewer && O.viewer.metadataProvider;
+      const m = mp && typeof mp.getMetadata === 'function' ? mp.getMetadata(imageId) : null;
+      const v = m && ((m.instance && (m.instance.sopInstanceUid || m.instance.sopInstanceUID)) || m.sopInstanceUid || m.sopInstanceUID);
+      if (v) return 'img:' + v;
+    } catch (e) {}
+    try { const c = cs().metaData.get('sopCommonModule', imageId); if (c && c.sopInstanceUID) return 'img:' + c.sopInstanceUID; } catch (e) {}
+    const base = String(imageId).replace(/[?&]frame=\d+/, '').replace(/\/frames\/\d+$/, '');
+    return base ? 'img:' + base : '';
+  }
+  function entryRaw(x) {
+    if (x._raw) return x._raw;
     const out = [];
     const add = (v) => { if (v && !out.includes(String(v))) out.push(String(v)); };
     const B = pkg('Blaze');
@@ -6586,11 +6605,40 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     }
     for (const el of enabledEls()) if (x.entry.contains(el)) {
       add(seriesKeyOf(el));
-      try { const om = ohifMeta(cs().getEnabledElement(el).image.imageId); if (om) add(om.series); } catch (e) {}
+      try { const id = cs().getEnabledElement(el).image.imageId; const om = ohifMeta(id); if (om) add(om.series); add(sopIdOf(id)); } catch (e) {}
       break;
     }
-    if (out.length) x._ids = out;
+    if (out.length) x._raw = out;
     return out;
+  }
+  // v4.6.0: an id that several thumbnails of one study share (the series UID of ultrasound clips,
+  //   a shared description) says nothing about which one a pane shows, so it is left out
+  //   whenever the thumbnail has an id of its own. Before, every clip matched the first one and
+  //   Page Up/Down kept loading clip 2 (the radiologist: "thinks every series is the same").
+  function entryIds(x) {
+    if (x._ids) return x._ids;
+    const raw = entryRaw(x);
+    if (!raw.length) return raw;
+    const sib = x._sib;
+    if (!sib || sib.length < 2) { x._ids = raw; return raw; }
+    let cnt = sib._cnt;
+    if (!cnt) {
+      cnt = new Map(); let all = true;
+      for (const y of sib) { const r = y === x ? raw : entryRaw(y); if (!r.length) all = false; for (const v of r) cnt.set(v, (cnt.get(v) || 0) + 1); }
+      if (all) sib._cnt = cnt;
+    }
+    const keep = raw.filter((v) => cnt.get(v) === 1);
+    const out = keep.length ? keep : raw;
+    if (sib._cnt) x._ids = out;
+    return out;
+  }
+  // Same for lists whose ids are known up front (OHIF display sets).
+  function dedupeIds(list, key) {
+    key = key || '_ids';
+    const cnt = new Map();
+    for (const x of list) for (const v of new Set(x[key] || [])) cnt.set(v, (cnt.get(v) || 0) + 1);
+    for (const x of list) { const keep = (x[key] || []).filter((v) => cnt.get(v) === 1); if (keep.length) x[key] = keep; }
+    return list;
   }
   let stepWhy = '';
   function seriesStepPlan(dir, atIdx) {
@@ -6651,6 +6699,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         return { ds, desc: String(g('seriesDescription') || g('SeriesDescription') || ('Series ' + (g('seriesNumber') || ''))).trim(),
           ids: [g('displaySetInstanceUid'), g('displaySetInstanceUID'), g('seriesInstanceUid'), g('seriesInstanceUID'), ds.uid].filter(Boolean).map(String) };
       });
+      dedupeIds(list, 'ids');
       const i = list.findIndex((x) => x.ids.some((v) => ids.series.includes(v)));
       if (i < 0) continue;
       const date = (() => { try { return st.studyDate || (typeof st.getAttribute === 'function' && st.getAttribute('studyDate')) || ''; } catch (e) { return ''; } })();
@@ -6713,13 +6762,13 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   function swStep(dir, atIdx) {
     const p = seriesStepPlan(dir, atIdx);
     if (p && p.current) {
-      const before = paneIds(swPanes()[p.idx], p.idx).series.join();
+      const before = paneIds(swPanes()[p.idx], p.idx).series.filter(swNotImg).join();
       seriesStepRun(p).then((r) => { if (/^loaded/.test(r || '')) priorsFollow(p.idx, before, dir); });
       return;
     }
     if (p) { seriesStepRun(p); return; }
     const panes = swPanes(); const ci = atIdx != null && panes[atIdx] ? atIdx : swActiveIndex(panes);
-    const before = panes[ci] ? paneIds(panes[ci], ci).series.join() : '';
+    const before = panes[ci] ? paneIds(panes[ci], ci).series.filter(swNotImg).join() : '';
     sendSeriesKeyToViewer(dir);
     if (panes[ci] && /^current study/.test(stepWhy) && cfg.priorSeriesKeys !== false) priorsFollow(ci, before, dir);
   }
@@ -6757,7 +6806,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (mode === 'link' && link !== true) { console.log('[Pan-revert] priors follow: Link is off (or not found), priors left alone'); return; }
     const run = ++followRun;
     const panes0 = swPanes();
-    const moved = await waitFor(() => { const ids = paneIds(swPanes()[curIdx] || panes0[curIdx], curIdx).series; return ids.length && ids.join() !== before; }, 4000, 40);
+    const moved = await waitFor(() => { const ids = paneIds(swPanes()[curIdx] || panes0[curIdx], curIdx).series.filter(swNotImg); return ids.length && ids.join() !== before; }, 4000, 40);
     if (run !== followRun || !moved) { if (!moved) console.log('[Pan-revert] priors follow: current pane did not change'); return; }
     const studies = swStudies();
     if (!studies) { console.log('[Pan-revert] priors follow: study list not found'); return; }
@@ -6800,7 +6849,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       const p = seriesStepPlan(dir);
       if (!p && /^current study/.test(stepWhy)) {
         const panes = swPanes(); const ci = swActiveIndex(panes);
-        if (panes[ci]) priorsFollow(ci, paneIds(panes[ci], ci).series.join(), dir);
+        if (panes[ci]) priorsFollow(ci, paneIds(panes[ci], ci).series.filter(swNotImg).join(), dir);
       }
       console.log('[Pan-revert] Page ' + (e.key === 'PageDown' ? 'Down' : 'Up') + ' in viewer: ' + (p ? stepWhy : stepWhy + ' -> left to OnePacs'));
       if (!p) { if (cfg.debug) dbg('Page Up/Down: ' + stepWhy); return; }   // not a prior (or unknown): OnePacs handles it
@@ -6809,7 +6858,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       if (e.repeat && swBusy) return;
       if (p.current) {
         // The script steps the current pane in the series window order; priors follow it as before.
-        const before = paneIds(swPanes()[p.idx], p.idx).series.join();
+        const before = paneIds(swPanes()[p.idx], p.idx).series.filter(swNotImg).join();
         seriesStepRun(p).then((r) => { if (/^loaded/.test(r || '')) priorsFollow(p.idx, before, dir); });
       } else seriesStepRun(p);
     }, true);
@@ -6879,7 +6928,12 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       }
     }
   }
-  const nsgVd = (idx) => { try { const vd = PAGE.OHIF.viewerbase.layoutManager.viewportData[idx]; return vd ? [vd.displaySetInstanceUid, vd.seriesInstanceUid].filter(Boolean).map(String) : []; } catch (e) { return []; } };
+  const nsgVd = (idx) => {
+    let out = [];
+    try { const vd = PAGE.OHIF.viewerbase.layoutManager.viewportData[idx]; out = vd ? [vd.displaySetInstanceUid, vd.seriesInstanceUid].filter(Boolean).map(String) : []; } catch (e) { return []; }
+    if (out.length) try { const im = imageIdOf(swPanes()[idx]); const sop = sopIdOf(im); if (sop) out.push(sop); } catch (e) {}   // v4.6.0: tells US clips apart
+    return out;
+  };
   async function nsgWatch(p, x) {
     if (!p || !x || cfg.enabled === false) return;
     const seq = ++nsgSeq;
