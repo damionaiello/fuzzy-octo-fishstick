@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.5.0
+// @version      4.6.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.5.0';
+  const SCRIPT_VERSION = '4.6.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -217,6 +217,8 @@
     paneDatePill: true,         // orange pill on the study date in each viewer pane's overlay
     paneDateFallback: true,     // v4.3.0: only when the viewer shows no date line of its own, add a small one at the top right
     swDragToViewer: true,       // v3.73: drag a thumbnail out of the series window onto a viewer pane
+    swFloatDbl: false,          // v4.6.0: double-click a thumbnail opens it in a floating viewer window (owner, Dec 20)
+    swFloatPos: null,           // v4.6.0: where the floating viewer was left {x,y,w,h}
     swQBtn1: '1', swQBtn2: '2', swQBtn3: '8', swQBtn4: 'c',   // v4.1.0: what each of the four layout-button spaces left of the pop-out map shows ('' = blank space)
     swPaneDrag: 'swap',         // v3.82: drag one map pane onto another: 'swap' (the two trade places), 'copy' (both show it) or 'off'
     swRaise: true,              // clicking in the viewer brings the series window to the front (focus stays in the viewer)
@@ -2581,6 +2583,7 @@
       { k: 'swRaise', label: 'Clicking an image brings the window to the front', type: 'bool', help: 'Only clicks on an image, so toolbar menus aren\u2019t interrupted.' },
       { k: 'swPaneDrag', label: 'Drag one map pane onto another', type: 'select', opts: [['swap', 'Swap the two panes'], ['copy', 'Copy (both panes show it)'], ['off', 'Off']], help: 'Drag a pane in the map at the top of the series window onto another pane. Swap: the two series trade places, keeping slice, zoom and W/L. Copy: the target shows the same series and the source keeps it. Hold Shift as you let go to do the other one.' },
       { k: 'swDragToViewer', label: 'Drag thumbnails out of the window onto viewer panes', type: 'bool', help: 'Hold the button and drag a thumbnail across into the viewer; the pane under the pointer lights up. The map still works too.' },
+      { k: 'swFloatDbl', label: 'Double-click a thumbnail to open it in a floating viewer', type: 'bool', help: 'Look at a prior in its own small window without changing the viewer\u2019s panes. Scroll, W/L, zoom and pan there; the next double-click shows its series in the same window. A single click still loads into the selected pane, after a short wait (about a third of a second) to tell it from a double-click.' },
       { h: 'Study list and thumbnails' },
       { k: 'swMaxStudies', label: 'Studies shown side by side (most)', type: 'num', min: 1, max: 10, step: 1, unit: '', apply: swRefresh },
       { k: 'swRelevantOnly', label: 'Only priors of the same body region', type: 'bool', apply: swRefresh },
@@ -2688,7 +2691,7 @@
     ] },
     { id: 'colors', icon: '●', name: 'Colors', desc: 'Every color the script uses. Changes show at once.', fromGroup: 'colors' },
     { id: 'sw', icon: '⧉', name: 'Series window', desc: 'The pop-out window that lists the studies and their series.', sections: [
-      { t: 'The window', ids: ['L:Series window', 'swButton', 'swHideInViewer', 'swRaise', 'swDragToViewer'] },
+      { t: 'The window', ids: ['L:Series window', 'swButton', 'swHideInViewer', 'swRaise', 'swDragToViewer', 'swFloatDbl'] },
       { t: 'Which studies are shown', ids: ['swMaxStudies', 'swRelevantOnly', 'swAutoPrior', 'swPriorRows', 'swSameMod', 'swOpenedLinked'] },
       { t: 'Order of the series', d: 'Line up the same views across studies.', ids: ['swAlign', 'swGroupOrder', 'L:Learned view order'] },
       { t: 'Thumbnails', d: 'Series shown right away, and the number in each thumbnail\u2019s corner.', ids: ['swEarlyTiles', 'swThumbNum'] },
@@ -3360,7 +3363,7 @@
     try { flipBadges(); } catch (e) {}
   }
   // Learned facts about the viewer itself, not choices: kept by Reset.
-  const RESET_KEEP = ['lastLeftTool', 'panelW', 'panelH', 'icons', 'iconsVer', 'iconTint', 'paletteSel', 'swHow', 'swExpandHow', 'swPos', 'swOn', 'wlScope31'];
+  const RESET_KEEP = ['lastLeftTool', 'panelW', 'panelH', 'icons', 'iconsVer', 'iconTint', 'paletteSel', 'swHow', 'swExpandHow', 'swPos', 'swFloatPos', 'swOn', 'wlScope31'];
   function resetAll() {
     try { cfgPull(); } catch (e) {}   // v3.88.0: keep what Reset keeps from the latest saved copy
     const prevLayout = !!cfg.customLayout;
@@ -7391,7 +7394,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       if (!d) return;
       doc.body.style.cursor = '';
       t.classList.remove('dragging');
-      if (!d.on) { swLoadUi(t._series, null); return; }                          // a click: selected pane
+      if (!d.on) { swThumbClick(t); return; }                                     // a click: selected pane (v4.6.0: a double-click floats it)
       try { t.releasePointerCapture(ev.pointerId); } catch (er) {}
       if (d.vw >= 0) {
         // Dropped on a viewer pane.
@@ -7577,6 +7580,302 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     return !!how;
   }
   try { PAGE.__panRevertPaneMove = (a, b, mode) => swPaneMove(a - 1, b - 1, mode === 'copy' ? 'copy' : 'swap'); } catch (e) {}
+
+  // --- v4.6.0: double-click a thumbnail = a floating viewer window ------------------
+  // The owner (Dec 20): check something on a prior (his example: an elbow) without touching the
+  // current/prior hanging in the viewer. With ⚙ "Double-click opens a floating viewer" on, a
+  // double-click on a series-window thumbnail opens that series in its own small window: scroll,
+  // W/L, zoom and pan there, the viewer's panes stay as they were. One window, reused: the next
+  // double-click shows the new series in it. It uses the viewer's own image loader (cornerstone),
+  // so it reads the same images OnePacs would, through the same login. Our own drawing, nothing
+  // goes into OnePacs's panes or its list of enabled elements. A single click waits for the
+  // double-click time before it loads into the selected pane (only while the setting is on).
+  // The window closes when the viewer page goes (next study), as its controls live in that page.
+  const FV_NAME = 'onepacs-float-viewer';
+  const FV_DBL_MS = 350;
+  const FV = { win: null, st: null, opens: 0 };
+  let swClickWait = null;
+  function swThumbClick(t) {
+    const series = t._series;
+    if (!cfg.swFloatDbl) { swLoadUi(series, null); return; }
+    if (swClickWait && swClickWait.t === t) {   // second click on the same thumbnail: float, no pane load
+      clearTimeout(swClickWait.h); swClickWait = null;
+      const strip = t.closest('.strip');
+      fvOpen(series, strip ? strip.dataset.key : '');
+      return;
+    }
+    if (swClickWait) { clearTimeout(swClickWait.h); const f = swClickWait.fn; swClickWait = null; f(); }   // a click on another thumbnail: the first one loads now
+    const fn = () => swLoadUi(series, null);
+    swClickWait = { t, fn, h: setTimeout(() => { swClickWait = null; fn(); }, FV_DBL_MS) };
+  }
+  function fvImageIds(set) {
+    if (!set) return [];
+    const O = (() => { try { return pkg('OHIF'); } catch (e) { return null; } })();
+    const idOf = (im, f) => {
+      try { if (im && typeof im.getImageId === 'function') { const v = im.getImageId(f); if (v) return v; } } catch (e) {}
+      try { const v = O && O.viewerbase && O.viewerbase.getImageId(im, f); if (v) return v; } catch (e) {}
+      if (im && im.imageId) return f == null ? im.imageId : im.imageId + (im.imageId.includes('?') ? '&' : '?') + 'frame=' + f;
+      return null;
+    };
+    let imgs = set.images;
+    try { if (imgs && !Array.isArray(imgs) && typeof imgs.length !== 'number' && typeof set.getImageCount === 'function') imgs = Array.from({ length: set.getImageCount() }, (_, i) => set.images.getImage(i)); } catch (e) {}
+    imgs = imgs ? Array.from(imgs) : [];
+    if (imgs.length === 1) {   // one multi-frame object (tomo, US cine): one id per frame
+      const i0 = imgs[0]; let f = 0;
+      try { f = Number((typeof i0.getRawValue === 'function' && i0.getRawValue('x00280008')) || (i0._data || i0.data || i0).numberOfFrames || (i0._data || i0.data || i0).NumberOfFrames) || 0; } catch (e) {}
+      if (f > 1) { const ids = []; for (let k = 0; k < f; k++) { const v = idOf(i0, k); if (v) ids.push(v); } if (ids.length === f && new Set(ids).size === f) return ids; }
+    }
+    const ids = imgs.map((im) => idOf(im)).filter(Boolean);
+    if (!ids.length && Array.isArray(set.imageIds)) return set.imageIds.slice();
+    return ids;
+  }
+  const FV_CSS = `
+:root{color-scheme:dark}*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;color:#f2f2f7;font:13px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none}
+#app{display:grid;grid-template-rows:auto 1fr auto;height:100%}
+header{display:flex;align-items:center;gap:10px;padding:7px 12px;background:#1c1c1e;border-bottom:.5px solid rgba(255,255,255,.1);white-space:nowrap;min-width:0}
+header .d{color:var(--date,#ff9f0a);font-weight:800}
+header .d .yr{color:var(--yr,#8fd0ff)}
+header .n{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+header .n b{font-weight:600}
+header .i{color:#98989d;font-variant-numeric:tabular-nums}
+header .i.busy::after{content:' \\2022 loading';color:#ff9f0a}
+#mid{display:grid;grid-template-columns:1fr 12px;min-height:0}
+#cv{position:relative;min-width:0;min-height:0;cursor:crosshair}
+#cv canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#bar{position:relative;background:#111;cursor:pointer}
+#bar i{position:absolute;left:2px;right:2px;border-radius:4px;background:#0a84ff;min-height:6px}
+footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-top:.5px solid rgba(255,255,255,.08)}
+#msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#98989d;font-size:14px;pointer-events:none}`;
+  function fvStudyOf(key) {
+    try { return (swStudies() || []).find((s) => s.key === key) || null; } catch (e) { return null; }
+  }
+  function fvOpen(series, studyKey) {
+    const set = (() => { try { return swDisplaySetOf(series); } catch (e) { return null; } })();
+    const ids = fvImageIds(set);
+    if (!ids.length) { swToast('No images found for ' + (series && series.desc || 'that series') + '.'); return false; }
+    const C = cs();
+    if (!C || typeof C.loadAndCacheImage !== 'function') { swToast('The viewer\u2019s image loader isn\u2019t ready yet.'); return false; }
+    let w = FV.win && !FV.win.closed ? FV.win : null;
+    if (!w) {
+      const p = cfg.swFloatPos || {};
+      const sx = swWin && !swWin.closed ? swWin.screenX + 40 : (window.screenX || 0) + 80;
+      const sy = swWin && !swWin.closed ? swWin.screenY + 40 : (window.screenY || 0) + 80;
+      const feat = 'popup=yes,width=' + (p.w > 200 ? p.w : 640) + ',height=' + (p.h > 200 ? p.h : 720) + ',left=' + (p.x != null ? p.x : sx) + ',top=' + (p.y != null ? p.y : sy);
+      try { w = window.open('', FV_NAME, feat); } catch (e) {}
+      if (!w) { swToast('Chrome blocked the floating viewer window. Allow pop-ups for this site.'); return false; }
+      fvAttach(w);
+    }
+    const s = fvStudyOf(studyKey);
+    const st = FV.st;
+    Object.assign(st, { ids, desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
+    if (ids.length > 1 && /^(CR|DX|MG|XA|RF|US|OT)$/i.test(String((set && set.modality) || ''))) st.i = 0;
+    FV.opens++;
+    fvHeader(); fvShow(st.i);
+    try { w.focus(); } catch (e) {}
+    log('floating viewer: ' + st.desc + ' (' + ids.length + ' images)');
+    return true;
+  }
+  function fvAttach(w) {
+    FV.win = w;
+    const doc = w.document;
+    doc.open();
+    doc.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Floating viewer \u2014 OnePacs</title></head><body></body></html>');
+    doc.close();
+    const css = doc.createElement('style'); css.textContent = FV_CSS; doc.head.appendChild(css);
+    try { doc.documentElement.style.setProperty('--date', cfg.colorDateText || '#ff9f0a'); doc.documentElement.style.setProperty('--yr', cfg.colorYear || '#8fd0ff'); } catch (e) {}
+    try {   // closes itself if the viewer page is gone
+      const s = doc.createElement('script');
+      s.textContent = "setInterval(function(){try{var o=window.opener;if(!o||o.closed)window.close();}catch(e){}},1500);";
+      doc.head.appendChild(s);
+    } catch (e) {}
+    doc.body.innerHTML = '<div id="app"><header><span class="d" id="fd"></span><span class="n" id="fn"></span><span class="i" id="fi"></span></header>' +
+      '<div id="mid"><div id="cv"><canvas></canvas><div id="msg"></div></div><div id="bar" title="Drag to move through the images"><i></i></div></div>' +
+      '<footer title="Wheel, arrow keys or Page Up/Down: images. Left drag: W/L. Right drag: zoom. Middle drag or Shift + left drag: pan. Double-click: fit. R: reset. I: invert. Esc: close.">Wheel: images \u00b7 Drag: W/L \u00b7 Right-drag: zoom \u00b7 Middle-drag: pan \u00b7 Dbl-click: fit \u00b7 R reset \u00b7 I invert \u00b7 Esc close</footer></div>';
+    FV.st = { gen: 0, ids: [], i: 0, imgs: new Map(), wl: null, zoom: 1, panX: 0, panY: 0, invert: false, wheel: 0 };
+    const cv = doc.getElementById('cv'), bar = doc.getElementById('bar');
+    const st = () => FV.st;
+    cv.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const s = st(); s.wheel += e.deltaY;
+      const step = Math.abs(e.deltaY) >= 50 ? 1 : 0;
+      if (step || Math.abs(s.wheel) >= 50) { const d = Math.sign(s.wheel); s.wheel = 0; fvShow(s.i + d); }
+    }, { passive: false });
+    cv.addEventListener('contextmenu', (e) => e.preventDefault());
+    cv.addEventListener('dblclick', () => { const s = st(); s.zoom = 1; s.panX = 0; s.panY = 0; fvDraw(); });
+    cv.addEventListener('pointerdown', (e) => {
+      const s = st(); if (!s.img) return;
+      e.preventDefault();
+      const mode = e.button === 2 ? 'zoom' : (e.button === 1 || e.shiftKey) ? 'pan' : e.button === 0 ? 'wl' : null;
+      if (!mode) return;
+      try { cv.setPointerCapture(e.pointerId); } catch (er) {}
+      let x = e.clientX, y = e.clientY;
+      const mv = (ev) => {
+        const dx = ev.clientX - x, dy = ev.clientY - y; x = ev.clientX; y = ev.clientY;
+        if (mode === 'wl') { const w0 = fvWl(s); s.wl = { ww: Math.max(1, w0.ww + dx * w0.k), wc: w0.wc + dy * w0.k }; fvRebase(); }
+        else if (mode === 'zoom') { s.zoom = Math.min(20, Math.max(0.1, s.zoom * Math.exp(-dy / 150))); }
+        else { s.panX += dx; s.panY += dy; }
+        fvDraw();
+      };
+      const upf = () => { cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', upf); cv.removeEventListener('pointercancel', upf); };
+      cv.addEventListener('pointermove', mv); cv.addEventListener('pointerup', upf); cv.addEventListener('pointercancel', upf);
+    });
+    const barAt = (e) => { const s = st(); const r = bar.getBoundingClientRect(); fvShow(Math.round(Math.min(1, Math.max(0, (e.clientY - r.top) / Math.max(1, r.height))) * (s.ids.length - 1))); };
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); try { bar.setPointerCapture(e.pointerId); } catch (er) {}
+      barAt(e);
+      const mv = (ev) => barAt(ev);
+      const upf = () => { bar.removeEventListener('pointermove', mv); bar.removeEventListener('pointerup', upf); bar.removeEventListener('pointercancel', upf); };
+      bar.addEventListener('pointermove', mv); bar.addEventListener('pointerup', upf); bar.addEventListener('pointercancel', upf);
+    });
+    doc.addEventListener('keydown', (e) => {
+      const s = st(); const k = e.key;
+      if (k === 'ArrowUp' || k === 'PageUp' || k === 'ArrowLeft') fvShow(s.i - 1);
+      else if (k === 'ArrowDown' || k === 'PageDown' || k === 'ArrowRight') fvShow(s.i + 1);
+      else if (k === 'Home') fvShow(0);
+      else if (k === 'End') fvShow(s.ids.length - 1);
+      else if (k === 'r' || k === 'R') { s.zoom = 1; s.panX = 0; s.panY = 0; s.wl = null; s.invert = false; fvRebase(); fvDraw(); }
+      else if (k === 'i' || k === 'I') { s.invert = !s.invert; fvRebase(); fvDraw(); }
+      else if (k === 'Escape') { fvSavePos(); try { w.close(); } catch (er) {} }
+      else return;
+      e.preventDefault();
+    });
+    let rz = 0;
+    w.addEventListener('resize', () => { fvDraw(); clearTimeout(rz); rz = setTimeout(fvSavePos, 800); });
+    w.addEventListener('pagehide', fvSavePos);
+    w.addEventListener('beforeunload', fvSavePos);
+    // A move by hand fires no event: look every 2 s while the window is open (a one-off timer, not a shared job).
+    const watch = () => { if (FV.win !== w || w.closed) return; fvSavePos(); setTimeout(watch, 2000); };
+    setTimeout(watch, 2000);
+    if (!FV.hooked) { FV.hooked = true; window.addEventListener('pagehide', () => { try { fvSavePos(); if (FV.win && !FV.win.closed) FV.win.close(); } catch (e) {} }); }
+  }
+  function fvSavePos() {
+    const w = FV.win; if (!w || w.closed) return;
+    try { const p = { x: w.screenX, y: w.screenY, w: w.outerWidth, h: w.outerHeight }; const o = cfg.swFloatPos || {}; if (p.w > 200 && (p.x !== o.x || p.y !== o.y || p.w !== o.w || p.h !== o.h)) { cfg.swFloatPos = p; save(); } } catch (e) {}
+  }
+  function fvDoc() { try { return FV.win && !FV.win.closed ? FV.win.document : null; } catch (e) { return null; } }
+  function fvHeader() {
+    const doc = fvDoc(); const s = FV.st; if (!doc || !s) return;
+    const S = s.study;
+    doc.getElementById('fd').innerHTML = S && S.dateText ? yearHtml(S.dateText, !S.current && !S.recent) : '';
+    doc.getElementById('fn').innerHTML = (S ? esc((S.mod ? S.mod + ' \u00b7 ' : '') + (S.desc || 'Study')) + ' \u00b7 ' : '') + '<b>' + esc(s.desc) + '</b>';
+    try { doc.title = (S && S.dateText ? S.dateText + ' \u00b7 ' : '') + s.desc + ' \u2014 Floating viewer'; } catch (e) {}
+  }
+  function fvInfo(busy) {
+    const doc = fvDoc(); const s = FV.st; if (!doc || !s) return;
+    const fi = doc.getElementById('fi');
+    const wl = s.img ? fvWl(s) : null;
+    fi.textContent = (s.i + 1) + ' / ' + s.ids.length + (wl && !s.img.color ? '   W ' + Math.round(wl.ww) + ' L ' + Math.round(wl.wc) : '') + (s.zoom !== 1 ? '   ' + Math.round(s.zoom * 100) + '%' : '');
+    fi.classList.toggle('busy', !!busy);
+    const bar = doc.getElementById('bar'), th = bar.firstChild, n = s.ids.length;
+    bar.style.visibility = n > 1 ? '' : 'hidden';
+    const h = Math.max(6, bar.clientHeight / Math.max(1, n));
+    th.style.height = h + 'px'; th.style.top = (n > 1 ? (s.i / (n - 1)) * (bar.clientHeight - h) : 0) + 'px';
+  }
+  async function fvShow(i) {
+    const s = FV.st; if (!s || !s.ids.length || !fvDoc()) return;
+    i = Math.max(0, Math.min(s.ids.length - 1, i));
+    s.i = i;
+    const gen = s.gen, id = s.ids[i];
+    fvInfo(true);
+    const img = await fvLoad(id);
+    if (FV.st !== s || s.gen !== gen || s.i !== i) return;   // moved on meanwhile
+    const msg = fvDoc() && fvDoc().getElementById('msg');
+    if (!img) { if (msg) msg.textContent = 'This image could not be loaded.'; fvInfo(false); return; }
+    if (msg) msg.textContent = '';
+    s.img = img;
+    fvRebase(); fvDraw(); fvInfo(false);
+    fvAhead(s, i);
+  }
+  async function fvLoad(id) {
+    const s = FV.st;
+    if (s.imgs.has(id)) return s.imgs.get(id);
+    let img = null;
+    try { img = await cs().loadAndCacheImage(id); } catch (e) { log('floating viewer: load failed: ' + (e && e.message || e)); }
+    if (img && FV.st === s) {
+      s.imgs.set(id, img);
+      while (s.imgs.size > 24) { const k = [...s.imgs.keys()].find((x) => x !== s.ids[s.i]); s.imgs.delete(k); }   // keep only a handful; cornerstone's own cache holds the rest
+    }
+    return img;
+  }
+  // Load a few images ahead in the direction of travel (and one behind), a couple at a time.
+  function fvAhead(s, i) {
+    const dir = i >= (s.lastI == null ? i : s.lastI) ? 1 : -1; s.lastI = i;
+    const want = []; for (let k = 1; k <= 6; k++) want.push(i + dir * k); want.push(i - dir);
+    let n = 0;
+    for (const j of want) {
+      if (j < 0 || j >= s.ids.length) continue;
+      const id = s.ids[j];
+      try { const ic = cs().imageCache; if (ic && ic.getImageLoadObject && ic.getImageLoadObject(id)) continue; } catch (e) {}
+      if (n++ >= 3) break;
+      try { cs().loadAndCacheImage(id).catch(() => {}); } catch (e) {}
+    }
+  }
+  const fvFirst = (v) => { const x = Array.isArray(v) ? v[0] : v; const n = Number(String(x == null ? '' : x).split('\\')[0]); return isFinite(n) ? n : NaN; };
+  function fvWl(s) {
+    const im = s.img;
+    const lo = Number(im.minPixelValue), hi = Number(im.maxPixelValue), sl = Number(im.slope) || 1, ic = Number(im.intercept) || 0;
+    const range = isFinite(hi - lo) && hi > lo ? (hi - lo) * Math.abs(sl) : 1000;
+    const k = Math.max(0.5, range / 600);   // drag sensitivity follows the image's value range
+    if (s.wl) return { ...s.wl, k };
+    let ww = fvFirst(im.windowWidth), wc = fvFirst(im.windowCenter);
+    if (!(ww > 0) || !isFinite(wc)) { ww = range || 1; wc = (isFinite(lo) ? lo * sl + ic : 0) + ww / 2; }
+    return { ww, wc, k };
+  }
+  // Paint the image at its own size into an off-screen canvas, with the current W/L.
+  function fvRebase() {
+    const s = FV.st; const im = s && s.img; const doc = fvDoc(); if (!im || !doc) return;
+    const wl = fvWl(s);
+    const key = im.imageId + '|' + (im.color ? '' : Math.round(wl.ww * 100) + '/' + Math.round(wl.wc * 100)) + '|' + s.invert;
+    if (s.baseKey === key && s.base) return;
+    const W = im.columns || im.width, H = im.rows || im.height;
+    let c = s.base; if (!c || c.width !== W || c.height !== H) { c = doc.createElement('canvas'); c.width = W; c.height = H; }
+    const ctx = c.getContext('2d');
+    let pd = null; try { pd = typeof im.getPixelData === 'function' ? im.getPixelData() : null; } catch (e) {}
+    if (!pd) {
+      const C = cs();
+      try { if (typeof C.renderToCanvas === 'function') C.renderToCanvas(c, im); else if (typeof im.getCanvas === 'function') ctx.drawImage(im.getCanvas(), 0, 0); } catch (e) {}
+      s.base = c; s.baseKey = key; return;
+    }
+    const out = ctx.createImageData(W, H), o = out.data, n = W * H;
+    const inv = !!s.invert !== !!(im.invert || /MONOCHROME1/i.test(String(im.photometricInterpretation || '')));
+    if (im.color) {
+      const step = pd.length >= n * 4 ? 4 : 3;
+      for (let p = 0, q = 0; p < n; p++, q += step) { const r = pd[q], g = pd[q + 1], b = pd[q + 2]; const j = p * 4; o[j] = inv ? 255 - r : r; o[j + 1] = inv ? 255 - g : g; o[j + 2] = inv ? 255 - b : b; o[j + 3] = 255; }
+    } else {
+      const sl = Number(im.slope) || 1, icp = Number(im.intercept) || 0;
+      let lo = Number(im.minPixelValue), hi = Number(im.maxPixelValue);
+      if (!isFinite(lo) || !isFinite(hi) || hi < lo) { lo = Infinity; hi = -Infinity; for (let p = 0; p < n; p++) { const v = pd[p]; if (v < lo) lo = v; if (v > hi) hi = v; } }
+      const span = hi - lo + 1;
+      const lv = (sv) => { const mv = sv * sl + icp; let y = ((mv - (wl.wc - 0.5)) / (wl.ww - 1 || 1) + 0.5) * 255; y = y < 0 ? 0 : y > 255 ? 255 : y; return inv ? 255 - y : y; };
+      if (span > 0 && span <= 1 << 20) {
+        const lut = new Uint8ClampedArray(span); for (let v = 0; v < span; v++) lut[v] = lv(v + lo);
+        for (let p = 0, j = 0; p < n; p++, j += 4) { const y = lut[pd[p] - lo] || 0; o[j] = o[j + 1] = o[j + 2] = y; o[j + 3] = 255; }
+      } else for (let p = 0, j = 0; p < n; p++, j += 4) { const y = lv(pd[p]); o[j] = o[j + 1] = o[j + 2] = y; o[j + 3] = 255; }
+    }
+    ctx.putImageData(out, 0, 0);
+    s.base = c; s.baseKey = key;
+  }
+  function fvDraw() {
+    const s = FV.st; const doc = fvDoc(); if (!s || !doc) return;
+    const cv = doc.getElementById('cv'), canvas = cv.querySelector('canvas');
+    const dpr = FV.win.devicePixelRatio || 1;
+    const cw = Math.max(1, Math.round(cv.clientWidth * dpr)), ch = Math.max(1, Math.round(cv.clientHeight * dpr));
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cw, ch);
+    if (!s.base) { fvInfo(); return; }
+    const im = s.img, W = s.base.width, H = s.base.height;
+    const rs = Number(im.rowPixelSpacing) || 1, csp = Number(im.columnPixelSpacing) || 1, ay = rs / csp;   // non-square pixels
+    const fit = Math.min(cw / W, ch / (H * ay));
+    const z = fit * s.zoom;
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.setTransform(z, 0, 0, z * ay, cw / 2 + s.panX * dpr - (W * z) / 2, ch / 2 + s.panY * dpr - (H * z * ay) / 2);
+    ctx.drawImage(s.base, 0, 0);
+    fvInfo();
+  }
+  try { PAGE.__panRevertFloat = (desc) => { const all = swStudies() || []; for (const s of all) for (const x of s.series || []) if (!desc || String(x.desc).toLowerCase().includes(String(desc).toLowerCase())) return fvOpen(x, s.key); return false; }; } catch (e) {}
 
   async function swLoadUi(series, idx) {
     if (!series || swBusy) return;
