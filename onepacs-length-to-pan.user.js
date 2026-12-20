@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.6.0
+// @version      4.7.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.6.0';
+  const SCRIPT_VERSION = '4.7.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -286,6 +286,9 @@
     paneColorPrior: '#bf5af2',  // frame: prior
     paneColorCurSel: '#7cc0ff', // frame: selected pane, current study
     paneColorPriorSel: '#e2b3ff', // frame: selected pane, prior
+    paneTint: 'prior',          // v4.7.0: background behind the image: 'off' | 'prior' | 'current' | 'both' (never over image pixels)
+    paneTintPrior: '#352a4d',   // v4.7.0: subdued purple, like the prior frame (owner, Dec 20)
+    paneTintCur: '#1c3150',     // v4.7.0: subdued blue, like the current-study frame (owner, Dec 20)
     panelW: 440,                // settings panel size (drag its corner); panelH 0 = fits its content
     panelH: 0,
     splitLeftPct: 50,
@@ -2534,6 +2537,7 @@
       { k: 'paneBorders', label: 'Colored frame: current vs prior', type: 'bool', apply: refreshPanes },
       { k: 'paneFramePx', label: 'Frame width', type: 'num', min: 1, max: 6, step: 1, unit: 'px', apply: refreshPanes, help: 'Colors: Colors page.' },
       { k: 'paneFrameRadius', label: 'Frame corner rounding', type: 'num', min: 0, max: 12, step: 1, unit: 'px', apply: refreshPanes, help: 'Only the outside of the frame is rounded. The image corners stay square and are never cut off.' },
+      { k: 'paneTint', label: 'Tinted background behind the image', type: 'select', opts: [['prior', 'Priors only'], ['current', 'Current study only'], ['both', 'Priors and current'], ['off', 'Off']], apply: refreshPanes, help: 'Only the empty black space around the image is tinted, so a prior stands out. Image pixels are never changed. When the image fills the pane there is no empty space to tint. Colors: Colors page.' },
       { h: 'Patient age' },
       { k: 'ageHighlight', label: 'Patient age in bold red, a little larger', type: 'bool', apply: refreshPanes, help: 'Restyles OnePacs\u2019s own overlay text (top-left). Nothing new is drawn.' },
       { k: 'cueFontPx', label: 'Text size of the age and the pane date', type: 'num', min: 10, max: 24, step: 1, unit: 'px', apply: refreshPanes, help: 'One size for both, bold.' },
@@ -2563,6 +2567,9 @@
       { k: 'paneColorPrior', label: 'Prior', type: 'color', apply: refreshPanes },
       { k: 'paneColorCurSel', label: 'Selected pane, current study', type: 'color', apply: refreshPanes },
       { k: 'paneColorPriorSel', label: 'Selected pane, prior', type: 'color', apply: refreshPanes },
+      { h: 'Background behind the image' },
+      { k: 'paneTintPrior', label: 'Prior', type: 'color', apply: refreshPanes },
+      { k: 'paneTintCur', label: 'Current study', type: 'color', apply: refreshPanes },
       { h: 'Series window' },
       { k: 'swColorCur', label: 'Map and thumbnails: current study', type: 'color', apply: recolor },
       { k: 'swColorPrior', label: 'Map and thumbnails: priors', type: 'color', apply: recolor },
@@ -2653,7 +2660,7 @@
   // ---------------------------------------------------------------------------
   const NAV = [
     { id: 'common', icon: '★', name: 'Most used', desc: 'The settings people change most often. Each one also lives on its own page.', sections: [
-      { t: 'Everyday', ids: ['enabled', 'lengthToPan', 'returnTool', 'radialMenu', 'wlSync', 'openCurrentOnly', 'customLayout', 'paneBorders', 'paneDatePill', 'ageHighlight', 'priorImpression', 'swRelevantOnly', 'lightMode'] },
+      { t: 'Everyday', ids: ['enabled', 'lengthToPan', 'returnTool', 'radialMenu', 'wlSync', 'openCurrentOnly', 'customLayout', 'paneBorders', 'paneTint', 'paneDatePill', 'ageHighlight', 'priorImpression', 'swRelevantOnly', 'lightMode'] },
     ] },
     { id: 'layout', icon: '▦', name: 'Layout & monitors', desc: 'How the image panes are arranged and which monitor each window opens on.', sections: [
       { t: 'When a study opens', d: 'What the viewer shows first. Layouts and which series go where are on the Hanging protocols page.', ids: ['openCurrentOnly', 'openExtraPanes', 'L:Last study opened'] },
@@ -2686,7 +2693,7 @@
       { t: 'X-rays (plain films)', d: 'One-click Auto W/L.', ids: ['plainFilmModalities', 'plainFilmRing', 'autoWlRemember', 'autoWlOnOpen', 'autoWlLowPct', 'autoWlHighPct'] },
       { t: 'Mammograms: CAD marks', d: 'Show or hide the marks from the study’s CAD report (key K, toolbar chip, ring).', ids: ['cadOnOpen', 'cadChip', 'cadRing', 'cadTomoNear', 'cadMatchView', 'cadModalities', 'cadKey', 'L:Copy the CAD check (mammograms)'] },
       { t: 'Mammograms: tomo loading and memory', d: 'Make tomosynthesis load faster and use less memory. Off until you switch them on.', ids: ['tomoNearOnly', 'tomoNearSlices', 'tomoAhead', 'tomoFreeHidden', 'tomoCacheMB', 'L:Copy the tomo memory check', 'L:Free images and measure (10 s test)'] },
-      { t: 'Current vs prior frames', d: 'A colored frame round each image. It never covers the image.', ids: ['paneBorders', 'paneFramePx', 'paneFrameRadius'] },
+      { t: 'Current vs prior frames and background', d: 'A colored frame round each image and a tint in the empty space around it. Neither covers the image.', ids: ['paneBorders', 'paneFramePx', 'paneFrameRadius', 'paneTint'] },
       { t: 'Text on the image', d: 'Patient age and study date in each pane.', ids: ['ageHighlight', 'cueFontPx', 'dateStyle', 'paneDatePill', 'paneDateFallback'] },
     ] },
     { id: 'colors', icon: '●', name: 'Colors', desc: 'Every color the script uses. Changes show at once.', fromGroup: 'colors' },
@@ -10578,7 +10585,72 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   const hostRadius = new Map();   // host -> its own border-radius
   const framePx = () => Math.max(1, Math.min(8, Math.round(+cfg.paneFramePx || 3)));   // v3.23: setting (was FRAME_PX = 3)
   function csResize(pane) { try { cs().resize(pane); } catch (e) {} }
+  // v4.7.0 (owner, Dec 20: "how easily I missed that I had a prior in my main/top-left window"):
+  // a subdued tint in the EMPTY space around the image, like the pop-out's background, so a
+  // prior pane is obvious. A layer sits exactly over the canvas with mix-blend-mode:lighten and
+  // a clip-path that cuts out the image's own rectangle (from pixelToCanvas, so pan, zoom, rotate
+  // and flip follow on every render). Image pixels are never changed; anything brighter than the
+  // tint drawn outside the image (measurement labels) stays as it is. ⚙ "Tinted background".
+  const paneTints = new Map();   // pane -> { div, col }
+  const tintHooked = new WeakSet();
+  function tintMode() { const m = cfg.paneTint; return m === 'off' || m === false ? 'off' : m === 'current' || m === 'both' ? m : 'prior'; }
+  function tintShape(pane) {
+    const t = paneTints.get(pane); if (!t || !t.div.isConnected) return;
+    const en = cs().getEnabledElement(pane), img = en && en.image, cv = en && en.canvas;
+    const d = t.div;
+    if (!img || !cv || !cv.isConnected) { d.style.display = 'none'; return; }
+    const r = cv.getBoundingClientRect();
+    if (!r.width || !r.height) { d.style.display = 'none'; return; }
+    d.style.display = '';
+    // sit exactly over the canvas, whatever the positioned ancestor is
+    const q = d.getBoundingClientRect();
+    const L = (parseFloat(d.style.left) || 0) + r.left - q.left, T = (parseFloat(d.style.top) || 0) + r.top - q.top;
+    const px = (v) => Math.round(v * 100) / 100 + 'px';
+    if (Math.abs(r.left - q.left) > 0.5 || Math.abs(r.top - q.top) > 0.5) { d.style.left = px(L); d.style.top = px(T); }
+    if (d.style.width !== px(r.width)) d.style.width = px(r.width);
+    if (d.style.height !== px(r.height)) d.style.height = px(r.height);
+    const sx = r.width / (cv.width || r.width), sy = r.height / (cv.height || r.height);
+    const W = img.columns || img.width, H = img.rows || img.height;
+    const c = [[0, 0], [W, 0], [W, H], [0, H]].map(([x, y]) => { const p = cs().pixelToCanvas(pane, { x, y }); return px(p.x * sx) + ' ' + px(p.y * sy); });
+    const clip = 'polygon(evenodd, 0px 0px, ' + px(r.width) + ' 0px, ' + px(r.width) + ' ' + px(r.height) + ', 0px ' + px(r.height) + ', 0px 0px, ' + c.join(', ') + ', ' + c[0] + ', 0px 0px)';
+    if (d.style.clipPath !== clip) d.style.clipPath = clip;
+  }
+  function tintDrop(pane) { const t = paneTints.get(pane); if (t) { try { t.div.remove(); } catch (e) {} paneTints.delete(pane); } }
+  function paneTintTick() {
+    const mode = cfg.enabled ? tintMode() : 'off';
+    if (mode === 'off') { for (const [p] of [...paneTints]) tintDrop(p); return; }
+    const panes = bigPanes();
+    for (const pane of panes) {
+      const prior = paneIsPrior(pane, paneStudyDate(pane));
+      const want = mode === 'both' || (mode === 'prior' && prior) || (mode === 'current' && !prior);
+      if (!want) { tintDrop(pane); continue; }
+      const col = prior ? cfg.paneTintPrior || '#352a4d' : cfg.paneTintCur || '#1c3150';
+      let t = paneTints.get(pane);
+      const cv = pane.querySelector('canvas');
+      if (!cv) { tintDrop(pane); continue; }
+      if (!t || !t.div.isConnected || t.div.previousElementSibling !== cv) {
+        tintDrop(pane);
+        const div = document.createElement('div');
+        div.dataset.prvTint = '1';
+        div.setAttribute('aria-hidden', 'true');
+        div.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;mix-blend-mode:lighten;margin:0;padding:0;border:0;';
+        cv.insertAdjacentElement('afterend', div);
+        t = { div, col: '' }; paneTints.set(pane, t);
+      }
+      if (t.col !== col) { t.col = col; t.div.style.background = col; }
+      t.div.dataset.prvTint = prior ? 'prior' : 'current';
+      if (!tintHooked.has(pane)) {
+        tintHooked.add(pane);
+        const ev = (cs().EVENTS && cs().EVENTS.IMAGE_RENDERED) || 'cornerstoneimagerendered';
+        pane.addEventListener(ev, () => { try { tintShape(pane); } catch (e) {} });
+      }
+      try { tintShape(pane); } catch (e) {}
+    }
+    for (const [p] of [...paneTints]) if (!panes.includes(p) || !p.isConnected) tintDrop(p);
+  }
+  try { PAGE.__panRevertTint = () => [...paneTints].map(([p, t]) => ({ pane: p.id || '', kind: t.div.dataset.prvTint, color: t.col, clip: t.div.style.clipPath, box: [t.div.style.left, t.div.style.top, t.div.style.width, t.div.style.height] })); } catch (e) {}
   function paneBorderTick() {
+    try { paneTintTick(); } catch (e) {}
     const restore = (h) => { h.style.borderColor = paneBorderEls.get(h) || ''; if (hostRadius.has(h)) { h.style.borderRadius = hostRadius.get(h); hostRadius.delete(h); } delete h.dataset.prvBorder; paneBorderEls.delete(h); };
     const unframe = (p) => { const f = paneFrames.get(p); if (!f) return; p.style.border = f.b; p.style.boxSizing = f.bs; p.style.borderRadius = f.br; p.style.overflow = f.ov; delete p.dataset.prvFrame; paneFrames.delete(p); csResize(p); };
     if (cfg.paneBorders === false || !cfg.enabled) { for (const [h] of [...paneBorderEls]) restore(h); for (const [p] of [...paneFrames]) unframe(p); return; }
