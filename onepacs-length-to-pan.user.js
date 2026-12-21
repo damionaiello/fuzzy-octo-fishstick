@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.14.1
+// @version      4.14.2
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.14.1';
+  const SCRIPT_VERSION = '4.14.2';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -10376,7 +10376,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     return text.replace(/\u00a0/g, ' ').split(/\n/).map((l) => l.replace(/[ \t]+/g, ' ').trim());   // v3.86.0: the no-break space is written as an escape (it was a raw invisible character)
   }
   function RPT_HEAD_RE_() { return /^(IMPRESSION|IMPRESSIONS|CONCLUSION|CONCLUSIONS|FINDINGS|COMPARISON|COMPARISONS|HISTORY|CLINICAL HISTORY|INDICATION|INDICATIONS|TECHNIQUE|PROCEDURE|EXAM(INATION)?|RECOMMENDATIONS?|ADDENDUM|CONTRAST|DOSE|RADIATION DOSE|ATTESTATION|NOTE)\s*:?\s*(.*)$/i; }
-  function RPT_SIG_RE_() { return /(electronically\s+signed|e-?signed|signed\s+by|signed\s+on|dictated\s+by|finali[sz]ed\s+by|verified\s+by|attested\s+by|verifying\s+observer)/i; }
+  function RPT_SIG_RE_() { return /(electronically\s+signed|e-?signed|signed\s+by|signed\s+on|dictated\s+by|finali[sz]ed\s+by|verified\s+by|attested\s+by|verifying\s+observer|^\s*(?:[\w-]+\s+){0,2}(?:read|interpreted|reported|approved|authenticated)\s+by\b)/i; }   // v4.13.2: + "[Original report] read/interpreted/reported by …" at the start of a line (not mid-sentence)
   // v3.62.5 (owner): reports keep the typist's hard line wraps (and the page doubles them),
   // so one sentence came out split over "paragraphs". Wrapped lines are joined back; a new
   // paragraph starts only at a numbered/bulleted item, or after a line that ends a sentence
@@ -10471,11 +10471,34 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const n = val(/^signed\s+by\s*:?\s*(.+)$/i);   // v4.2.2: "Signed By Name" without a colon too
       if (rptOkName(n)) { out.signer = n.slice(0, 80); out.signedAt = (val(/^signed\s*\((?:electronic\s+signature|e-?sig\w*)\)\s*:\s*(.+)$/i) || val(/^signed\s+(?:dt\/tm|date(?:\/time)?|on)\s*:\s*(.+)$/i) || out.signedAt).slice(0, 60); out.sigKind = 'signed'; }
     }
+    // v4.13.2 (owner: "Original Report Signed By LAST, FIRST on 04/20/2026 10:00" was missed; "any line
+    // that contains signed by or read by or anything like that"): any line with "<verb> by <name> [on
+    // <date>]", even with words before it. Signed/read/interpreted/… win over dictated/transcribed; the
+    // last such line in the report wins within each group.
+    if (!out.signer) {
+      const BY_STRONG = /\b(?:e-?signed|signed|read|interpreted|reported|verified|approved|finali[sz]ed|attested|authenticated|reviewed|electronically\s+signed|signature)\s+by\s*:?\s*(.*?)(?:\s+on\s+(\d.*?))?\s*\.?$/i;
+      const scan = (re, kind) => {
+        for (let k = lines.length - 1; k >= 0; k--) {
+          const mm = re.exec(lines[k]);
+          if (!mm) continue;
+          let nm = mm[1].trim(), at = mm[2] || '';
+          if (!nm || /^on$/i.test(nm)) nm = (lines.slice(k + 1).find((l) => l) || '').trim();
+          if (rptOkName(nm) && nm.length <= 70 && !/\b(the|a|an|as|was|were|is|are|of|and|to|with|for|this|that|prior|which|who|be|been)\b/.test(nm)) { out.signer = nm.slice(0, 80); out.signedAt = at.slice(0, 60) || out.signedAt; out.sigKind = kind; return true; }   // a name, not a sentence ("was read by the prior radiologist")
+        }
+        return false;
+      };
+      scan(BY_STRONG, 'signed');
+    }
     if (!out.signer) {
       const n = val(/^dictated\s+by\s*:\s*(.+)$/i);
       if (rptOkName(n)) { out.signer = n.slice(0, 80); out.signedAt = val(/^dictated\s+(?:dt\/tm|date(?:\/time)?)\s*:\s*(.+)$/i).slice(0, 60); out.sigKind = 'dictated'; }
     }
     if (!out.signer && generic.signer) Object.assign(out, generic);
+    if (!out.signer) {   // v4.13.2: last resort, "Dictated / Transcribed / Prepared by <name>" anywhere in a line
+      const BY_WEAK = /\b(?:dictated|transcribed|prepared)\s+by\s*:?\s*(.*?)(?:\s+on\s+(\d.*?))?\s*\.?$/i;
+      for (let k = lines.length - 1; k >= 0 && !out.signer; k--) { const mm = BY_WEAK.exec(lines[k]); if (mm && rptOkName(mm[1])) { out.signer = mm[1].trim().slice(0, 80); out.signedAt = (mm[2] || out.signedAt || '').slice(0, 60); out.sigKind = 'dictated'; } }
+    }
+    { const so = /^(.+?)\s+on\s+(\d[\d\/.-]+(?:\s+\d{1,2}:\d{2}.*)?)$/i.exec(out.signer || ''); if (so) { out.signer = so[1]; if (!out.signedAt) out.signedAt = so[2].slice(0, 60); } }   // "LAST, FIRST on 04/20/2026 10:00" on the name line
     out.addendum = lines.some((l) => /^ADDENDUM\b/i.test(l));
     const stl = lines.map((l) => /^(?:report\s+)?(?:status\s*:?\s*)?(preliminary|final|amended|corrected|wet read)(?:\s+report)?$/i.exec(l.replace(/^\*+\s*|\s*\*+$/g, ''))).find(Boolean);   // also "***** FINAL *****"
     out.status = stl ? stl[1].toLowerCase() : (sig ? 'final' : '');
