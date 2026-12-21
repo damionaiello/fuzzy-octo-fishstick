@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.10.0
+// @version      4.11.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.10.0';
+  const SCRIPT_VERSION = '4.11.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -2634,7 +2634,7 @@
       { k: 'impressionW', label: 'Impression box width', type: 'num', min: 280, max: 800, step: 10, unit: 'px' },
       { k: 'impressionSr', label: 'Also read SR reports in the viewer (when OnePacs has none)', type: 'bool', help: 'SR studies are matched to the prior by date and description; an SR inside the prior\u2019s own study counts first.' },
       { k: 'impressionList', label: 'Impression when hovering a prior\u2019s modality box in the series window', type: 'bool', help: 'Purple outline on the box = a report is available. Dimmed box = no report.' },
-      { k: 'impressionCompare', label: '“Add as comparison” button in the impression box', type: 'bool', help: 'Switches that prior’s comparison toggle ON in the open report’s Study History. It never switches one off: to remove a comparison, use the toggle there.' },
+      { k: 'impressionCompare', label: '“Add Prior” button in the impression box (marks it as the report’s comparison)', type: 'bool', help: 'Switches that prior’s comparison toggle ON in the open report’s Study History. It never switches one off: to remove a comparison, use the toggle there.' },
       { k: 'impressionRing', label: 'Impression chip in the right-click ring', type: 'bool', help: 'Off by default: the series window list and the button on the pane show the same thing.' },
       { k: 'impressionPrefetch', label: 'Read shown priors\u2019 reports ahead of time (instant hover, \u2715 when there is none)', type: 'bool' },
       { k: 'impressionButton', label: 'Impression button on each prior pane', type: 'bool', help: 'Hover to read, click to keep open.' },
@@ -9599,13 +9599,13 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.title = 'Close (Esc)';
     x.style.cssText = 'margin-left:auto;flex:none;width:20px;height:20px;border-radius:10px;border:0;padding:0;background:rgba(255,255,255,.12);color:#ddd;font:12px/20px system-ui;cursor:pointer;';
     x.addEventListener('click', (e) => { e.stopPropagation(); impClose(); });
-    const cb = cmpBtn(document, inf);   // v4.8.0
-    if (cb) { cb.style.marginLeft = 'auto'; x.style.marginLeft = '0'; hd.append(grip, ttl, sub, cb, x); } else hd.append(grip, ttl, sub, x);
+    hd.append(grip, ttl, sub, x);
     const bd = document.createElement('div'); bd.setAttribute('data-imp-body', '1');
     bd.style.cssText = 'padding:9px 12px 8px;white-space:pre-wrap;overflow:auto;flex:1 1 auto;min-height:20px;';
     const ft = document.createElement('div'); ft.setAttribute('data-imp-foot', '1');
     ft.style.cssText = 'padding:7px 12px 9px;font-size:12.5px;color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
-    box.append(hd, cmpNoteEl(document), bd, ft);
+    box.append(hd, bd, ft);
+    box._cmpBtn = cmpBtn(document, inf); box._cmpNote = cmpNoteEl(document);   // v4.8.0; v4.11.0: in the bottom row
     // Drag by the top bar; the spot is remembered until the viewer page closes.
     hd.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || e.target === x) return;
@@ -9628,8 +9628,26 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const bd = E.querySelector('[data-imp-body]'), ft = E.querySelector('[data-imp-foot]');
     bd.textContent = ''; ft.textContent = ''; ft.style.display = 'none';
     bd.style.color = '#eee';
-    if (r.loading) { bd.textContent = 'Reading the report…'; bd.style.color = '#999'; return; }
-    if (r.error) { bd.textContent = r.error; bd.style.color = '#ffb4a8'; return; }
+    // v4.11.0 (the radiologist: "put the add prior button here, kinda wide, less mouse travel"):
+    // the Add Prior button sits centered in the box's bottom row, with Full report at the right.
+    const D = E.ownerDocument || document;
+    const addRow = (url) => {
+      if (!E._cmpBtn && !url) return false;
+      const row = D.createElement('div'); row.setAttribute('data-imp-actions', '1');
+      row.style.cssText = 'flex:1 0 100%;display:flex;align-items:center;justify-content:center;position:relative;min-height:26px;margin-top:3px;';
+      if (E._cmpBtn) row.appendChild(E._cmpBtn);
+      if (url) {
+        const a = D.createElement('a'); a.textContent = 'Full report ↗'; a.href = '#'; a.title = 'Opens the report page (read only) in a new window';
+        a.style.cssText = (E._cmpBtn ? 'position:absolute;right:0;' : 'margin-left:auto;') + 'color:#64d2ff;text-decoration:none;cursor:pointer;';
+        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); try { window.open(url, '_blank', 'popup,width=900,height=1000'); } catch (er) {} });
+        row.appendChild(a);
+      }
+      ft.appendChild(row);
+      if (E._cmpNote) ft.appendChild(E._cmpNote);
+      return true;
+    };
+    if (r.loading) { bd.textContent = 'Reading the report…'; bd.style.color = '#999'; if (addRow(null)) ft.style.display = 'flex'; return; }
+    if (r.error) { bd.textContent = r.error; bd.style.color = '#ffb4a8'; if (addRow(null)) ft.style.display = 'flex'; return; }
     bd.textContent = r.impression || '(No report text found.)';
     const ttl = E.querySelector('[data-imp-title]');   // v3.58.0: which section is shown
     if (ttl) {
@@ -9649,12 +9667,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (r.signer) { sg.append('by '); const b = document.createElement('b'); b.textContent = r.signer; b.style.color = '#fff'; sg.appendChild(b); }
     } else sg.textContent = 'Signature line not found';
     ft.appendChild(sg);
-    if (r.url) {
-      const a = document.createElement('a'); a.textContent = 'Full report ↗'; a.href = '#'; a.title = 'Opens the report page (read only) in a new window';
-      a.style.cssText = 'margin-left:auto;color:#64d2ff;text-decoration:none;cursor:pointer;';
-      a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); try { window.open(r.url, '_blank', 'popup,width=900,height=1000'); } catch (er) {} });
-      ft.appendChild(a);
-    }
+    addRow(r.url || null);
     ft.style.display = 'flex';
   }
   // v3.95.0 (the radiologist): in the series window's study list, hovering a prior's modality box
@@ -9694,12 +9707,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const sub = doc.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
     sub.textContent = (s.desc || 'Prior') + (s.dateText ? ' \u00b7 ' + s.dateText : '');
     hd.append(ttl, sub);
-    const cb = cmpBtn(doc, inf); if (cb) hd.append(cb);   // v4.8.0
     const bd = doc.createElement('div'); bd.setAttribute('data-imp-body', '1');
     bd.style.cssText = 'padding:9px 12px 8px;white-space:pre-wrap;overflow:auto;flex:1 1 auto;min-height:20px;';
     const ft = doc.createElement('div'); ft.setAttribute('data-imp-foot', '1');
     ft.style.cssText = 'padding:7px 12px 9px;font-size:12.5px;color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
-    box.append(hd, cmpNoteEl(doc), bd, ft);
+    box.append(hd, bd, ft);
+    box._cmpBtn = cmpBtn(doc, inf); box._cmpNote = cmpNoteEl(doc);   // v4.8.0; v4.11.0: in the bottom row
     for (const t of ['click', 'mousedown', 'dblclick']) box.addEventListener(t, (e) => e.stopPropagation());
     box.addEventListener('mouseenter', () => { clearTimeout(SWIMP.hideT); });
     box.addEventListener('mouseleave', () => swImpLeave());
@@ -9745,21 +9758,21 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   function cmpNoteEl(doc) {
     const n = doc.createElement('div'); n.setAttribute('data-cmp-note', '1');
-    n.style.cssText = 'display:none;padding:6px 12px;font-size:12.5px;line-height:17px;color:#ffb4a8;background:rgba(255,69,58,.1);border-bottom:1px solid rgba(255,255,255,.08);white-space:normal;';
+    n.style.cssText = 'display:none;flex:1 0 100%;box-sizing:border-box;padding:5px 9px;border-radius:7px;font-size:12.5px;line-height:17px;color:#ffb4a8;background:rgba(255,69,58,.1);white-space:normal;text-align:center;';
     return n;
   }
   function cmpBtn(doc, inf) {
     if (cfg.impressionCompare === false || !inf || inf.isCurrent || (!inf.prior.uid && !inf.prior.stamp)) return null;
     const b = doc.createElement('button'); b.type = 'button'; b.setAttribute('data-cmp-btn', '');
-    const base = 'margin-left:auto;flex:none;height:21px;padding:0 9px;border-radius:11px;font:600 11.5px/19px system-ui,sans-serif;cursor:pointer;white-space:nowrap;';
+    const base = 'flex:none;min-width:150px;height:25px;padding:0 16px;border-radius:7px;font:600 12.5px/23px system-ui,sans-serif;cursor:pointer;white-space:nowrap;';
     const pc = cfg.paneColorPrior || '#bf5af2';
     let state = '';
     const note = (t) => { const box = b.closest('[data-imp-box]'); const n = box && box.querySelector('[data-cmp-note]'); if (n) { n.textContent = t || ''; n.style.display = t ? 'block' : 'none'; } };
     const set = (st, why) => {
       state = st; b.dataset.cmpBtn = st;
-      if (st === 'on') { b.textContent = '\u2713 Comparison'; b.title = 'This prior is the report\u2019s comparison (its toggle in Study History is on). To remove it, use that toggle.'; b.style.cssText = base + 'border:1px solid rgba(48,209,88,.8);background:rgba(48,209,88,.16);color:#30d158;cursor:default;'; }
+      if (st === 'on') { b.textContent = '\u2713 Prior added'; b.title = 'This prior is the report\u2019s comparison (its toggle in Study History is on). To remove it, use that toggle.'; b.style.cssText = base + 'border:1px solid rgba(48,209,88,.8);background:rgba(48,209,88,.16);color:#30d158;cursor:default;'; }
       else if (st === 'busy') { b.textContent = 'Adding\u2026'; b.title = ''; b.style.cssText = base + 'border:1px solid ' + hexRgba(pc, 0.6) + ';background:transparent;color:#bbb;cursor:progress;'; }
-      else { b.textContent = st === 'no' ? '\u21bb Add as comparison' : 'Add as comparison'; b.title = st === 'no' ? (why || '') + ' Click to try again.' : 'Switch this prior\u2019s comparison toggle ON in the open report\u2019s Study History'; b.style.cssText = base + 'border:1px solid ' + hexRgba(pc, 0.9) + ';background:' + hexRgba(pc, 0.22) + ';color:#fff;'; }
+      else { b.textContent = st === 'no' ? '\u21bb Add Prior' : 'Add Prior'; b.title = st === 'no' ? (why || '') + ' Click to try again.' : 'Switch this prior\u2019s comparison toggle ON in the open report\u2019s Study History'; b.style.cssText = base + 'border:1px solid ' + hexRgba(pc, 0.9) + ';background:' + hexRgba(pc, 0.22) + ';color:#fff;'; }
     };
     set('');
     b.addEventListener('mousedown', (e) => e.stopPropagation());
@@ -9774,7 +9787,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         else { const w = cmpWhy(r.why); set('no', w); note('Not added: ' + w); }
       });
     });
-    cmpAsk(inf, false).then((r) => { if (b.isConnected && state === '' && r.state === 'on') set('on'); });
+    cmpAsk(inf, false).then((r) => { if (state === '' && r.state === 'on') set('on'); });
     return b;
   }
   // The outline / dimming on each prior's modality box, from what is known without fetching.

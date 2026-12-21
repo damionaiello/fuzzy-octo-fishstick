@@ -1,4 +1,4 @@
-// v4.8.0: "Add as comparison" in the prior impression box. The button asks the open reporting
+// v4.8.0: "Add as comparison" (v4.11.0: "Add Prior", in the bottom row) in the prior impression box. The button asks the open reporting
 // window to switch that prior's comparison toggle ON in Study History, shows when it is already
 // on, explains when it can't, never switches a toggle off, and goes away with its setting.
 const fs = require('fs');
@@ -53,23 +53,25 @@ const Q = { id: 'Q', stamp: '10/05 11:11 CST', text: 'CR - XR CHEST 2 VIEWS', ui
   console.log('T30a the button in the list hover box switches the prior on');
   await mods[1].hover(); await sleep(1800);
   let b = await btn();
-  R.check('T30a the box has an "Add as comparison" button', b && b.text === 'Add as comparison' && b.state === '', b);
+  R.check('T30a the box has an "Add Prior" button', b && b.text === 'Add Prior' && b.state === '', b);
+  const geo = await pop.evaluate(() => { const box = document.querySelector('[data-imp-box]'), b = box.querySelector('[data-cmp-btn]'), row = b && b.closest('[data-imp-actions]'); if (!b) return null; const r = b.getBoundingClientRect(), x = box.getBoundingClientRect(), bd = box.querySelector('[data-imp-body]').getBoundingClientRect(); return { inFoot: !!b.closest('[data-imp-foot]') && !!row, center: Math.abs((r.left + r.right) / 2 - (x.left + x.right) / 2), below: r.top >= bd.bottom, w: r.width }; });
+  R.check('T30a v4.11.0: the button is in the bottom row, centered, below the text, wide', geo && geo.inFoot && geo.center < 3 && geo.below && geo.w >= 150, geo);
   R.check('T30a opening the box clicked nothing in Study History', (await clicks()).length === 0, await clicks());
   await pop.click('[data-imp-box] [data-cmp-btn]'); await sleep(1600);
   b = await btn();
   let c = await clicks();
   R.check('T30a the prior\u2019s toggle in Study History was switched ON, once', c.length === 1 && c[0].prior === 'P' && c[0].nowOn, c);
-  R.check('T30a the button now reads "\u2713 Comparison"', b && b.state === 'on' && /Comparison/.test(b.text), b);
+  R.check('T30a the button now reads "\u2713 Prior added"', b && b.state === 'on' && /Prior added/.test(b.text), b);
   R.check('T30a the box is still open after the click', !!(await pop.$('[data-imp-box]')));
   await pop.click('[data-imp-box] [data-cmp-btn]'); await sleep(1200);
-  R.check('T30a clicking "\u2713 Comparison" again does not switch it off', (await clicks()).length === 1, await clicks());
+  R.check('T30a clicking "\u2713 Prior added" again does not switch it off', (await clicks()).length === 1, await clicks());
   await away();
 
-  console.log('T30b a prior already on shows "\u2713 Comparison" as soon as the box opens');
+  console.log('T30b a prior already on shows "\u2713 Prior added" as soon as the box opens');
   mods = await pop.$$('.study[data-key] .mod');
   await mods[2].hover(); await sleep(2200);
   b = await btn();
-  R.check('T30b the chest film (already on) shows \u2713 Comparison', b && b.state === 'on', b);
+  R.check('T30b the chest film (already on) shows \u2713 Prior added', b && b.state === 'on', b);
   R.check('T30b nothing was clicked', (await clicks()).length === 1, await clicks());
   await away();
 
