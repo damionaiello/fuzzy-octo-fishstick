@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.12.0
+// @version      4.13.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.12.0';
+  const SCRIPT_VERSION = '4.13.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -11416,10 +11416,11 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     // v4.12.0: the time matches the pop-out list's time (muted orange cfg.swTimeColor, semi-bold, the
     // overlay's own smaller size), so it reads as a time and not as a second, blue year.
-    const tStyle = 'color:' + (cfg.swTimeColor || '#c47f36') + '!important;font-weight:600!important;font-variant-numeric:tabular-nums';
+    // v4.13.0: the time sits on its OWN line under the date (the radiologist: the orange date stands alone).
+    const tStyle = 'display:block;color:' + (cfg.swTimeColor || '#c47f36') + '!important;font-weight:600!important;font-variant-numeric:tabular-nums';
     m.span.innerHTML = '<span class="prv-d" style="' + pillCss() + '">' + yearHtml(m.date, kind === 'prior') + '</span>' +
-      (m.time ? '<span class="prv-t" style="' + tStyle + '">' + esc(m.time) + '</span>' : '');
-    if (m.tspan) m.tspan.innerHTML = '<span class="prv-t" style="' + tStyle + '">' + esc(m.tspan.dataset.val) + '</span>';
+      (m.time ? '<span class="prv-t" style="' + tStyle + '">' + esc(m.time.trim()) + '</span>' : '');
+    if (m.tspan) m.tspan.innerHTML = '<span class="prv-t" style="' + tStyle + '">' + esc(m.tspan.dataset.val.trim()) + '</span>';
   }
   function dateMarkPane(pane) {
     const ov = paneOverlay(pane);

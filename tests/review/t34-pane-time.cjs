@@ -1,4 +1,4 @@
-// v4.12.0: the real viewer writes the pane's date and time as SEPARATE text nodes, so the time kept
+// v4.12.0 (v4.13.0: own line): the real viewer writes the pane's date and time as SEPARATE text nodes, so the time kept
 // the overlay's own blue and read like a second year. The time is now muted orange (the pop-out
 // list's time color), semi-bold, at the overlay's own size, also when split across nodes.
 const fs = require('fs');
@@ -35,12 +35,14 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   await sleep(2500);
   const read = () => vp.evaluate(() => [...document.querySelectorAll('[data-line="date"]')].map((l) => {
     const t = l.querySelector('.prv-t'), d = l.querySelector('.prv-d');
-    return { text: l.textContent.replace(/\s+/g, ' ').trim(), t: t ? { txt: t.textContent, c: getComputedStyle(t).color, w: getComputedStyle(t).fontWeight, fs: getComputedStyle(t).fontSize } : null, d: d ? { c: getComputedStyle(d).color, fs: getComputedStyle(d).fontSize } : null };
+    const tr = t && t.getBoundingClientRect(), dr = d && d.getBoundingClientRect();
+    return { below: !!(tr && dr && tr.top >= dr.bottom - 2 && Math.abs(tr.right - dr.right) < 3), text: l.textContent.replace(/\s+/g, ' ').replace(/(\d{4})(\d{2}:)/, '$1 $2').trim(), t: t ? { txt: t.textContent, c: getComputedStyle(t).color, w: getComputedStyle(t).fontWeight, fs: getComputedStyle(t).fontSize } : null, d: d ? { c: getComputedStyle(d).color, fs: getComputedStyle(d).fontSize } : null };
   }));
   const a = await read();
   console.log('T34a split date/time nodes');
   R.check('T34a every pane\u2019s line still reads date then time', a.every((x) => /^\w{3} \d{1,2}, \d{4} \d{2}:\d{2}:\d{2} CST$/.test(x.text)), a.map((x) => x.text));
-  R.check('T34a the time is wrapped on every pane (split and single-node lines)', a.every((x) => x.t && /\d{2}:\d{2}:\d{2} CST/.test(x.t.txt)), a);
+  R.check('T34a the time is wrapped on every pane (split and single-node lines)', a.every((x) => x.t && /^\d{2}:\d{2}:\d{2} CST$/.test(x.t.txt)), a);
+  R.check('T34a v4.13.0: the time is on its own line under the date, right edges lined up', a.every((x) => x.below), a.map((x) => x.below));
   R.check('T34a the time is muted orange #c47f36', a.every((x) => x.t && x.t.c === 'rgb(196, 127, 54)'), a.map((x) => x.t && x.t.c));
   R.check('T34a the time is semi-bold, not bold', a.every((x) => x.t && x.t.w === '600'), a.map((x) => x.t && x.t.w));
   R.check('T34a the time is smaller than the date', a.every((x) => x.t && x.d && parseFloat(x.t.fs) <= parseFloat(x.d.fs)), a.map((x) => [x.t && x.t.fs, x.d && x.d.fs]));
