@@ -44,6 +44,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     const tl = document.createElement('div'); tl.className = 'topleft dicomTag'; tl.innerHTML = '<div style="color:#fff">DOE^JOHN</div><div style="color:#4fb4ff">Hx: Shortness of breath</div>';
     ov.appendChild(tl);
   });
+  await vp.evaluate(() => { window.__T.cfg.historyChip = true; window.__T.cfg.historyPaneBtn = false; });   // v4.10.0: the chip is off by default now; this suite tests the chip alone
   await sleep(3500);   // the chip asks the reporting window once the current study is known
 
   console.log('T32a the chip sits in the toolbar row');

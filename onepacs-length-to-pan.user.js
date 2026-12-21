@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.9.0
+// @version      4.10.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.9.0';
+  const SCRIPT_VERSION = '4.10.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -253,7 +253,8 @@
     impressionBtnSize: 'large',  // v3.94.0: 'square' | 'large' | 'small' (small = the pill before v3.94.0)
     allPriors: true,            // v3.96.0: list every Study History prior in the pop-out; one the viewer lacks is fetched only when clicked (OnePacs's own viewer call; same patient only)
     clinicalHistory: true,      // v4.9.0: "📋 History" chip + box: the current study's order history (reporting window) and DICOM history, larger than OnePacs's blue top-left text
-    historyChip: true,          // v4.9.0: the chip in the toolbar row (hover = read, click = keep open)
+    historyChip: false,         // v4.9.0: the chip in the toolbar row (hover = read, click = keep open); off since v4.10.0 (pane buttons instead)
+    historyPaneBtn: true,       // v4.10.0 (owner): "📋 History" button at the top left of every pane, where OnePacs's blue history line was
     historyList: true,          // v4.9.0: hovering the CURRENT study's modality box in the series window shows the same box
     historyHideBlue: true,      // v4.9.0 (owner): hide OnePacs's small blue history line at the top left (the History box replaces it)
     historyW: 480,              // v4.9.0: history box width (px)
@@ -314,7 +315,7 @@
   // e.g. the ring went back to the default list once more), and a backup made by an older
   // version gets the moves that are newer than it when it is imported. A NEW one-time flag goes
   // in this list, with the version that made the move.
-  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87', sameModOff421: '4.2.1' };
+  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87', sameModOff421: '4.2.1', histPane410: '4.10.0' };
   const MIGRATION_FLAGS = Object.keys(MIGRATIONS);
   const verLt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; } return false; };
   function migrateCfg() {
@@ -354,6 +355,8 @@
   // v3.87: put the new Cobb tool in a saved ring once (right after Angle); it can be unticked in ⚙.
   if (!cfg.cobbRing387) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Cobb') && !(Array.isArray(cfg.radialMore) && cfg.radialMore.includes('Cobb'))) { const i = rt.indexOf('Angle'); rt.splice(i >= 0 ? i + 1 : rt.length, 0, 'Cobb'); } cfg.radialTools = rt; cfg.cobbRing387 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   // v4.2.1: the pink same-modality cue is off by default now. A saved 'fill' was the old default, so it turns off once; a look picked in ⚙ later stays.
+  // v4.10.0 (owner): the History button sits on each pane now; the toolbar chip is off unless switched back on.
+  if (!cfg.histPane410) { cfg.historyChip = false; cfg.histPane410 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   if (!cfg.sameModOff421) { if (cfg.swSameMod === 'fill') cfg.swSameMod = 'off'; cfg.sameModOff421 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   }
   migrateCfg();
@@ -1594,7 +1597,7 @@
       const panes = cadPanes();
       for (const el of panes) { cadHookPane(el); const r = cadImageRef(el); if (r && r.study) cadStudy(r.study); }
       cadChipRender();
-      try { histChipRender(); } catch (e) {}   // v4.9.0: same job, placed right of the CAD chip (no new timer)
+      try { histTick(); } catch (e) {}   // v4.9.0: same job, placed right of the CAD chip (no new timer)
     });
     try { PAGE.__panRevertCadCheck = () => { const t = cadCheck(); console.log(t); return t; }; } catch (e) {}
   }
@@ -2637,9 +2640,10 @@
       { k: 'impressionButton', label: 'Impression button on each prior pane', type: 'bool', help: 'Hover to read, click to keep open.' },
       { k: 'impressionSide', label: 'Impression button corner', type: 'select', opts: [['left', 'Bottom left'], ['right', 'Bottom right']], help: 'It sits just above OnePacs\u2019s own text in that corner.' },
       { k: 'impressionBtnSize', label: 'Impression button shape', type: 'select', opts: [['large', 'Large pill'], ['square', 'Square box'], ['small', 'Small pill']] },
-      { k: 'clinicalHistory', label: 'Clinical history box (order + DICOM history of the current study)', type: 'bool', apply: () => { try { histChipRender(); } catch (e) {} }, when: 'within a few seconds, in an open reporting window too', help: 'The order\u2019s history is read (read only) from the open reporting window; the DICOM history from the current study\u2019s images.' },
-      { k: 'historyChip', label: '\u201c\ud83d\udccb History\u201d chip in the toolbar row', type: 'bool', apply: () => { try { histChipRender(); } catch (e) {} }, help: 'Hover to read, click to keep open. Never on the image.' },
-      { k: 'historyHideBlue', label: 'Hide OnePacs\u2019s small blue history text at the top left (the box replaces it)', type: 'bool', apply: () => { try { histChipRender(); } catch (e) {} }, help: 'Only hidden, never changed. Comes back when this or the History chip is off.' },
+      { k: 'clinicalHistory', label: 'Clinical history box (order + DICOM history of each pane\u2019s study)', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, when: 'within a few seconds, in an open reporting window too', help: 'The order\u2019s history is read (read only) from the open reporting window; the DICOM history from the current study\u2019s images.' },
+      { k: 'historyChip', label: '\u201c\ud83d\udccb History\u201d chip in the toolbar row', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Hover to read, click to keep open. Never on the image.' },
+      { k: 'historyPaneBtn', label: '\u201c\ud83d\udccb History\u201d button at the top left of every pane', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Where OnePacs\u2019s small blue history line was. Hover to read that pane\u2019s study history, click to keep it open. Dim = no history found.' },
+      { k: 'historyHideBlue', label: 'Hide OnePacs\u2019s small blue history text at the top left (the box replaces it)', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Only hidden, never changed. Comes back when this or the History chip is off.' },
       { k: 'historyList', label: 'History when hovering the current study\u2019s modality box in the series window', type: 'bool' },
       { k: 'historyW', label: 'History box width', type: 'num', min: 300, max: 800, step: 10, unit: 'px' },
       { label: 'Copy the history check', type: 'action', run: () => { const t = histCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
@@ -2723,7 +2727,7 @@
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
       { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
-      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyChip', 'historyHideBlue', 'historyList', 'historyW', 'L:Copy the history check'] },
+      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyChip', 'historyHideBlue', 'historyList', 'historyW', 'L:Copy the history check'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
       { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportLinked'] },
     ] },
@@ -9833,11 +9837,105 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     return { uid, isCur, sub };
   }
+  function histTargetOf(uid, pane) {   // v4.10.0: a given pane's study
+    const cur = histCurUid();
+    const isCur = !!uid && (uid === cur || !!(swCurMemo.uids && swCurMemo.uids.has(uid)));
+    let sub = '';
+    if (isCur && uid === cur) sub = histSubText();
+    else {
+      try { const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === uid); if (st) { const d = stampOfDicom(st.studyDate, st.studyTime); sub = (isCur ? '' : 'PRIOR \u00b7 ') + (st.studyDescription || '') + (d ? ' \u00b7 ' + MONTHS3[d.mo - 1] + ' ' + d.d + (d.y ? ', ' + d.y : '') : ''); } } catch (e) {}
+      if (!sub) sub = isCur ? 'Current study' : 'PRIOR';
+    }
+    return { uid, isCur, sub, pane };
+  }
+  function histCount(uid) {   // items known for a study: images (memo 4 s) + order (when answered)
+    HIST.cnt = HIST.cnt || new Map();
+    let m = HIST.cnt.get(uid);
+    if (!m || Date.now() - m.t > 4000) { let v = 0; try { v = histDicom(uid).list.length; } catch (e) {} m = { t: Date.now(), n: v }; HIST.cnt.set(uid, m); capMap(HIST.cnt, 40); }
+    const o = HIST.order.get(uid);
+    return { n: m.n + (o && !o.pending ? o.list.length : 0), known: !!(o && !o.pending && o.answered) };
+  }
+  // v4.10.0 (owner: "on the top left of every viewing pane, similar to where it's shown now but as a
+  // button to hover over like the impression button instead of a paragraph of text"). Our own fixed
+  // element over the pane (OnePacs's DOM untouched), placed where OnePacs's blue history line was,
+  // else just below OnePacs's top-left text, else near the pane's top-left corner.
+  HIST.btns = new Map();
+  function histBtnFor(pane) {
+    let b = HIST.btns.get(pane);
+    if (b) return b;
+    b = document.createElement('button'); b.type = 'button';
+    b.setAttribute('data-pan-revert-ui', '1'); b.setAttribute('data-hist-btn', '1');
+    b.textContent = '\ud83d\udccb History';
+    b.addEventListener('mouseenter', () => { clearTimeout(HIST.hideT); clearTimeout(HIST.showT); HIST.showT = setTimeout(() => { const u = b.dataset.uid; if (u) histOpen(false, histTargetOf(u, pane), b); }, 120); });
+    b.addEventListener('mouseleave', () => { clearTimeout(HIST.showT); if (HIST.el && !HIST.pinned) histHideSoon(); });
+    b.addEventListener('click', (e) => { e.stopPropagation(); const u = b.dataset.uid; if (!u) return; if (HIST.el && HIST.anchor === b && HIST.pinned) histClose(); else if (HIST.el && HIST.anchor === b) HIST.pinned = true; else histOpen(true, histTargetOf(u, pane), b); });
+    for (const t of ['pointerdown', 'mousedown', 'mouseup', 'dblclick', 'contextmenu', 'wheel']) b.addEventListener(t, (e) => e.stopPropagation());
+    HIST.btns.set(pane, b);
+    return b;
+  }
+  function histBtnSpot(pane, r) {
+    let root = pane; for (let k = 0; k < 5 && root.parentElement && !root.querySelector('.imageViewerViewportOverlay'); k++) root = root.parentElement;
+    const ov = root.querySelector('.imageViewerViewportOverlay');
+    const inPane = (q) => q && q.width > 0 && q.height > 0 && q.left >= r.left - 4 && q.top >= r.top - 4 && q.bottom <= r.top + r.height * 0.5;
+    if (ov) {
+      const hid = ov.querySelector('.topleft .prv-hist-hide, [class*="topLeft"] .prv-hist-hide');
+      const hq = hid && hid.getBoundingClientRect();
+      if (inPane(hq)) return { left: hq.left, top: hq.top };
+      let bottom = 0, left = Infinity;
+      for (const bl of ov.querySelectorAll('.topleft, [class*="topLeft"]')) for (const x of bl.querySelectorAll('*')) {
+        if (x.children.length || x.closest('[data-pan-revert-ui]') || x.classList.contains('prv-hist-hide') || !(x.textContent || '').trim()) continue;
+        const q = x.getBoundingClientRect(); if (!inPane(q)) continue;
+        bottom = Math.max(bottom, q.bottom); left = Math.min(left, q.left);
+      }
+      if (bottom) return { left, top: bottom + 3 };
+    }
+    return { left: r.left + 8, top: r.top + 8 };
+  }
+  function histPaneTick() {
+    const on = histOn() && cfg.historyPaneBtn !== false;
+    const keep = new Set();
+    if (on) {
+      const panes = swPanes();
+      panes.forEach((pane, i) => {
+        if (!pane.isConnected || !paneOf(pane)) return;
+        const r = pane.getBoundingClientRect();
+        if (r.width < 140 || r.height < 100) return;
+        let uid = ''; try { uid = String(paneIds(pane, i).study || ''); } catch (e) {}
+        if (!uid) return;
+        const b = histBtnFor(pane);
+        if (b.dataset.uid !== uid) { b.dataset.uid = uid; histOrder(uid).then(() => { try { histPaneTick(); } catch (e) {} }); }
+        else { const o = HIST.order.get(uid); if (o && !o.pending && !o.answered && Date.now() - o.t > 15e3) histOrder(uid); }
+        const c = histCount(uid), tg = histTargetOf(uid, pane);
+        const col = tg.isCur ? cfg.paneColorCur || '#0a84ff' : cfg.paneColorPrior || '#bf5af2';
+        const st = c.n ? 'ok' : c.known ? 'none' : 'wait';
+        if (b.dataset.st !== st || b.dataset.cur !== String(tg.isCur)) {
+          b.dataset.st = st; b.dataset.cur = String(tg.isCur);
+          b.title = (tg.isCur ? 'Current study' : 'Prior') + ' \u2014 ' + (st === 'ok' ? 'clinical history (order and/or images)' : st === 'none' ? 'no history on the order or in the images' : 'no history in the images; the order is read from the reporting window when it is open') + '.\nHover to read, click to keep open.';
+          b.style.cssText = UI_BASE + 'position:fixed;z-index:2147483645;display:block;padding:2px 9px;border-radius:9px;cursor:pointer;white-space:nowrap;font:600 12px/1.35 system-ui,sans-serif;' +
+            'border:1px solid ' + (st === 'ok' ? col : 'rgba(150,150,150,.6)') + ';background:' + (st === 'ok' ? hexRgba(col, 0.3) : 'rgba(20,20,20,.75)') + ';color:' + (st === 'ok' ? '#fff' : '#999') + ';';
+        }
+        const sp = histBtnSpot(pane, r);
+        b.style.left = Math.round(Math.max(r.left + 2, Math.min(sp.left, r.right - 110))) + 'px';
+        b.style.top = Math.round(Math.max(r.top + 2, Math.min(sp.top, r.bottom - 30))) + 'px';
+        b.style.right = 'auto'; b.style.bottom = 'auto';
+        mountUi(b);
+        keep.add(pane);
+      });
+    }
+    for (const [p, b] of HIST.btns) if (!keep.has(p)) { if (HIST.anchor === b) histClose(); b.remove(); HIST.btns.delete(p); }
+    // A box opened from a pane closes when that pane shows another study now.
+    if (HIST.el && HIST.from === 'pane' && HIST.anchor && (!HIST.anchor.isConnected || HIST.anchor.dataset.uid !== HIST.elUid)) histClose();
+  }
+  function histTick() {
+    try { histHideBlue(); } catch (e) {}
+    try { histPaneTick(); } catch (e) {}
+    histChipRender();
+  }
   // v4.9.0 (owner): the box replaces OnePacs's small blue history line at the top left of each
   // pane, so that line is hidden (visibility only; OnePacs's text is untouched and comes back
   // when the switch or the chip is off).
   function histHideBlue() {
-    const on = histOn() && cfg.historyChip && cfg.historyHideBlue !== false;
+    const on = histOn() && (cfg.historyChip || cfg.historyPaneBtn !== false) && cfg.historyHideBlue !== false;
     if (!document.getElementById('prv-hist-css')) { const st = document.createElement('style'); st.id = 'prv-hist-css'; st.textContent = '.prv-hist-hide{visibility:hidden!important}'; (document.head || document.documentElement).appendChild(st); }
     if (!on) { for (const x of document.querySelectorAll('.prv-hist-hide')) x.classList.remove('prv-hist-hide'); return; }
     for (const ov of document.querySelectorAll('.imageViewerViewportOverlay')) for (const b of ov.querySelectorAll('.topleft, [class*="topLeft"]')) for (const x of b.querySelectorAll('*')) {
@@ -9985,21 +10083,23 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const dic = histDicom(uid);
     const c = HIST.order.get(uid);
     histFill(box, dic, c && !c.pending ? c : null);
-    histOrder(uid, force).then((o) => { if (box.isConnected) histFill(box, histDicom(uid), o); histChipRender(); });
+    histOrder(uid, force).then((o) => { if (box.isConnected) histFill(box, histDicom(uid), o); try { histTick(); } catch (e) {} });
   }
   function histClose() {
     clearTimeout(HIST.hideT); clearTimeout(HIST.showT);
     if (HIST.el) { try { HIST.el.remove(); } catch (e) {} }
-    HIST.el = null; HIST.pinned = false;
+    HIST.el = null; HIST.pinned = false; HIST.anchor = null; HIST.from = ''; HIST.elUid = '';
   }
-  function histOpen(pin) {
+  function histOpen(pin, tgIn, anchor) {
     if (!histOn()) return;
-    const tg = histTarget(), uid = tg.uid;
+    const tg = tgIn || histTarget(), uid = tg.uid;
     if (!uid) { toast('History: the study in this pane is not known yet.', 2000); return; }
-    if (HIST.el) { if (pin) HIST.pinned = true; return; }
-    const a = HIST.chip && HIST.chip.isConnected ? HIST.chip.getBoundingClientRect() : { left: 20, bottom: 60 };
+    if (HIST.el && HIST.elUid === uid && HIST.anchor === (anchor || HIST.chip)) { if (pin) HIST.pinned = true; return; }
+    if (HIST.el) histClose();
+    const an = anchor || HIST.chip;
+    const a = an && an.isConnected ? an.getBoundingClientRect() : { left: 20, bottom: 60 };
     const box = histBuild(document, window, { left: a.left, top: a.bottom + 6 }, { sub: tg.sub, prior: !tg.isCur });
-    HIST.elUid = uid;
+    HIST.elUid = uid; HIST.anchor = an; HIST.from = anchor ? 'pane' : 'chip'; HIST.pane = tg.pane || null;
     box.addEventListener('mouseenter', () => clearTimeout(HIST.hideT));
     box.addEventListener('mouseleave', () => { if (!HIST.pinned) histHideSoon(); });
     box.addEventListener('click', () => { HIST.pinned = true; });
@@ -10010,10 +10110,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function histHideSoon() { clearTimeout(HIST.hideT); HIST.hideT = setTimeout(() => { if (!HIST.pinned) histClose(); }, 350); }
   // The chip: toolbar row, right of OnePacs's icons (and of the SUV / CAD chips when they show).
   function histChipRender() {
-    try { histHideBlue(); } catch (e) {}
-    if (!histOn() || !cfg.historyChip) { if (HIST.chip) HIST.chip.style.display = 'none'; if (HIST.el) histClose(); return; }
+    if (!histOn() || !cfg.historyChip) { if (HIST.chip) HIST.chip.style.display = 'none'; if (HIST.el && (HIST.from === 'chip' || !histOn())) histClose(); return; }
     const tg = histTarget(), uid = tg.uid;
-    if (HIST.el && HIST.elUid && uid && HIST.elUid !== uid) { const pinned = HIST.pinned; histClose(); if (pinned) histOpen(true); }   // another pane picked: the box follows it
+    if (HIST.el && HIST.from === 'chip' && HIST.elUid && uid && HIST.elUid !== uid) { const pinned = HIST.pinned; histClose(); if (pinned) histOpen(true); }   // another pane picked: the box follows it
     if (!HIST.chip) {
       const c = HIST.chip = document.createElement('button');
       c.type = 'button'; c.setAttribute('data-pan-revert-ui', '1'); c.setAttribute('data-hist-chip', '1');
