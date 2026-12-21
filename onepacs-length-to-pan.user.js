@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.13.1
+// @version      4.14.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.13.1';
+  const SCRIPT_VERSION = '4.14.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -286,6 +286,11 @@
     hideToolRow: true,          // keep the tool row invisible while the script switches tools
     // v3.23: values that used to be fixed in the code. Defaults = the old fixed values.
     lightMode: false,           // background checks 3x less often
+    loadGuard: true,            // v4.14.0: cap the image loads and pane swaps the script starts on its own (OnePacs incident report, Dec 18)
+    loadGuardLoads: 120,        //   ...image loads a minute (read-ahead, thumbnails); loads asked for by hand always go
+    loadGuardSwaps: 60,         //   ...pane swaps a minute (priors following, opening defaults, put-backs)
+    loadGuardTrip: 40,          //   ...this many image downloads cut off in a minute pauses the script's extra loading for 3 minutes
+    netWatch: true,             // v4.14.0: count this window's image downloads and the ones cut off, for the slowdown check (read only)
     paneBorders: true,          // colored frame around each pane's image area
     paneFramePx: 3,             // frame width (px); the image shrinks to fit, no pixels are covered
     paneFrameRadius: 6,         // v3.26: rounded OUTER corners of the frame (px); the image's own corners stay square and uncut
@@ -1254,7 +1259,7 @@
       const got = () => { for (const k of keys) { try { let d = mw.get(k); if (d && d.dataSet) d = d.dataSet; if (d && d.elements && typeof d.string === 'function') return d; } catch (e) {} } return null; };
       let ds = got();
       if (!ds) {
-        try { const lp = cs().loadImage(ws); const pr = lp && (lp.promise || lp); if (pr && pr.catch) pr.catch(() => {}); } catch (e) { t.err = String(e && e.message || e).slice(0, 80); }
+        try { const lp = lgLoad(ws, 'CAD report', 'bg', (x) => cs().loadImage(x)); if (!lp) throw new Error('held back by the image-load guard'); const pr = lp && (lp.promise || lp); if (pr && pr.catch) pr.catch(() => {}); } catch (e) { t.err = String(e && e.message || e).slice(0, 80); }
         ds = await waitFor(got, 12000, 150);
       }
       t.dicom = !!ds; if (!ds && !t.err) t.err = 'nothing in the cache after 12 s';
@@ -1740,6 +1745,7 @@
     if (active) return;
     active = true;
     slowMonitor('viewer'); // v3.81.0: slowdown recorder (read only)
+    try { lgNetStart(); } catch (e) { log('image download watch: ' + e.message); }   // v4.14.0: counts image downloads cut off (read only)
     activateKeyRescue();   // v3.91.0: first, so no other handler can hide a press from it
     activateNoTranslate(); // v3.79.1: page translation breaks OnePacs's overlay text and tool labels
     activateWlSync();      // first, so it sees every press
@@ -2652,6 +2658,11 @@
       { h: 'Whole script' },
       { k: 'enabled', label: 'Script on (off = every viewer change off)', type: 'bool', apply: refreshPanes },
       { k: 'lightMode', label: 'Light mode (background checks 3x less often)', type: 'bool' },
+      { k: 'loadGuard', label: 'Limit the image loading the script does on its own', type: 'bool', help: 'Protects OnePacs\u2019s image servers. Read-ahead, thumbnails, priors following and opening defaults stop for the rest of a minute past the limits below. What you ask for by hand always loads.' },
+      { k: 'loadGuardLoads', label: 'Most image loads a minute the script starts on its own', type: 'num', min: 10, max: 600, step: 10, unit: 'a minute' },
+      { k: 'loadGuardSwaps', label: 'Most pane series swaps a minute the script makes on its own', type: 'num', min: 4, max: 300, step: 2, unit: 'a minute' },
+      { k: 'loadGuardTrip', label: 'Pause the script\u2019s extra loading for 3 minutes after this many image downloads are cut off in a minute', type: 'num', min: 10, max: 300, step: 5, unit: 'downloads' },
+      { k: 'netWatch', label: 'Count image downloads for the slowdown check', type: 'bool', when: 'on the next case', help: 'Read only: counts downloads started and cut off in this window (numbers only), so a burst can be traced.' },
       { k: 'debug', label: 'Debug messages', type: 'bool' },
       { h: 'Checks to send to Claude' },
       { label: 'Status', type: 'action', run: () => showStatus() },
@@ -2736,6 +2747,7 @@
     ] },
     { id: 'adv', icon: '⚙', name: 'Advanced & help', desc: 'Timing, troubleshooting, and checks to send if something goes wrong.', sections: [
       { t: 'Whole script', ids: ['enabled', 'lightMode', 'showToast', 'debug'] },
+      { t: 'Image server safety', d: 'Limits on the image loading the script does by itself (v4.14.0). The slowdown check shows the counts.', ids: ['loadGuard', 'loadGuardLoads', 'loadGuardSwaps', 'loadGuardTrip', 'netWatch'] },
       { t: 'Timing', d: 'Change these only if clicks or drags are misread.', ids: ['delayMs', 'radialMaxMovePx', 'radialMaxClickMs', 'ringNativeMenuWaitMs', 'chordLeftHoldMs'] },
       { t: 'OnePacs tool row', ids: ['hideToolRow', 'closeDropdown'] },
       { t: 'Checks to send to Claude', d: 'Each one copies a short report: paste it into the chat.', ids: ['L:Status', 'L:Copy performance check', 'L:Copy slowdown check (after the computer was slow)', 'L:Copy the pane date-pill check', 'L:Copy the reporting window’s comparison check'] },
@@ -4892,6 +4904,7 @@
   // Load a series into pane `idx`. Tries OHIF's own call, then its double-click
   // (loads into the active pane), then a synthetic drag onto the pane. Each try is
   // checked by watching the pane's image change.
+  let swLoadCounted = false;   // v4.14.0: the caller already counted this swap with the image-load guard
   async function swLoad(entry, idx, putBack) {
     if (!putBack && idx === NSG.watchIdx) nsgSeq++;   // v4.5.0: a load asked for here ends the watch on that pane
     if (entry && entry.__apDs) { try { cmpSoon(); } catch (e) {} return apLoadInto(entry.__apDs, idx); }   // v3.96.0: a study added from Study History
@@ -4899,6 +4912,8 @@
     const panes = swPanes();
     const pane = panes[idx];
     if (!pane) return false;
+    // v4.14.0: counted (and, for a put-back, limited) by the image-load guard, once whatever way loads it
+    if (!swLoadCounted && !lgAllow('swap', putBack ? 'put back' : 'pane load', putBack ? 'auto' : 'user')) return false;
     const before = imageIdOf(pane);
     // Loaded = OHIF now lists the wanted series for that pane (set at once, before
     // the images arrive), or the pane shows a different image. OHIF can swap the
@@ -5199,7 +5214,8 @@
       if (!id) { try { const O = pkg('OHIF'); id = O.viewerbase.getImageId(im0); } catch (e) {} }
       if (!id && im0 && im0.imageId) id = im0.imageId;
       if (!id) return;
-      const image = await C.loadAndCacheImage(id);
+      const lp = lgLoad(id, 'prior thumbnail', 'bg', (x) => C.loadAndCacheImage(x)); if (!lp) return;   // v4.14.0 guard
+      const image = await lp;
       if (typeof C.renderToCanvas === 'function') C.renderToCanvas(canvas, image);
       else if (typeof image.getCanvas === 'function') { const c = image.getCanvas(); canvas.width = c.width; canvas.height = c.height; canvas.getContext('2d').drawImage(c, 0, 0); }
       try { swThumbs(); } catch (e) {}
@@ -5280,7 +5296,7 @@
   function apLoadInto(ds, idx) {
     const O = pkg('OHIF'); const lm = O && O.viewerbase && O.viewerbase.layoutManager;
     if (!lm || typeof lm.rerenderViewportWithNewDisplaySet !== 'function') return false;
-    lm.rerenderViewportWithNewDisplaySet(idx, ds);
+    lgSwap(lm, idx, ds, 'pane load', 'user');
     return 'OHIF';
   }
   // A study clicked before its row came from OnePacs's list keeps its tick when the real row shows up.
@@ -6804,7 +6820,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     try {
       if (p.ohif) {
         const O = pkg('OHIF'); const lm = O && O.viewerbase && O.viewerbase.layoutManager;
-        if (lm && typeof lm.rerenderViewportWithNewDisplaySet === 'function') { lm.rerenderViewportWithNewDisplaySet(p.idx, x.ds); how = 'OHIF'; }
+        if (lm && typeof lm.rerenderViewportWithNewDisplaySet === 'function') { lgSwap(lm, p.idx, x.ds, 'series step', 'user'); how = 'OHIF'; }
       } else how = await swLoad(x.entry, p.idx);
     } finally { swBusy = false; }
     console.log('[Pan-revert] series step: ' + x.desc + ' -> pane ' + (p.idx + 1) + ' via ' + (how || 'NOTHING (load failed)'));
@@ -6890,12 +6906,13 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       if (!f || f.s.current) continue;                       // only panes showing a prior
       const m = priorMatch(f.list, desc, f.i, dir);
       if (!m || m.k === f.i) { console.log('[Pan-revert] priors follow: pane ' + (i + 1) + ' stays on ' + f.list[f.i].desc); continue; }
+      if (!lgAllow('swap', 'priors follow', 'auto')) { console.log('[Pan-revert] priors follow: held back by the image-load guard'); return; }   // v4.14.0
       const x = f.list[m.k];
       swBusy = true;
       let how = null;
       try {
         if (f.ohif) { const O = pkg('OHIF'); O.viewerbase.layoutManager.rerenderViewportWithNewDisplaySet(i, x.ds); how = 'OHIF'; }
-        else how = await swLoad(x.entry, i);
+        else { swLoadCounted = true; try { how = await swLoad(x.entry, i); } finally { swLoadCounted = false; } }
       } catch (e) { log('priors follow load failed: ' + e.message); } finally { swBusy = false; }
       console.log('[Pan-revert] priors follow: pane ' + (i + 1) + ' -> ' + x.desc + ' (' + m.why + ' for ' + desc + ') via ' + (how || 'NOTHING'));
       if (run !== followRun) return;
@@ -7015,7 +7032,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       console.log('[Pan-revert] pane ' + (p.idx + 1) + ' was moved off ' + x.desc + ' right after the step (OnePacs stepped too): putting it back');
       swBusy = true;
       try {
-        if (p.ohif) PAGE.OHIF.viewerbase.layoutManager.rerenderViewportWithNewDisplaySet(p.idx, x.ds);
+        if (p.ohif) lgSwap(PAGE.OHIF.viewerbase.layoutManager, p.idx, x.ds, 'put back', 'auto');
         else await swLoad(x.entry, p.idx, true);
       } catch (e) { console.log('[Pan-revert] put back failed: ' + e.message); } finally { swBusy = false; }
       if (seq !== nsgSeq) return;
@@ -7906,7 +7923,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const s = FV.st;
     if (s.imgs.has(id)) return s.imgs.get(id);
     let img = null;
-    try { img = await cs().loadAndCacheImage(id); } catch (e) { log('floating viewer: load failed: ' + (e && e.message || e)); }
+    try { img = await lgLoad(id, 'floating viewer', 'user'); } catch (e) { log('floating viewer: load failed: ' + (e && e.message || e)); }
     if (img && FV.st === s) {
       s.imgs.set(id, img);
       while (s.imgs.size > 24) { const k = [...s.imgs.keys()].find((x) => x !== s.ids[s.i]); s.imgs.delete(k); }   // keep only a handful; cornerstone's own cache holds the rest
@@ -7923,7 +7940,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const id = s.ids[j];
       try { const ic = cs().imageCache; if (ic && ic.getImageLoadObject && ic.getImageLoadObject(id)) continue; } catch (e) {}
       if (n++ >= 3) break;
-      try { cs().loadAndCacheImage(id).catch(() => {}); } catch (e) {}
+      try { const p = lgLoad(id, 'floating read-ahead', 'bg'); if (!p) break; p.catch(() => {}); } catch (e) {}
     }
   }
   const fvFirst = (v) => { const x = Array.isArray(v) ? v[0] : v; const n = Number(String(x == null ? '' : x).split('\\')[0]); return isFinite(n) ? n : NaN; };
@@ -8063,7 +8080,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const vd = Object.assign({}, s0.vd, { viewportIndex: i });
       if (s0.idx != null) vd.currentImageIdIndex = s0.idx;
       try {
-        if (typeof lm.rerenderViewportWithNewDisplaySet === 'function') lm.rerenderViewportWithNewDisplaySet(i, vd);
+        if (typeof lm.rerenderViewportWithNewDisplaySet === 'function') lgSwap(lm, i, vd, 'layout restore', 'user');
         else { lm.viewportData[i] = vd; lm.updateViewports(); }
         put++;
       } catch (e) { log('layout: could not put pane ' + (i + 1) + ' back: ' + e.message); }
@@ -8078,7 +8095,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       try {
         const st = PAGE.cornerstoneTools.getToolState(el, 'stack').data[0];
         if (s0.idx != null && st.currentImageIdIndex !== s0.idx && st.imageIds && st.imageIds[s0.idx]) {
-          const img = await cs().loadAndCacheImage(st.imageIds[s0.idx]);
+          const img = await lgLoad(st.imageIds[s0.idx], 'layout restore', 'user');
           st.currentImageIdIndex = s0.idx;
           cs().displayImage(el, img, cs().getViewport(el));
         }
@@ -10702,6 +10719,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const l = readLog();
       L.push('Slow minutes saved (all OnePacs pages, last 7 days, newest last): ' + (l.length ? '' : 'none'));
       for (const x of l.slice(-20)) L.push('  ' + day(x.t) + ' ' + hm(x.t) + ' ' + (x.kind === 'viewer' ? 'viewer' : 'worklist/report') + ' v' + x.ver + ': busy ' + x.busy + '%, freeze ' + x.freeze + ' s, late ' + x.lag + ' s, script ' + x.js + ' ms, ' + x.heap + ' MB, tabs ' + tabsText(x.tabs || {}) + ' -> ' + verdict(x));
+      if (kind === 'viewer') { try { L.push(...lgText()); } catch (e) { L.push('image download watch: ' + e.message); } }
       L.push('How to read: "SCRIPT busy" = this script; "OnePacs busy" = OnePacs\u2019s own work in that page (image decoding etc.); "WAITING" = that page was idle but late, so the time went elsewhere (check Chrome Task Manager, Shift+Esc).');
       return L.join('\n');
     }
@@ -10714,6 +10732,187 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     try { navigator.clipboard.writeText(t).then(() => toast('Slowdown check copied. Paste it to Claude.', 2500), () => prompt('Copy this:', t)); } catch (e) { prompt('Copy this:', t); }
     console.log('[Pan-revert] ' + t);
   }
+
+  // ---------------------------------------------------------------------------
+  // v4.14.0: image-load guard and image-download watch
+  //   OnePacs's incident report of Dec 18 (Web Viewer 7 image servers stuck at "Downloading 0%"
+  //   on Dec 9, 15 and 17): one browser opened and dropped 200-300 image downloads in 2-3
+  //   minutes, each under a second, and each dropped download held a server connection for
+  //   2 minutes. The script never aborts a download itself, but several features start image
+  //   loads (read-ahead, thumbnails) or swap a pane's series (which can make the viewer drop
+  //   the old series' downloads). Two safeguards:
+  //   1. Guard: every image load and pane swap the script starts goes through lgAllow(). Loads
+  //      and swaps it starts on its own (read-ahead, thumbnails, priors following, opening
+  //      defaults, put-backs) stop for the rest of the minute once cfg.loadGuardLoads loads or
+  //      cfg.loadGuardSwaps swaps were started in the last 60 s. What the radiologist asks for
+  //      by hand (a click, a key) always goes, and is counted.
+  //   2. Watch (read only): counts this page's image downloads that start, and those cut off
+  //      before they finish (XHR abort, fetch AbortError, a websocket closed within 1 s), and
+  //      how many of them the script asked for. If cfg.loadGuardTrip are cut off within 60 s,
+  //      the script pauses its own extra loading for 3 minutes and saves the minute to a log
+  //      (numbers only) that the slowdown check prints: whose browser, and whether it was the
+  //      script or the viewer itself.
+  // ---------------------------------------------------------------------------
+  function lg() {
+    return lg.s || (lg.s = { ev: { load: [], swap: [] }, ab: [], min: [], paused: 0, pausedWhy: '', mine: new Map(), inScript: 0, net: false, netWhy: '', held: 0, warned: 0 });
+  }
+  const LG_NET_KEY = 'onepacs-helper-net-log';
+  function lgMinute() {
+    const s = lg(), m = Math.floor(Date.now() / 60000);
+    let b = s.min[s.min.length - 1];
+    if (!b || b.m !== m) {
+      if (b) lgCloseMinute(b);
+      b = { m, load: 0, loadUser: 0, swap: 0, swapUser: 0, held: 0, heldBy: {}, by: {}, nStart: 0, nMine: 0, nCut: 0, nCutMine: 0, nShort: 0, nFail: 0, nWs: 0, nWsShort: 0, trip: false };
+      s.min.push(b); if (s.min.length > 30) s.min.shift();
+    }
+    return b;
+  }
+  function lgReadNet() { try { const l = JSON.parse(localStorage.getItem(LG_NET_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+  function lgCloseMinute(b) {
+    // Keep a minute with many cut-off downloads, a tripped pause, or loads held back.
+    if (!(b.trip || b.nCut + b.nWsShort >= 20 || b.held)) return;
+    const l = lgReadNet().filter((x) => Date.now() - x.t < 7 * 864e5 && x.t !== b.m * 60000);   // a minute saved early (at a pause) is replaced
+    l.push({ t: b.m * 60000, ver: scriptVersion() || '?', start: b.nStart, mine: b.nMine, cut: b.nCut, cutMine: b.nCutMine, short: b.nShort, fail: b.nFail, ws: b.nWs, wsShort: b.nWsShort, load: b.load, swap: b.swap, held: b.held, trip: b.trip });
+    try { localStorage.setItem(LG_NET_KEY, JSON.stringify(l.slice(-40))); } catch (e) {}
+  }
+  const lgOn = () => cfg.loadGuard !== false;
+  // May the script start this? kind 'load' | 'swap'; who: a short name; prio 'user' (asked for by
+  // hand: always allowed) | 'auto' | 'bg'.
+  function lgAllow(kind, who, prio) {
+    const s = lg(), now = Date.now(), b = lgMinute();
+    const q = s.ev[kind] || (s.ev[kind] = []);
+    while (q.length && now - q[0] > 60000) q.shift();
+    if (prio !== 'user' && lgOn()) {
+      const lim = kind === 'swap' ? Math.max(4, +cfg.loadGuardSwaps || 60) : Math.max(10, +cfg.loadGuardLoads || 120);
+      const why = now < s.paused ? 'paused: ' + s.pausedWhy : q.length >= lim ? kind + ' limit ' + lim + ' a minute reached' : '';
+      if (why) {
+        s.held++; b.held++; b.heldBy[who] = (b.heldBy[who] || 0) + 1;
+        if (now - s.warned > 60000) { s.warned = now; log('load guard: held back ' + kind + ' (' + who + '): ' + why); }
+        return false;
+      }
+    }
+    q.push(now); if (q.length > 2000) q.shift();
+    b[kind] = (b[kind] || 0) + 1; if (prio === 'user') b[kind + 'User'] = (b[kind + 'User'] || 0) + 1;
+    b.by[who] = (b.by[who] || 0) + 1;
+    return true;
+  }
+  // The script's own image load: guarded, remembered for the watch. Returns the loader's promise, or
+  // null when held back.
+  function lgLoad(id, who, prio, fn) {
+    if (!lgAllow('load', who, prio)) return null;
+    const s = lg();
+    try { const u = String(id).replace(/^[a-z][\w+.-]*:(?=(https?|wss?):)/i, ''); s.mine.set(u, Date.now()); if (s.mine.size > 3000) capMap(s.mine, 2000); } catch (e) {}
+    s.inScript++;
+    try { return fn ? fn(id) : (PAGE.cornerstone.loadAndCacheImage(id)); } finally { s.inScript--; }
+  }
+  // A pane swap the script starts (OHIF's rerenderViewportWithNewDisplaySet).
+  function lgSwap(lm, idx, ds, who, prio) {
+    if (!lgAllow('swap', who, prio)) return false;
+    lm.rerenderViewportWithNewDisplaySet(idx, ds);
+    return true;
+  }
+  // --- the watch (read only) ---
+  const LG_IMG_URL = /wado|objectuid=|seriesuid=|\/frames?\b|\/instances\/|\/rendered|dicom|\.dcm\b|getimage|imageservlet|\/image[s]?\//i;
+  const LG_NOT_IMG = /\.(js|css|svg|png|gif|ico|woff2?|html?)(\?|$)/i;
+  function lgIsImg(u) { u = String(u || ''); return LG_IMG_URL.test(u) && (!LG_NOT_IMG.test(u) || /objectuid=/i.test(u)); }
+  function lgIsMine(u) {
+    const s = lg(); if (s.inScript > 0) return true;
+    u = String(u || ''); if (s.mine.has(u)) return true;
+    try { const a = new URL(u, location.href).href; if (s.mine.has(a)) return true; } catch (e) {}
+    return false;
+  }
+  function lgCut(mine, ms, ws) {
+    const s = lg(), b = lgMinute(), now = Date.now();
+    if (ws) b.nWsShort++; else { b.nCut++; if (mine) b.nCutMine++; if (ms < 1000) b.nShort++; }
+    s.ab.push([now, mine ? 1 : 0]); while (s.ab.length && now - s.ab[0][0] > 60000) s.ab.shift();
+    const trip = Math.max(10, +cfg.loadGuardTrip || 40);
+    if (s.ab.length >= trip && now >= s.paused) {
+      const mineN = s.ab.filter((x) => x[1]).length;
+      s.paused = now + 180000; s.pausedWhy = s.ab.length + ' image downloads cut off in this window within a minute (' + mineN + ' asked for by the script)';
+      b.trip = true;
+      log('load guard: ' + s.pausedWhy + '; the script\u2019s own extra loading is paused for 3 minutes');
+      try { if (lgOn()) toast('Many image downloads were cut off in this window. The helper script paused its own extra image loading for 3 minutes.', 4000); } catch (e) {}
+      try { lgCloseMinute(b); } catch (e) {}   // save now, in case the window closes (the minute's end saves it again, updated)
+    }
+  }
+  function lgNetStart() {
+    const s = lg(); if (s.net || cfg.netWatch === false) return;
+    const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+    s.net = true;
+    try {
+      const X = W.XMLHttpRequest && W.XMLHttpRequest.prototype;
+      if (X && !X.__lgHooked) {
+        const open0 = X.open, send0 = X.send;
+        X.open = function (m, u) { try { this.__lgU = String(u || ''); } catch (e) {} return open0.apply(this, arguments); };
+        X.send = function () {
+          try {
+            const u = this.__lgU;
+            if (u && lgIsImg(u)) {
+              const t0 = Date.now(), mine = lgIsMine(u), b = lgMinute();
+              b.nStart++; if (mine) b.nMine++;
+              this.addEventListener('abort', () => { try { lgCut(mine, Date.now() - t0, false); } catch (e) {} });
+              this.addEventListener('error', () => { try { lgMinute().nFail++; } catch (e) {} });
+            }
+          } catch (e) {}
+          return send0.apply(this, arguments);
+        };
+        X.__lgHooked = true;
+      }
+    } catch (e) { s.netWhy += 'xhr: ' + e.message + '; '; }
+    try {
+      const f0 = W.fetch;
+      if (typeof f0 === 'function' && !f0.__lgHooked) {
+        const f1 = function (input) {
+          const p = f0.apply(this, arguments);
+          try {
+            const u = typeof input === 'string' ? input : (input && input.url) || String(input || '');
+            if (lgIsImg(u)) {
+              const t0 = Date.now(), mine = lgIsMine(u), b = lgMinute();
+              b.nStart++; if (mine) b.nMine++;
+              p.catch((e) => { try { if (e && e.name === 'AbortError') lgCut(mine, Date.now() - t0, false); else lgMinute().nFail++; } catch (er) {} });
+            }
+          } catch (e) {}
+          return p;
+        };
+        f1.__lgHooked = true;
+        W.fetch = f1;
+      }
+    } catch (e) { s.netWhy += 'fetch: ' + e.message + '; '; }
+    try {
+      const WS = W.WebSocket;
+      if (typeof WS === 'function' && !WS.__lgHooked && typeof Proxy === 'function') {
+        W.WebSocket = new Proxy(WS, {
+          construct(target, args, nt) {
+            const ws = Reflect.construct(target, args, nt);
+            try {
+              const t0 = Date.now(); lgMinute().nWs++;
+              ws.addEventListener('close', () => { try { if (Date.now() - t0 < 1000) lgCut(false, Date.now() - t0, true); } catch (e) {} });
+            } catch (e) {}
+            return ws;
+          },
+          get(target, k, r) { if (k === '__lgHooked') return true; return Reflect.get(target, k, r); },
+        });
+      }
+    } catch (e) { s.netWhy += 'websocket: ' + e.message + '; '; }
+  }
+  // For the slowdown check.
+  function lgText() {
+    const s = lg(), L = [];
+    lgMinute();
+    const hm = (t) => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+    const day = (t) => { const d = new Date(t); return (d.getMonth() + 1) + '/' + d.getDate(); };
+    L.push('Image downloads in this window (v4.14.0 watch ' + (s.net ? 'on' : 'off') + (s.netWhy ? ', ' + s.netWhy : '') + '; guard ' + (lgOn() ? 'on: script loads ' + (+cfg.loadGuardLoads || 120) + '/min, pane swaps ' + (+cfg.loadGuardSwaps || 60) + '/min, pause after ' + (+cfg.loadGuardTrip || 40) + ' cut off in a minute' : 'OFF') + ')' + (Date.now() < s.paused ? '. PAUSED now: ' + s.pausedWhy : ''));
+    L.push('  per minute (time: started / by script, cut off / by script / under 1 s, failed, websockets opened / closed under 1 s; script loads, pane swaps (by hand), held back):');
+    for (const b of s.min.slice(-10)) {
+      const by = Object.entries(b.by).map(([k, v]) => k + ' ' + v).join(', ');
+      L.push('  ' + hm(b.m * 60000) + ': ' + b.nStart + ' / ' + b.nMine + ', ' + b.nCut + ' / ' + b.nCutMine + ' / ' + b.nShort + ', ' + b.nFail + ', ' + b.nWs + ' / ' + b.nWsShort + '; ' + b.load + ' (' + b.loadUser + '), ' + b.swap + ' (' + b.swapUser + '), ' + b.held + (by ? '  [' + by + ']' : ''));
+    }
+    const l = lgReadNet();
+    L.push('Minutes with 20+ cut-off image downloads, a pause, or held-back loads (all viewer windows, last 7 days): ' + (l.length ? '' : 'none'));
+    for (const x of l.slice(-20)) L.push('  ' + day(x.t) + ' ' + hm(x.t) + ' v' + x.ver + ': ' + x.start + ' started (' + x.mine + ' by script), ' + x.cut + ' cut off (' + x.cutMine + ' by script, ' + x.short + ' under 1 s), ' + x.wsShort + ' websockets closed under 1 s, script ' + x.load + ' loads + ' + x.swap + ' swaps, ' + x.held + ' held back' + (x.trip ? ', PAUSED' : '') + ' -> ' + (x.cut + x.wsShort < 20 ? 'mild' : x.cutMine * 2 >= x.cut && x.cut ? 'SCRIPT\u2019s downloads' : 'the VIEWER\u2019s own downloads'));
+    return L;
+  }
+  try { ((typeof unsafeWindow !== 'undefined' && unsafeWindow) || window).__panRevertNet = () => { const t = lgText().join('\n'); console.log(t); return t; }; } catch (e) {}
 
   // ---- Report side: tick the matching comparison toggle --------------------
   function reportBridge() {
@@ -11957,7 +12156,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     add(img0, cur, 0);
     for (const step of [-1, 1]) {
       for (let i = cur + step, n = 0; i >= 0 && i < ids.length && n < 200; i += step, n++) {
-        const img = await c.loadAndCacheImage(ids[i]);
+        const img = await lgLoad(ids[i], 'SUV', 'user', (x) => c.loadAndCacheImage(x));
         const p = suvPlane(img, suvDs(img));
         let dz;
         if (p) dz = (p.ipp[0] - p0.ipp[0]) * p0.n[0] + (p.ipp[1] - p0.ipp[1]) * p0.n[1] + (p.ipp[2] - p0.ipp[2]) * p0.n[2];
@@ -12372,6 +12571,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       let n = 0, bytes = 0, ds = 0;
       for (const id of r.ids) {
         if (shown.has(id)) continue;
+        try { const ce = ic.imageCache && ic.imageCache[id]; if (ce && ce.loaded === false) continue; } catch (e) {}   // v4.14.0: never drop a slice still downloading
         try { const lo = ic.getImageLoadObject(id); if (lo) { if (!sizes) { sizes = new Map(); for (const x of ic.cachedImages || []) sizes.set(x.imageId, x.sizeInBytes || 0); } bytes += sizes.get(id) || 0; ic.removeImageLoadObject(id); n++; } } catch (e) {}
         if (mgr && mgr.isLoaded && mgr.unload) for (const key of tomoDsKeys(id)) { let g = 0; try { while (mgr.isLoaded(key) && g++ < 100) mgr.unload(key); if (g) ds++; } catch (e) {} }
       }
@@ -12415,7 +12615,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const id = AHEAD.queue.shift();
       try { if (cs().imageCache.getImageLoadObject(id)) continue; } catch (e) {}
       AHEAD.busy++;
-      let p; try { p = cs().loadAndCacheImage(id); } catch (e) { AHEAD.busy--; continue; }
+      let p; try { p = lgLoad(id, 'tomo read-ahead', 'bg'); } catch (e) { AHEAD.busy--; continue; }
+      if (!p) { AHEAD.busy--; AHEAD.queue = []; break; }   // v4.14.0: held back by the guard
       Promise.resolve(p).catch(() => {}).then(() => { AHEAD.busy--; tomoAheadRun(); });
     }
   }
@@ -12666,11 +12867,11 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       } else if (ds) {
         const want = String(openDsAttr(ds, 'displaySetInstanceUid') || '');
         if (vd && want && String(vd.displaySetInstanceUid) === want) { loaded++; continue; }
-        try { lm.rerenderViewportWithNewDisplaySet(i, ds); loaded++; } catch (e) { log('open: pane ' + (i + 1) + ': ' + e.message); }
+        try { if (!lgSwap(lm, i, ds, 'open defaults', 'auto')) { openWhy = 'stopped: image-load guard'; break; } loaded++; } catch (e) { log('open: pane ' + (i + 1) + ': ' + e.message); }
         await sleep(60);
       } else if (vd && vd.studyInstanceUid && curUid && String(vd.studyInstanceUid) !== curUid) {
         // A prior is still in this pane and the current study has no more series.
-        if (cfg.openExtraPanes === 'repeat' && list.length) { try { lm.rerenderViewportWithNewDisplaySet(i, list[i % list.length]); loaded++; } catch (e) {} }
+        if (cfg.openExtraPanes === 'repeat' && list.length) { try { if (lgSwap(lm, i, list[i % list.length], 'open defaults', 'auto')) loaded++; } catch (e) {} }
         else if (cfg.openExtraPanes !== 'keep' && openClearPane(lm, i)) cleared++;
       }
     }
