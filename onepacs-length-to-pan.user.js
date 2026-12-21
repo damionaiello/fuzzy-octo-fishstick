@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.11.0
+// @version      4.12.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.11.0';
+  const SCRIPT_VERSION = '4.12.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -11398,10 +11398,13 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     try { m.span.remove(); } catch (e) {}
     try { if (m.after) m.after.remove(); } catch (e) {}
     if (untouched) m.orig.nodeValue = m.full;   // put the line back as the viewer wrote it
+    if (m.tspan) { try { m.tspan.remove(); } catch (e) {} }
+    for (const x of m.extra || []) if (x.n.isConnected && x.n.nodeValue === '') x.n.nodeValue = x.v;
   }
   function dateMarksCheck() {
     for (const m of [...dateMarks]) {
-      const ok = m.span.isConnected && m.orig.isConnected && m.orig.nodeValue === m.origVal && m.span.textContent === m.val && (!m.after || (m.after.isConnected && m.after.nodeValue === m.afterVal));
+      const ok = m.span.isConnected && m.orig.isConnected && m.orig.nodeValue === m.origVal && m.span.textContent === m.val && (!m.after || (m.after.isConnected && m.after.nodeValue === m.afterVal)) &&
+        (!m.tspan || (m.tspan.isConnected && (m.extra || []).every((x) => x.n.isConnected && x.n.nodeValue === '')));
       if (!ok) { dateUnmark(m); dateMarks.delete(m); }
     }
   }
@@ -11411,8 +11414,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (m.span.dataset.k === key) return;
     m.span.dataset.k = key; m.span.dataset.prvKind = kind;
     const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    // v4.12.0: the time matches the pop-out list's time (muted orange cfg.swTimeColor, semi-bold, the
+    // overlay's own smaller size), so it reads as a time and not as a second, blue year.
+    const tStyle = 'color:' + (cfg.swTimeColor || '#c47f36') + '!important;font-weight:600!important;font-variant-numeric:tabular-nums';
     m.span.innerHTML = '<span class="prv-d" style="' + pillCss() + '">' + yearHtml(m.date, kind === 'prior') + '</span>' +
-      (m.time ? '<span class="prv-t" style="color:' + (cfg.swTimeColor || '#c47f36') + '!important;font-weight:700!important;font-size:' + cuePx() + '!important">' + esc(m.time) + '</span>' : '');
+      (m.time ? '<span class="prv-t" style="' + tStyle + '">' + esc(m.time) + '</span>' : '');
+    if (m.tspan) m.tspan.innerHTML = '<span class="prv-t" style="' + tStyle + '">' + esc(m.tspan.dataset.val) + '</span>';
   }
   function dateMarkPane(pane) {
     const ov = paneOverlay(pane);
@@ -11435,11 +11442,41 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         const span = document.createElement('span'); span.className = 'prv-date';
         mid.replaceWith(span); span.textContent = val;
         const m = { orig: t, origVal: t.nodeValue, span, val, date: x[2], time: x[3] || '', after, afterVal: after ? after.nodeValue : null, full: v };
+        if (!m.time) dateTimeNodes(m, span, tw, par);
         dateMarks.add(m); dateMarkDraw(m, pane);
         return true;
       }
     }
     return false;
+  }
+  // v4.12.0: the real viewer writes the date and the time as SEPARATE text nodes ("Sep 15, 2026", " ",
+  // "20:24:32", " ", "CST"), so the time kept the overlay's own blue. Collect the text nodes right after
+  // the date (same line) while they still read as a time; empty them (left in place for the viewer) and
+  // show their text in one muted-orange span after the last one.
+  const TIME_PART_RE = /^\s*(\d{1,2}(:\d{0,2}(:\d{0,2}(\.\d*)?)?)?)?(\s*[AP]M?)?(\s+[A-Z]{0,5})?\s*$/;
+  const TIME_FULL_RE = /^\s*\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?(\s*[AP]M)?(\s+[A-Z]{2,5})?\s*$/;
+  function dateTimeNodes(m, span, tw, par) {
+    const line = par && /^(SPAN|B|I|EM|STRONG|FONT)$/.test(par.tagName) && par.parentElement ? par.parentElement : par;
+    if (!line) return;
+    tw.currentNode = m.after || span.lastChild || span;
+    const nodes = []; let txt = '', best = 0;
+    for (let n = tw.nextNode(), k = 0; n && k < 8; n = tw.nextNode(), k++) {
+      if (!line.contains(n) || span.contains(n) || n === m.after) break;
+      if (n.parentElement && n.parentElement.closest('[data-pan-revert-ui]')) break;
+      const nt = txt + n.nodeValue;
+      if (!TIME_PART_RE.test(nt)) break;
+      nodes.push(n); txt = nt;
+      if (TIME_FULL_RE.test(txt)) best = nodes.length;
+    }
+    if (!best) return;
+    const use = nodes.slice(0, best);
+    const val = use.map((n) => n.nodeValue).join('');
+    if (!val.trim()) return;
+    m.extra = use.map((n) => ({ n, v: n.nodeValue }));
+    for (const x of m.extra) x.n.nodeValue = '';
+    const ts = document.createElement('span'); ts.className = 'prv-date-t'; ts.dataset.val = val;
+    const last = use[use.length - 1]; last.parentNode.insertBefore(ts, last.nextSibling);
+    m.tspan = ts;
   }
   function dateDiag() {
     const shape = (t) => t.replace(/[A-Za-z]+/g, (w) => /^(Acq|Loc|AM|PM|[A-Z]{3})$/.test(w) ? w : 'a' + w.length).replace(/\d/g, '#');
