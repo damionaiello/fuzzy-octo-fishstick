@@ -34,7 +34,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     for (const en of window.cornerstone.getEnabledElements()) { const d = en.image.data, o = d.string; if (o('x0020000d') === '1.2.3.2') d.string = (t) => (t === 'x001021b0' ? 'Shortness of breath' : o(t)); }
     const ov = document.querySelector('.imageViewerViewportOverlay');
     const tl = document.createElement('div'); tl.className = 'topleft dicomTag'; tl.style.cssText = 'position:absolute;top:10px;left:12px;font:11px sans-serif';
-    tl.innerHTML = '<div style="color:#4fb4ff">DOE^JOHN</div><div style="color:#4fb4ff">MRN 20125196</div><div style="color:#4fb4ff">Shortness of breath (Hx)</div>';   // v4.13.1: OnePacs draws the whole block in blue
+    tl.innerHTML = '<div style="color:#4fb4ff">DOE^JOHN</div><div style="color:#4fb4ff">MRN 20125196</div><div style="color:#4fb4ff">Shortness of breath - acute onset (Hx) / Shortness of breath (DICOM Hx)</div>';   // v4.13.1: OnePacs draws the whole block in blue
     ov.appendChild(tl);
   });
   await sleep(3800);
@@ -54,7 +54,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   R.check('T33a pane 1\u2019s button sits where the hidden blue line was, under the name lines', !!b0 && b0.t >= info.mrnB - 1, { b: info.bs[0], blue: info.blue, mrnB: info.mrnB });
   R.check('T33a the toolbar chip is off by default', !info.chip);
   const lines = await vp.evaluate(() => [...document.querySelectorAll('.topleft div')].map((d) => d.textContent + '=' + getComputedStyle(d).visibility));
-  R.check('T33a the blue name and ID lines stay visible; only the (Hx) line is hidden', lines.join('|') === 'DOE^JOHN=visible|MRN 20125196=visible|Shortness of breath (Hx)=hidden', lines);
+  R.check('T33a the blue name and ID lines stay visible; only the (Hx) line is hidden', lines.join('|') === 'DOE^JOHN=visible|MRN 20125196=visible|Shortness of breath - acute onset (Hx) / Shortness of breath (DICOM Hx)=hidden', lines);
   R.check('T33a the prior pane\u2019s button carries the prior\u2019s study', info.bs.some((b) => b.uid === '1.2.3.3'), info.bs.map((b) => b.uid));
 
   const box = () => vp.evaluate(() => { const b = document.querySelector('[data-hist-box]'); if (!b) return null; return { text: b.textContent, border: getComputedStyle(b).borderTopColor }; });
@@ -62,7 +62,10 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   console.log('T33b hover the current pane\u2019s button');
   await vp.mouse.move(btn('1.2.3.2').x, btn('1.2.3.2').y); await sleep(1700);
   let bx = await box();
-  R.check('T33b the name and ID are not in the box, and "(Hx)" is dropped', bx && !/DOE|20125196|\(Hx\)/.test(bx.text) && (bx.text.match(/Shortness of breath/g) || []).length === 1, bx && bx.text);
+  R.check('T33b the name and ID are not in the box, and the (Hx) / (DICOM Hx) tags are dropped', bx && !/DOE|20125196|Hx\)/.test(bx.text), bx && bx.text);
+  const secs = await vp.evaluate(() => { const b = document.querySelector('[data-hist-box]'); const t = b.querySelector('[data-hist-body]').innerText; const i = t.indexOf('FROM THE IMAGES'); return { order: t.slice(0, i), images: t.slice(i) }; });
+  R.check('T33b "(Hx)" part goes under From the order', /Shortness of breath - acute onset/.test(secs.order) && /Cough and fever/.test(secs.order), secs);
+  R.check('T33b "(DICOM Hx)" part goes under From the images, once', (secs.images.match(/Shortness of breath/g) || []).length === 1 && !/acute/.test(secs.images), secs);
   R.check('T33b the box shows the current study\u2019s order and image history', bx && /Cough and fever/.test(bx.text) && /Shortness of breath/.test(bx.text) && !/Old prior/.test(bx.text), bx);
   await vp.mouse.move(900, 800); await sleep(800);
   R.check('T33b leaving closes it', !(await box()));

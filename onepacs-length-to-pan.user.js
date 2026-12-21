@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.14.0
+// @version      4.14.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.14.0';
+  const SCRIPT_VERSION = '4.14.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -9967,7 +9967,19 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // v4.13.1 (owner, real prior): OnePacs draws its WHOLE top-left block in blue (name, ID, history),
   // so color picked up the name and ID too. Only OnePacs's history line counts now: it ends in
   // "(Hx)" ("lymphoma (Hx)"), or starts with "Hx:" / "History:" / "Clinical history:".
-  const HX_LINE_RE = /\(\s*hx\s*\)\s*$|^\s*hx\s*[:\-]|^\s*(clinical\s+)?history\s*:/i;
+  // v4.13.2 (owner): "(Hx)" = the ORDER history, "(DICOM Hx)" = the images' history; one line can hold
+  // both: "A (Hx) / B (DICOM Hx)".
+  const HX_LINE_RE = /\(\s*(dicom\s+)?hx\s*\)|^\s*hx\s*[:\-]|^\s*(clinical\s+)?history\s*:/i;
+  function hxParts(t) {   // null = no tags; else [{ kind: 'order' | 'dicom', text }]
+    t = String(t || '');
+    if (!/\(\s*(dicom\s+)?hx\s*\)/i.test(t)) return null;
+    const out = [], re = /([\s\S]*?)\(\s*(dicom\s+)?hx\s*\)/gi;
+    let m, last = 0;
+    while ((m = re.exec(t))) { const x = m[1].replace(/^\s*\/\s*/, '').trim(); if (x) out.push({ kind: m[2] ? 'dicom' : 'order', text: x }); last = re.lastIndex; }
+    const rest = t.slice(last).replace(/^\s*\/\s*/, '').trim();
+    if (rest) out.push({ kind: 'dicom', text: rest });
+    return out;
+  }
   const hxText = (t) => String(t || '').replace(/\s*\(\s*hx\s*\)\s*$/i, '').replace(/^\s*(hx|(clinical\s+)?history)\s*[:\-]\s*/i, '').trim();
   function histHideBlue() {
     const on = histOn() && (cfg.historyChip || cfg.historyPaneBtn !== false) && cfg.historyHideBlue !== false;
@@ -9979,11 +9991,14 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (t.length >= 3 && HX_LINE_RE.test(t)) x.classList.add('prv-hist-hide');
     }
   }
+  const histSide = (from) => (from === 'order' || from === 'overlay-order' ? 'o' : 'd');
   function histAdd(list, label, text, from) {
     const t = histNorm(text); if (!t || t.length < 2 || /^(none|n\/a|na|null|undefined|-+|\.+|unknown)$/i.test(t)) return;
+    const ps = hxParts(t);   // v4.13.2: "A (Hx) / B (DICOM Hx)" -> A on the order side, B on the images side
+    if (ps) { for (const q of ps) histAdd(list, 'History', q.text, q.kind === 'order' ? (from === 'overlay' ? 'overlay-order' : 'order') : (histSide(from) === 'o' ? 'dicom' : from)); return; }
     const k = t.toLowerCase().replace(/[^a-z0-9]+/g, '');
     if (!k) return;
-    for (const x of list) { const xk = x.text.toLowerCase().replace(/[^a-z0-9]+/g, ''); if (xk === k || xk.includes(k)) return; if (k.includes(xk)) { x.text = t.slice(0, 2000); x.label = label; x.from = from; return; } }
+    for (const x of list) { if (histSide(x.from) !== histSide(from)) continue; const xk = x.text.toLowerCase().replace(/[^a-z0-9]+/g, ''); if (xk === k || xk.includes(k)) return; if (k.includes(xk)) { x.text = t.slice(0, 2000); x.label = label; x.from = from; return; } }
     list.push({ label, text: t.slice(0, 2000), from });
   }
   // Objects scanned for history-like fields: string values under keys that look like history.
@@ -10021,7 +10036,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (ov) for (const b of ov.querySelectorAll('.topleft, [class*="topLeft"]')) for (const x of b.querySelectorAll('*')) {
         if (x.closest('[data-pan-revert-ui]') || x.children.length) continue;
         const t = (x.textContent || '').trim(); if (t.length < 3 || !HX_LINE_RE.test(t)) continue;   // v4.13.1: the history line only, never the name or ID
-        const n1 = list.length; histAdd(list, 'History', hxText(t), 'overlay'); if (list.length > n1) where.push('OnePacs top-left text');
+        const n1 = list.length;
+        histAdd(list, 'History', hxParts(t) ? t : hxText(t), 'overlay');
+        if (list.length > n1) where.push('OnePacs top-left text');
       }
       if (panes >= 4) break;
     }
@@ -10098,14 +10115,13 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         bd.appendChild(p);
       }
     };
-    if (ord && ord.list.length) {   // the same text on the order and in the images: show it once, under the order
-      const ok = new Set(ord.list.map((x) => x.text.toLowerCase().replace(/[^a-z0-9]+/g, '')));
-      dic = { list: dic.list.filter((x) => { const k = x.text.toLowerCase().replace(/[^a-z0-9]+/g, ''); return ![...ok].some((o) => o === k || o.includes(k)); }), where: dic.where };
-    }
+    // v4.13.2 (owner, real case): OnePacs writes "<order history> (Hx) / <DICOM history> (DICOM Hx)".
+    // Any text carrying those tags is split, and each part goes to its own section.
+    const oItems = [], dItems = [];
+    for (const it of [...(ord ? ord.list : []), ...dic.list]) histAdd(histSide(it.from) === 'o' ? oItems : dItems, it.label, it.text, it.from);
     const oEmpty = !ord ? 'Asking the reporting window…' : ord.answered ? 'None on the order.' : 'No reporting window answered. Open this case\u2019s report to see the order history.';
-    if (!ord || !ord.answered || ord.list.length || !dic.list.length) sec('FROM THE ORDER', '#30d158', ord ? ord.list : [], oEmpty);
-    sec('FROM THE IMAGES (DICOM)', '#64d2ff', dic.list, ord && ord.list.length ? 'Nothing else in the images.' : 'None in the images.');
-    if (ord && ord.answered && !ord.list.length && dic.list.length) sec('FROM THE ORDER', '#30d158', [], oEmpty);
+    sec('FROM THE ORDER', '#30d158', oItems, oEmpty);
+    sec('FROM THE IMAGES (DICOM)', '#64d2ff', dItems, 'None in the images.');
     try { const r = box.getBoundingClientRect(), win = doc.defaultView; if (r.bottom > win.innerHeight - 6) box.style.top = Math.max(4, Math.round(win.innerHeight - 6 - r.height)) + 'px'; } catch (e) {}
   }
   function histSubText() {
