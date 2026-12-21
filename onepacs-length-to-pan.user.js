@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.14.2
+// @version      4.14.3
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.14.2';
+  const SCRIPT_VERSION = '4.14.3';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -1738,6 +1738,31 @@
     });
   }
 
+  // v4.14.3 (Dr. Ryan, Dec 21 video): Pan stopped working and the cursor showed a red "can't drop here"
+  // circle. That is Chrome's own drag-and-drop: when a press on a pane lands on something the browser
+  // can drag (a picture, a link, selected text), Chrome starts a drag, shows that sign over places that
+  // take no drop, and sends the viewer no mouse moves and no release, so Pan does nothing. A browser drag
+  // that starts on an image pane is now cancelled, so the press stays a normal tool drag. Drags that start
+  // elsewhere (OnePacs's own series thumbnails, the script's panels) are left alone.
+  let ndLogged = 0;
+  function activateNoNativeDrag() {
+    window.addEventListener('dragstart', (e) => {
+      if (!cfg.enabled || !e.isTrusted) return;
+      const t = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);
+      if (t && t.closest && t.closest('[data-pan-revert-ui]')) return;
+      let onPane = isViewport(t);
+      if (!onPane) {
+        try {
+          const x = e.clientX, y = e.clientY;
+          onPane = swPanes().some((p) => { const r = p.getBoundingClientRect(); return r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+        } catch (er) {}
+      }
+      if (!onPane) return;
+      e.preventDefault();
+      if (Date.now() - ndLogged > 10000) { ndLogged = Date.now(); log('browser drag on an image pane cancelled (' + ((t && t.tagName) || '?').toLowerCase() + '), so the tool drag goes on'); }
+    }, true);
+  }
+
   const menu = (name, fn) => { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand(name + frameTag, fn); };
   let active = false;
 
@@ -1748,6 +1773,7 @@
     try { lgNetStart(); } catch (e) { log('image download watch: ' + e.message); }   // v4.14.0: counts image downloads cut off (read only)
     activateKeyRescue();   // v3.91.0: first, so no other handler can hide a press from it
     activateNoTranslate(); // v3.79.1: page translation breaks OnePacs's overlay text and tool labels
+    activateNoNativeDrag(); // v4.14.3: a browser drag on a pane (red circle cursor) never takes over a tool drag
     activateWlSync();      // first, so it sees every press
     activateHalo();        // before the ring and chords, so a near-miss right click goes to the annotation
     activateRotate();      // v3.27: before chords, so a free-rotate drag never reaches OnePacs
