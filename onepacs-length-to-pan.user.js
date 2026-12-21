@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.13.0
+// @version      4.13.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.13.0';
+  const SCRIPT_VERSION = '4.13.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -9947,15 +9947,19 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // v4.9.0 (owner): the box replaces OnePacs's small blue history line at the top left of each
   // pane, so that line is hidden (visibility only; OnePacs's text is untouched and comes back
   // when the switch or the chip is off).
+  // v4.13.1 (owner, real prior): OnePacs draws its WHOLE top-left block in blue (name, ID, history),
+  // so color picked up the name and ID too. Only OnePacs's history line counts now: it ends in
+  // "(Hx)" ("lymphoma (Hx)"), or starts with "Hx:" / "History:" / "Clinical history:".
+  const HX_LINE_RE = /\(\s*hx\s*\)\s*$|^\s*hx\s*[:\-]|^\s*(clinical\s+)?history\s*:/i;
+  const hxText = (t) => String(t || '').replace(/\s*\(\s*hx\s*\)\s*$/i, '').replace(/^\s*(hx|(clinical\s+)?history)\s*[:\-]\s*/i, '').trim();
   function histHideBlue() {
     const on = histOn() && (cfg.historyChip || cfg.historyPaneBtn !== false) && cfg.historyHideBlue !== false;
     if (!document.getElementById('prv-hist-css')) { const st = document.createElement('style'); st.id = 'prv-hist-css'; st.textContent = '.prv-hist-hide{visibility:hidden!important}'; (document.head || document.documentElement).appendChild(st); }
     if (!on) { for (const x of document.querySelectorAll('.prv-hist-hide')) x.classList.remove('prv-hist-hide'); return; }
     for (const ov of document.querySelectorAll('.imageViewerViewportOverlay')) for (const b of ov.querySelectorAll('.topleft, [class*="topLeft"]')) for (const x of b.querySelectorAll('*')) {
       if (x.children.length || x.closest('[data-pan-revert-ui]') || x.classList.contains('prv-age') || x.classList.contains('prv-hist-hide')) continue;
-      if ((x.textContent || '').trim().length < 3) continue;
-      let c = null; try { c = getComputedStyle(x).color.match(/\d+(\.\d+)?/g).map(Number); } catch (e) {}
-      if (c && c[2] >= 140 && c[2] > c[0] + 50) x.classList.add('prv-hist-hide');
+      const t = (x.textContent || '').trim();
+      if (t.length >= 3 && HX_LINE_RE.test(t)) x.classList.add('prv-hist-hide');
     }
   }
   function histAdd(list, label, text, from) {
@@ -9999,9 +10003,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const ov = root.querySelector('.imageViewerViewportOverlay');
       if (ov) for (const b of ov.querySelectorAll('.topleft, [class*="topLeft"]')) for (const x of b.querySelectorAll('*')) {
         if (x.closest('[data-pan-revert-ui]') || x.children.length) continue;
-        const t = (x.textContent || '').trim(); if (t.length < 3) continue;
-        let c = null; try { c = getComputedStyle(x).color.match(/\d+(\.\d+)?/g).map(Number); } catch (e) {}
-        if (c && c[2] >= 140 && c[2] > c[0] + 50) { const n1 = list.length; histAdd(list, 'Shown by OnePacs (top left)', t, 'overlay'); if (list.length > n1) where.push('OnePacs top-left text'); }
+        const t = (x.textContent || '').trim(); if (t.length < 3 || !HX_LINE_RE.test(t)) continue;   // v4.13.1: the history line only, never the name or ID
+        const n1 = list.length; histAdd(list, 'History', hxText(t), 'overlay'); if (list.length > n1) where.push('OnePacs top-left text');
       }
       if (panes >= 4) break;
     }

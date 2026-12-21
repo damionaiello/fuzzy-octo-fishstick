@@ -34,7 +34,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     for (const en of window.cornerstone.getEnabledElements()) { const d = en.image.data, o = d.string; if (o('x0020000d') === '1.2.3.2') d.string = (t) => (t === 'x001021b0' ? 'Shortness of breath' : o(t)); }
     const ov = document.querySelector('.imageViewerViewportOverlay');
     const tl = document.createElement('div'); tl.className = 'topleft dicomTag'; tl.style.cssText = 'position:absolute;top:10px;left:12px;font:11px sans-serif';
-    tl.innerHTML = '<div style="color:#fff">DOE^JOHN</div><div style="color:#fff">MRN 000</div><div style="color:#4fb4ff">Hx: Shortness of breath</div>';
+    tl.innerHTML = '<div style="color:#4fb4ff">DOE^JOHN</div><div style="color:#4fb4ff">MRN 20125196</div><div style="color:#4fb4ff">Shortness of breath (Hx)</div>';   // v4.13.1: OnePacs draws the whole block in blue
     ov.appendChild(tl);
   });
   await sleep(3800);
@@ -43,7 +43,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   const info = await vp.evaluate(() => {
     const panes = [...document.querySelectorAll('.imageViewerViewport')].map((p) => p.getBoundingClientRect());
     const bs = [...document.querySelectorAll('[data-hist-btn]')].filter((b) => b.style.display !== 'none').map((b) => { const r = b.getBoundingClientRect(); return { l: r.left, t: r.top, b: r.bottom, uid: b.dataset.uid, st: b.dataset.st, x: r.left + 20, y: r.top + r.height / 2 }; });
-    const blue = [...document.querySelectorAll('.topleft div')].find((d) => /Hx:/.test(d.textContent)).getBoundingClientRect();
+    const blue = [...document.querySelectorAll('.topleft div')].find((d) => /\(Hx\)/.test(d.textContent)).getBoundingClientRect();
     const mrn = [...document.querySelectorAll('.topleft div')].find((d) => /MRN/.test(d.textContent)).getBoundingClientRect();
     const chip = document.querySelector('[data-hist-chip]');
     return { panes, bs, blue: { l: blue.left, t: blue.top }, mrnB: mrn.bottom, chip: !!chip && chip.style.display !== 'none' };
@@ -53,6 +53,8 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   const b0 = info.bs.find((b) => Math.abs(b.l - info.blue.l) < 4 && Math.abs(b.t - info.blue.t) < 4);
   R.check('T33a pane 1\u2019s button sits where the hidden blue line was, under the name lines', !!b0 && b0.t >= info.mrnB - 1, { b: info.bs[0], blue: info.blue, mrnB: info.mrnB });
   R.check('T33a the toolbar chip is off by default', !info.chip);
+  const lines = await vp.evaluate(() => [...document.querySelectorAll('.topleft div')].map((d) => d.textContent + '=' + getComputedStyle(d).visibility));
+  R.check('T33a the blue name and ID lines stay visible; only the (Hx) line is hidden', lines.join('|') === 'DOE^JOHN=visible|MRN 20125196=visible|Shortness of breath (Hx)=hidden', lines);
   R.check('T33a the prior pane\u2019s button carries the prior\u2019s study', info.bs.some((b) => b.uid === '1.2.3.3'), info.bs.map((b) => b.uid));
 
   const box = () => vp.evaluate(() => { const b = document.querySelector('[data-hist-box]'); if (!b) return null; return { text: b.textContent, border: getComputedStyle(b).borderTopColor }; });
@@ -60,6 +62,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   console.log('T33b hover the current pane\u2019s button');
   await vp.mouse.move(btn('1.2.3.2').x, btn('1.2.3.2').y); await sleep(1700);
   let bx = await box();
+  R.check('T33b the name and ID are not in the box, and "(Hx)" is dropped', bx && !/DOE|20125196|\(Hx\)/.test(bx.text) && (bx.text.match(/Shortness of breath/g) || []).length === 1, bx && bx.text);
   R.check('T33b the box shows the current study\u2019s order and image history', bx && /Cough and fever/.test(bx.text) && /Shortness of breath/.test(bx.text) && !/Old prior/.test(bx.text), bx);
   await vp.mouse.move(900, 800); await sleep(800);
   R.check('T33b leaving closes it', !(await box()));
@@ -78,7 +81,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
 
   console.log('T33d the setting removes the buttons and shows the blue line again');
   await vp.evaluate(() => { window.__T.cfg.historyPaneBtn = false; }); await sleep(2000);
-  const off = await vp.evaluate(() => ({ n: document.querySelectorAll('[data-hist-btn]').length, vis: getComputedStyle([...document.querySelectorAll('.topleft div')].find((d) => /Hx:/.test(d.textContent))).visibility }));
+  const off = await vp.evaluate(() => ({ n: document.querySelectorAll('[data-hist-btn]').length, vis: getComputedStyle([...document.querySelectorAll('.topleft div')].find((d) => /\(Hx\)/.test(d.textContent))).visibility }));
   R.check('T33d buttons gone and blue line visible', off.n === 0 && off.vis === 'visible', off);
   R.check('T33 no page errors', errs.length === 0 && (await vp.evaluate(() => window.__errors.length)) === 0, errs.concat(await vp.evaluate(() => window.__errors)));
   await browser.close();
