@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.20.0
+// @version      4.20.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.20.0';
+  const SCRIPT_VERSION = '4.20.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -656,6 +656,9 @@
     return parts.join(' > ');
   }
 
+  // An element's true outer rectangle. A framed pane answers getBoundingClientRect() with its image
+  // area instead (see frameAim), so the script's own layout code asks here.
+  const outerRect = (el) => Element.prototype.getBoundingClientRect.call(el);
   const visible = (el) => {
     if (!el || !el.isConnected) return false;
     const r = el.getBoundingClientRect();
@@ -1760,7 +1763,7 @@
       if (!onPane) {
         try {
           const x = e.clientX, y = e.clientY;
-          onPane = swPanes().some((p) => { const r = p.getBoundingClientRect(); return r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+          onPane = swPanes().some((p) => { const r = outerRect(p); return r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
         } catch (er) {}
       }
       if (!onPane) return;
@@ -4377,7 +4380,7 @@
     if (cs.length !== 4) return null;
     const roots = cs.map((c) => tileRoot(c, cs));
     if (new Set(roots).size !== 4) return null;
-    const rects = roots.map((r) => r.getBoundingClientRect());
+    const rects = roots.map(outerRect);
     const xs = [...new Set(rects.map((r) => Math.round(r.left / 8)))], ys = [...new Set(rects.map((r) => Math.round(r.top / 8)))];
     if (xs.length !== 2 || ys.length !== 2) return null;                 // not a 2x2 grid
     const order = roots.map((el, i) => ({ el, r: rects[i] })).sort((a, b) => (Math.round(a.r.left / 8) - Math.round(b.r.left / 8)) || (a.r.top - b.r.top));
@@ -4518,7 +4521,7 @@
     if (!box || box === document.body) return false;
     const br = box.getBoundingClientRect();
     MON.box = box; MON.tiles = tiles; MON.n = panes.length; MON.key = monWinKey();
-    MON.nat = tiles.map((t) => { const r = t.getBoundingClientRect(); return { l: r.left - br.left - box.clientLeft, t: r.top - br.top - box.clientTop, w: r.width, h: r.height }; });
+    MON.nat = tiles.map((t) => { const r = outerRect(t); return { l: r.left - br.left - box.clientLeft, t: r.top - br.top - box.clientTop, w: r.width, h: r.height }; });
     MON.boxSize = { w: br.width, h: br.height };
     box.setAttribute('data-prv-mbox', '');
     if (getComputedStyle(box).position === 'static') box.setAttribute('data-prv-mrel', '');
@@ -4888,7 +4891,7 @@
   // the order they were enabled, which changes when panes are reloaded (e.g. the panes
   // put back after a layout grows), and then the selected pane's index pointed at the
   // wrong pane (v3.62.3 fix: clicking pane 2 highlighted pane 4 and back).
-  const bigPanes = () => enabledEls().filter((el) => { const r = el.getBoundingClientRect(); return r.height >= 180 && r.width >= 160 && r.width * r.height >= innerWidth * innerHeight * 0.03 && visible(el); })
+  const bigPanes = () => enabledEls().filter((el) => { const r = outerRect(el); return r.height >= 180 && r.width >= 160 && r.width * r.height >= innerWidth * innerHeight * 0.03 && visible(el); })
     .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   // Panes in OHIF's order (document order = viewport index).
   // v3.49.3: EMPTY panes count too ("Please drag a stack here"). OnePacs doesn't
@@ -6696,7 +6699,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (!map) return;
     const panes = swPanes();
     const act = swActiveIndex(panes);
-    const rs = panes.map((p) => p.getBoundingClientRect());
+    const rs = panes.map(outerRect);
     // While OnePacs swaps a series into a pane, that pane drops out for a moment.
     // Keep the map as it is unless the change lasts (a real layout change).
     const shapeKey = rs.map((r) => [r.left, r.top, r.width, r.height].map(Math.round).join(',')).join(';');
@@ -7566,7 +7569,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (!pt) return -1;
     const panes = swPanes();
     for (let i = 0; i < panes.length; i++) {
-      const r = panes[i].getBoundingClientRect();
+      const r = outerRect(panes[i]);
       if (pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom) return i;
     }
     return -1;
@@ -7584,7 +7587,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       vwHi.appendChild(chip);
       document.body.appendChild(vwHi);
     }
-    const r = pane.getBoundingClientRect();
+    const r = outerRect(pane);
     Object.assign(vwHi.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', opacity: '1', borderColor: '#4aa3ff' });
     vwHi.firstChild.textContent = label;
     vwHi.dataset.i = idx;
@@ -8548,7 +8551,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     g.addEventListener('click', (e) => { const x = e.target.closest('[data-r]'); if (!x) return; lp.remove(); swSetLayout(+x.dataset.r, +x.dataset.c, false); });
     // v3.92: the Split (stacked left · split right) choice left this picker: it has its own button right of the map (key Q).
     // Show the current layout.
-    const rs = swPanes().map((p) => p.getBoundingClientRect());
+    const rs = swPanes().map(outerRect);
     const rows = new Set(rs.map((r) => Math.round(r.top / 8))).size, cols = new Set(rs.map((r) => Math.round(r.left / 8))).size;
     if (cfg.customLayout && panes === 4) mark(2, 2);
     else if (rs.length && rows * cols === rs.length) mark(rows, cols);
@@ -8828,7 +8831,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         tag.style.cssText = UI_BASE + 'position:fixed;z-index:2147483640;padding:1px 7px;border:0;border-radius:9px;background:rgba(155,77,202,.85);color:#fff;font:600 10.5px/16px system-ui,sans-serif;pointer-events:none;';
         flipTags.set(p, tag);
       }
-      const r = p.getBoundingClientRect();
+      const r = outerRect(p);
       tag.style.left = Math.round(r.left + r.width / 2 - 52) + 'px';
       tag.style.top = Math.round(r.top + 4) + 'px';
       mountUi(tag);
@@ -10020,7 +10023,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function impBox(pane, inf, opts) {
     opts = opts || {};
     impClose();
-    const r = pane.getBoundingClientRect();
+    const r = outerRect(pane);
     const W = Math.max(300, Math.min(+cfg.impressionW || 430, innerWidth - 20));
     const box = document.createElement('div');
     box.setAttribute('data-imp-box', '1');
@@ -10383,7 +10386,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const panes = swPanes();
       panes.forEach((pane, i) => {
         if (!pane.isConnected || !paneOf(pane)) return;
-        const r = pane.getBoundingClientRect();
+        const r = outerRect(pane);
         if (r.width < 140 || r.height < 100) return;
         let uid = ''; try { uid = String(paneIds(pane, i).study || ''); } catch (e) {}
         if (!uid) return;
@@ -10850,7 +10853,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (on) {
       for (const pane of swPanes()) {
         if (!pane.isConnected || !paneOf(pane)) continue;   // empty slot
-        const r = pane.getBoundingClientRect();
+        const r = outerRect(pane);
         if (r.width < 160 || r.height < 120) continue;
         let inf = null; try { inf = impPaneInfo(pane); } catch (e) {}
         if (!inf || inf.isCurrent || (!inf.prior.stamp && !inf.prior.uid)) continue;
@@ -12134,9 +12137,24 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const L = (dir, pos, size) => 'linear-gradient(' + dir + ', ' + edge + ') ' + pos + ' / ' + size + ' no-repeat border-box border-box';
     return [L('to right', 'left top', n + 'px 100%'), L('to left', 'right top', n + 'px 100%'), L('to bottom', 'left top', '100% ' + n + 'px'), L('to top', 'left bottom', '100% ' + n + 'px'), 'linear-gradient(#000, #000) border-box border-box'].join(', ');
   }
+  // v4.20.1: cornerstone turns the mouse position into an image point by measuring from the pane's
+  // getBoundingClientRect(), i.e. from OUTSIDE the frame, while the image starts inside it. Every
+  // measurement was drawn, and every right click looked up, one frame width too far right and down
+  // (3 px with the plain line, 15 px since the fade). A framed pane therefore reports the rectangle
+  // of its image area, which is what it reports without a frame.
+  function imageAreaRect() {
+    const r = outerRect(this), s = getComputedStyle(this), px = (v) => parseFloat(v) || 0;
+    const kx = this.offsetWidth ? r.width / this.offsetWidth : 1, ky = this.offsetHeight ? r.height / this.offsetHeight : 1;   // a scaled page
+    const l = px(s.borderLeftWidth) * kx, t = px(s.borderTopWidth) * ky;
+    return new DOMRect(r.left + l, r.top + t, Math.max(0, r.width - l - px(s.borderRightWidth) * kx), Math.max(0, r.height - t - px(s.borderBottomWidth) * ky));
+  }
+  const frameAim = (pane, on) => {
+    if (on) { if (pane.getBoundingClientRect !== imageAreaRect) pane.getBoundingClientRect = imageAreaRect; }
+    else if (pane.getBoundingClientRect === imageAreaRect) delete pane.getBoundingClientRect;
+  };
   function paneBorderTick() {
     const restore = (h) => { h.style.borderColor = paneBorderEls.get(h) || ''; if (hostRadius.has(h)) { h.style.borderRadius = hostRadius.get(h); hostRadius.delete(h); } delete h.dataset.prvBorder; paneBorderEls.delete(h); };
-    const unframe = (p) => { const f = paneFrames.get(p); if (!f) return; p.style.border = f.b; p.style.boxSizing = f.bs; p.style.borderRadius = f.br; p.style.overflow = f.ov; p.style.background = f.bg; p.style.backgroundBlendMode = f.bb; delete p.dataset.prvFrame; paneFrames.delete(p); csResize(p); };
+    const unframe = (p) => { const f = paneFrames.get(p); if (!f) return; p.style.border = f.b; p.style.boxSizing = f.bs; p.style.borderRadius = f.br; p.style.overflow = f.ov; p.style.background = f.bg; p.style.backgroundBlendMode = f.bb; delete p.dataset.prvFrame; paneFrames.delete(p); frameAim(p, false); csResize(p); };
     if (cfg.paneBorders === false || !cfg.enabled) { for (const [h] of [...paneBorderEls]) restore(h); for (const [p] of [...paneFrames]) unframe(p); return; }
     const panes = bigPanes();
     const act = panes.length > 1 ? swActiveIndex(panes) : -1;
@@ -12156,6 +12174,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       }
       // The 4 px frame.
       if (!paneFrames.has(pane)) paneFrames.set(pane, { b: pane.style.border, bs: pane.style.boxSizing, br: pane.style.borderRadius, ov: pane.style.overflow, bg: pane.style.background, bb: pane.style.backgroundBlendMode });
+      frameAim(pane, true);
       const fade = frameFade(), line = framePx(), fpx = line + fade;
       const want = fpx + 'px solid ' + (fade ? 'transparent' : col);
       const key = want + '|' + col + '|' + line;
@@ -12327,7 +12346,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         if (dateIsText()) { own.style.background = 'none'; own.style.boxShadow = 'none'; own.style.color = cfg.colorDateText || '#ff9f0a'; own.style.fontWeight = '800'; own.style.fontSize = cuePx(); own.style.lineHeight = '1.3'; own.style.textShadow = '0 0 3px #000, 0 0 2px #000'; own.style.padding = '0 2px'; }
         else { own.style.fontSize = '13.8px'; own.style.lineHeight = '20.7px'; own.style.background = pillFill(); own.style.boxShadow = 'inset 0 0 0 2.5px ' + (cfg.colorPillLine || '#ff9f0a'); own.style.color = cfg.colorPillText || '#fff'; own.style.fontWeight = '700'; own.style.textShadow = 'none'; own.style.padding = '0 8px'; }
       }
-      const r = pane.getBoundingClientRect();
+      const r = outerRect(pane);
       // v3.81.3: an ordinary page element (not the top layer, which floated over OnePacs's
       // dialogs; v3.81.2's spot inside the pane overlay wasn't shown on the real viewer).
       // z-index 900: above the panes, below OnePacs's menus (1000) and dialogs (1050).
@@ -12507,7 +12526,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     try { L.push(linkedDiag()); } catch (e) { L.push('linked diag err ' + e.message); }
     for (const [blk, pn] of shifted) L.push('  shifted ' + nm(blk) + ' pane#' + panes.indexOf(pn) + ' shift=' + blk.dataset.prvShift + ' inlineTranslate=' + blk.style.translate + ' inlineTransform=' + blk.style.transform + ' rect=' + R(blk.getBoundingClientRect()));
     panes.slice(0, 2).forEach((pane, i) => {
-      const r = pane.getBoundingClientRect(); const own = ownPills.get(pane);
+      const r = outerRect(pane); const own = ownPills.get(pane);
       const pr = own ? own.getBoundingClientRect() : { left: r.right - 120, top: r.top + 6, right: r.right - 8, bottom: r.top + 27 };
       L.push('PANE ' + i + ' ' + nm(pane) + ' rect=' + R(r) + ' pill=' + (own ? R(pr) : 'none'));
       try { const d0 = paneStudyDate(pane); const k = d0 ? paneKind(pane, d0) : 'no date'; L.push('  pill kind: ' + k + ' (decided by ' + (paneKindWhy.get(pane) || '?') + '), pane study ' + (paneIds(pane, i).study ? 'found' : 'MISSING') + ', current study ' + (priorMemo.curUid ? 'found' : 'MISSING') + ', current year ' + (priorMemo.curDate ? new Date(Date.parse(priorMemo.curDate)).getFullYear() : '?')); } catch (e) { L.push('  pill kind err ' + e.message); }
