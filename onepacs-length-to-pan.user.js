@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.22.1
+// @version      4.23.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.22.1';
+  const SCRIPT_VERSION = '4.23.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -215,6 +215,7 @@
     priorSeriesKeys: true,      // Page Up/Down = Previous/Next Series also for priors (viewer only)
     currentSeriesKeys: true,    // Page Up/Down on the CURRENT study also follows the series window order (Align views); off = OnePacs's own order
     wheelSeries: true,          // v3.69: mouse wheel = Page Up/Down on a pane whose series has ONE image (plain films)
+    seriesArrows: true,         // v4.23.0 (the radiologist's sketch): outline up/down arrows at the right side of every pane, one click = previous/next series
     wheelSeriesMod: 'shift',    // v3.69: hold this key + wheel to step series on ANY pane (stacks too): 'shift' | 'alt' | 'off'
     paneDatePill: true,         // orange pill on the study date in each viewer pane's overlay
     paneDateFallback: true,     // v4.3.0: only when the viewer shows no date line of its own, add a small one at the top right
@@ -1613,6 +1614,7 @@
       for (const el of panes) { cadHookPane(el); const r = cadImageRef(el); if (r && r.study) cadStudy(r.study); }
       cadChipRender();
       try { histTick(); } catch (e) {}   // v4.9.0: same job, placed right of the CAD chip (no new timer)
+      try { navTick(); } catch (e) {}    // v4.23.0: same job
     });
     try { PAGE.__panRevertCadCheck = () => { const t = cadCheck(); console.log(t); return t; }; } catch (e) {}
   }
@@ -2548,6 +2550,7 @@
       { k: 'priorSeriesKeys', label: 'Page Up/Down steps through a prior’s series', type: 'bool' },
       { k: 'currentSeriesKeys', label: 'Page Up/Down on the current study follows the series window order', type: 'bool', help: 'The same order as the series window (Align views or your drags), so paperwork comes last. Off: OnePacs\u2019s own order.' },
       { k: 'priorsFollow', label: 'Priors follow Page Up/Down on the current study', type: 'select', opts: [['link', 'Only while Link is on'], ['always', 'Always'], ['off', 'Off']] },
+      { k: 'seriesArrows', label: 'Up and down series arrows on every pane', type: 'bool', apply: () => { try { navTick(); } catch (e) {} }, help: 'Outline arrows inside the right edge. Up = previous series, down = next series, the same steps as Page Up / Page Down.' },
       { k: 'wheelSeries', label: 'Mouse wheel steps series on one-image series (plain films)', type: 'bool', help: 'Wheel down = Page Down (next series), wheel up = Page Up, on a pane whose series has only one image. Stacks keep scrolling slices.' },
       { k: 'wheelSeriesMod', label: 'Hold this key + wheel to step series on any pane (CT/MR too)', type: 'select', opts: [['shift', 'Shift'], ['alt', 'Alt'], ['off', 'Off']] },
       { h: 'Your OnePacs shortcuts' },
@@ -2748,6 +2751,7 @@
       { t: 'Two-button drags', d: 'Hold two mouse buttons on an image and drag.', ids: ['L:Wheel + right drag', 'L:Left + right drag', 'invertZoom'] },
       { t: 'Rotate', d: 'Turn an image freely with the mouse.', ids: ['freeRotate', 'rotateSnapDeg', 'rotateMagnet', 'rotateDblReset', 'L:Straighten every pane (0°)'] },
       { t: 'Cobb angle', d: 'Lines along the endplates of a spine film, and the angle between them. A display aid: nothing is saved to the study.', ids: ['cobbTool', 'cobbAfter', 'cobbLook', 'L:Remove every Cobb line'] },
+      { t: 'Series arrows', d: 'Change series with a click, without the keyboard or extra mouse buttons.', ids: ['seriesArrows'] },
       { t: 'Scrolling and annotations', d: 'Backwards scrolling and easier right-clicks on measurements.', ids: ['L:Flip scroll', 'annotationHaloPx'] },
     ] },
     { id: 'keys', icon: '⌨', name: 'Keyboard', desc: 'Keys this script adds, and your own OnePacs shortcuts. The two lists are kept in step.', sections: [
@@ -7252,7 +7256,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const modDown = mod === 'shift' ? e.shiftKey : mod === 'alt' ? e.altKey : false;
     if (!modDown && cfg.wheelSeries === false) return;
     if (isTyping(e.target)) return;
-    const pane = paneOf(e.target);
+    const pane = paneOf(e.target) || navPaneOf(e.target);   // v4.23.0: also with the pointer on a series arrow
     if (!pane) return;
     if (!modDown) {
       if (e.shiftKey || e.altKey) return;
@@ -10395,8 +10399,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // stay off anything already written there: the left/right side letter, corner text, the
   // Impression button.
   const HIST_TALL = { w: 34, h: 140, gap: 4 };   // v4.21.0: as large as the Impression pill (easier to hit)
-  function histTallSpot(pane, r) {
-    const x0 = r.left, x1 = r.left + HIST_TALL.gap + HIST_TALL.w + 2, busy = [];
+  function histTallSpot(pane, r) { return sideSpot(pane, r, r.left, r.left + HIST_TALL.gap + HIST_TALL.w + 2, [HIST_TALL.h, 105, 76]); }
+  // The free place nearest to mid-height in the strip x0..x1 of a pane, for the first height that fits.
+  function sideSpot(pane, r, x0, x1, heights) {
+    const busy = [];
     const add = (q) => { if (q.width > 0 && q.height > 0 && q.left < x1 && q.right > x0 && q.bottom > r.top && q.top < r.bottom) busy.push([q.top - 4, q.bottom + 4]); };
     let root = pane; for (let k = 0; k < 5 && root.parentElement && !root.querySelector('.imageViewerViewportOverlay'); k++) root = root.parentElement;
     for (const x of root.querySelectorAll('*')) {
@@ -10405,14 +10411,15 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     for (const x of document.querySelectorAll('[data-imp-btn]')) if (x.style.display !== 'none') add(x.getBoundingClientRect());
     const mid = r.top + r.height / 2;
-    for (const h of [HIST_TALL.h, 105, 76]) {
+    for (const h of heights) {
       const lo = r.top + 4, hi = r.bottom - 4 - h, want = mid - h / 2;
       const ok = [want, ...busy.map((b) => b[0] - h), ...busy.map((b) => b[1])]
         .filter((t) => t >= lo && t <= hi && !busy.some((b) => t < b[1] && t + h > b[0]))
         .sort((a, b) => Math.abs(a - want) - Math.abs(b - want));
       if (ok.length) return { top: ok[0], h };
     }
-    return { top: mid - 38, h: 76 };
+    const h = heights[heights.length - 1];
+    return { top: mid - h / 2, h };
   }
   function histPaneTick() {
     const on = histOn() && cfg.historyPaneBtn !== false;
@@ -10465,6 +10472,112 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     for (const [p, b] of HIST.btns) if (!keep.has(p)) { if (HIST.anchor === b) histClose(); b.remove(); HIST.btns.delete(p); }
     // A box opened from a pane closes when that pane shows another study now.
     if (HIST.el && HIST.from === 'pane' && HIST.anchor && (!HIST.anchor.isConnected || HIST.anchor.dataset.uid !== HIST.elUid)) histClose();
+  }
+  // ---------------------------------------------------------------------------
+  // Series arrows (v4.23.0, the radiologist's sketch): most people have no left-hand device and no
+  //   extra mouse buttons, and dragging a series over for every change is slow. Two see-through
+  //   outline arrows inside the right edge of every pane: up = previous series, down = next, the
+  //   same steps as Page Up/Down (swStep: series window order, priors follow by Link). They act on
+  //   their own pane and select it. Like the History button they are the script's own fixed
+  //   elements (OnePacs's DOM untouched) and stay off the side letters and corner text.
+  //   They never get in the way of the image under them: a drag that starts elsewhere passes
+  //   through, and the wheel scrolls the pane.
+  // ---------------------------------------------------------------------------
+  const SNV = { els: new Map(), css: false };   // pane number -> element (OHIF may swap a pane's element on a load)
+  const SNAV = { w: 48, inset: 28, h: 132 };    // inset: OnePacs's slice slider sits at the pane's right edge
+  function navPaneOf(t) {   // the pane an arrow belongs to, by where the arrow is now
+    const n = t && t.closest && t.closest('[data-series-nav]'); if (!n) return null;
+    const q = n.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2;
+    return swPanes().find((p) => { const r = outerRect(p); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }) || null;
+  }
+  function navCss() {
+    if (SNV.css) return; SNV.css = true;
+    const st = document.createElement('style');
+    st.textContent = '[data-series-nav]{position:fixed;z-index:2147483644;width:' + SNAV.w + 'px;padding:0;border:0;background:transparent;pointer-events:none;color:var(--nav)}' +
+      '[data-series-nav] button{all:unset;position:absolute;left:0;width:36px;height:calc(50% - 4px);cursor:pointer;pointer-events:auto;opacity:.85;transition:opacity .12s}' +
+      '[data-series-nav] button[data-dir="-1"]{top:0}[data-series-nav] button[data-dir="1"]{bottom:0}' +
+      '[data-series-nav] button:hover{opacity:1}[data-series-nav] svg{display:block;width:100%;height:100%;pointer-events:none;overflow:visible}' +
+      '[data-series-nav] path{fill:transparent;stroke:currentColor;stroke-width:2;stroke-linejoin:round;filter:drop-shadow(0 0 1.5px #000)}' +
+      '[data-series-nav] button:active path{fill:currentColor;fill-opacity:.45}' +
+      '[data-series-nav] span{position:absolute;right:0;top:0;height:100%;width:12px;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;white-space:nowrap;font:600 11px/12px system-ui,sans-serif;letter-spacing:.03em;opacity:.85;text-shadow:0 0 3px #000,0 0 3px #000}' +
+      'html[data-nav-thru] [data-series-nav] button{pointer-events:none}';
+    document.head.appendChild(st);
+    // A press that starts anywhere else (a W/L or Pan drag, a thumbnail on its way to a pane) passes
+    // through the arrows until the button is up. pointercancel is not the end: it also comes when a
+    // browser drag begins.
+    const thru = (on) => { const h = document.documentElement; if (on) h.setAttribute('data-nav-thru', '1'); else if (h.hasAttribute('data-nav-thru')) h.removeAttribute('data-nav-thru'); };
+    window.addEventListener('pointerdown', (e) => { if (!(e.target.closest && e.target.closest('[data-series-nav]'))) thru(true); }, true);
+    window.addEventListener('pointerup', (e) => { if (!e.buttons) thru(false); }, true);
+    window.addEventListener('pointermove', (e) => { if (!e.buttons) thru(false); }, { capture: true, passive: true });
+    for (const t of ['dragend', 'drop']) window.addEventListener(t, () => thru(false), true);
+  }
+  function navStep(el, dir) {
+    const pane = navPaneOf(el), i = pane ? swPanes().indexOf(pane) : -1;
+    if (i < 0 || !cfg.enabled) return;
+    if (swActiveIndex(swPanes()) !== i) swSelectPane(i);
+    console.log('[Pan-revert] series arrow ' + (dir > 0 ? 'down' : 'up') + ' on pane ' + (i + 1));
+    if (swBusy) return;                      // the last step is still loading (same as the keys)
+    try { cmpPick(i); } catch (e) {}         // a prior stepped by hand counts as used, as with Page Up/Down
+    swStep(dir, i);
+  }
+  function navWheel(e) {   // the pane under the arrow scrolls as if the arrow were not there
+    const pane = navPaneOf(e.target); if (!pane || e.ctrlKey) return;
+    e.preventDefault(); e.stopPropagation();
+    const f = isFlipped(pane) ? -1 : 1, i0 = stackIndex(pane);
+    const ev = new WheelEvent('wheel', { bubbles: true, cancelable: true, composed: true, clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY, deltaX: e.deltaX, deltaY: e.deltaY * f, deltaMode: e.deltaMode, shiftKey: e.shiftKey, altKey: e.altKey });
+    for (const [k, v] of [['wheelDelta', e.wheelDelta * f], ['wheelDeltaY', e.wheelDeltaY * f]]) { try { Object.defineProperty(ev, k, { value: v }); } catch (er) {} }
+    (pane.querySelector('canvas') || pane).dispatchEvent(ev);
+    const ct = PAGE.cornerstoneTools;
+    if (e.deltaY && i0 != null && stackIndex(pane) === i0 && ct && typeof ct.scroll === 'function') { try { ct.scroll(pane, e.deltaY * f > 0 ? 1 : -1); } catch (er) {} }
+    try { CMPU.actAt = Date.now(); cmpUsePane(swPanes().indexOf(pane)); } catch (er) {}
+  }
+  function navFor(i) {
+    let n = SNV.els.get(i);
+    if (n) return n;
+    navCss();
+    n = document.createElement('div'); n.setAttribute('data-pan-revert-ui', '1'); n.setAttribute('data-series-nav', '1');
+    n.style.cssText = UI_BASE;
+    for (const dir of [-1, 1]) {
+      const b = document.createElement('button'); b.type = 'button'; b.tabIndex = -1; b.dataset.dir = String(dir);
+      b.setAttribute('aria-label', dir < 0 ? 'Previous series' : 'Next series');
+      b.innerHTML = '<svg viewBox="0 0 36 62" preserveAspectRatio="xMidYMid meet"><path d="M18 2 L34 22 H25 V60 H11 V22 H2 Z"' + (dir > 0 ? ' transform="rotate(180 18 31)"' : '') + '/></svg>';
+      b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });   // the keyboard stays with the viewer
+      b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
+      for (const t of ['pointerdown', 'dblclick']) b.addEventListener(t, (e) => e.stopPropagation());
+      b.addEventListener('wheel', navWheel, { passive: false });
+      b.addEventListener('click', (e) => { e.stopPropagation(); navStep(n, dir); });
+      n.appendChild(b);
+    }
+    const t = document.createElement('span'); t.textContent = 'Series Nav'; n.appendChild(t);
+    SNV.els.set(i, n);
+    return n;
+  }
+  function navTick() {
+    const keep = new Set();
+    if (cfg.enabled && cfg.seriesArrows !== false) {
+      const cur = histCurUid();
+      swPanes().forEach((pane, i) => {
+        if (!pane.isConnected || !paneOf(pane)) return;   // empty slot
+        const r = outerRect(pane);
+        if (r.width < 200 || r.height < 160) return;
+        let uid = ''; try { uid = String(paneIds(pane, i).study || ''); } catch (e) {}
+        if (!uid) return;
+        const n = navFor(i); keep.add(i);
+        const isCur = uid === cur || !!(swCurMemo.uids && swCurMemo.uids.has(uid));
+        n.style.setProperty('--nav', isCur ? cfg.paneColorCur || '#0a84ff' : cfg.paneColorPrior || '#bf5af2');
+        // While the pointer is on an arrow it stays put, so repeated clicks land (the next series may
+        // have a side letter in another place), unless the pane itself moved.
+        const box = [r.left, r.top, r.right, r.bottom].map(Math.round).join();
+        if (!(n.dataset.box === box && n.isConnected && n.querySelector('button:hover'))) {
+          const x1 = r.right - SNAV.inset, sp = sideSpot(pane, r, x1 - SNAV.w - 2, x1 + 2, [SNAV.h, 104, 80]);
+          n.dataset.box = box;
+          n.style.height = sp.h + 'px'; n.style.left = Math.round(x1 - SNAV.w) + 'px'; n.style.top = Math.round(sp.top) + 'px';
+          n.style.right = 'auto'; n.style.bottom = 'auto';
+        }
+        mountUi(n);
+      });
+    }
+    for (const [i, n] of SNV.els) if (!keep.has(i)) { n.remove(); SNV.els.delete(i); }
   }
   function histTick() {
     try { histHideBlue(); } catch (e) {}
