@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.19.2
+// @version      4.19.3
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.19.2';
+  const SCRIPT_VERSION = '4.19.3';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -240,7 +240,8 @@
     swOpenedLinked: false,      // v3.49.0: (was swLinkedAuto, on in v3.46-3.48) guess links from the studies OHIF opened together. OFF: it marked every same-time study as linked. The reporting window's studyLinkStatus is the source now.
     ageHighlight: true,         // v3.46: patient age in OnePacs's own overlay text: bold, red, a bit larger
     colorAge: '#ff453a',
-    cueFontPx: 16,              // v3.53: one fixed text size for the red age and the orange pane date
+    cueFontPx: 16,              // v3.53: fixed text size of the orange pane date
+    ageFontPx: 18,              // fixed text size of the red age, a size above the date
     dateStyle: 'text',          // v3.51.0: pane + pop-out card dates: 'text' (bold orange text, like the red age) or 'pill' (orange pill, as before)
     colorDateText: '#ff9f0a',   // v3.51.0: color of those dates as text
     reportLinked: true,         // v3.48.0: exams linked together in the REPORTING window (one report) count as current: blue. Read only there.        // v3.46: its color
@@ -323,7 +324,7 @@
   // e.g. the ring went back to the default list once more), and a backup made by an older
   // version gets the moves that are newer than it when it is imported. A NEW one-time flag goes
   // in this list, with the version that made the move.
-  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87', sameModOff421: '4.2.1', histPane410: '4.10.0' };
+  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87', sameModOff421: '4.2.1', histPane410: '4.10.0', ageSize4193: '4.19.3' };
   const MIGRATION_FLAGS = Object.keys(MIGRATIONS);
   const verLt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; } return false; };
   function migrateCfg() {
@@ -364,6 +365,8 @@
   if (!cfg.cobbRing387) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Cobb') && !(Array.isArray(cfg.radialMore) && cfg.radialMore.includes('Cobb'))) { const i = rt.indexOf('Angle'); rt.splice(i >= 0 ? i + 1 : rt.length, 0, 'Cobb'); } cfg.radialTools = rt; cfg.cobbRing387 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   // v4.2.1: the pink same-modality cue is off by default now. A saved 'fill' was the old default, so it turns off once; a look picked in ⚙ later stays.
   // v4.10.0 (owner): the History button sits on each pane now; the toolbar chip is off unless switched back on.
+  // The red age got its own size, 2 px above the date's. A shared size picked in ⚙ before moves along once.
+  if (!cfg.ageSize4193) { if (cfg.cueFontPx && cfg.cueFontPx !== DEFAULTS.cueFontPx) cfg.ageFontPx = +cfg.cueFontPx + 2; cfg.ageSize4193 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   if (!cfg.histPane410) { cfg.historyChip = false; cfg.histPane410 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   if (!cfg.sameModOff421) { if (cfg.swSameMod === 'fill') cfg.swSameMod = 'off'; cfg.sameModOff421 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   }
@@ -2587,8 +2590,9 @@
       { k: 'paneFrameRadius', label: 'Frame corner rounding', type: 'num', min: 0, max: 12, step: 1, unit: 'px', apply: refreshPanes, help: 'Only the outside of the frame is rounded. The image corners stay square and are never cut off.' },
       { h: 'Patient age' },
       { k: 'ageHighlight', label: 'Patient age in bold red, a little larger', type: 'bool', apply: refreshPanes, help: 'Restyles OnePacs\u2019s own overlay text (top-left). Nothing new is drawn.' },
-      { k: 'cueFontPx', label: 'Text size of the age and the pane date', type: 'num', min: 10, max: 24, step: 1, unit: 'px', apply: refreshPanes, help: 'One size for both, bold.' },
+      { k: 'ageFontPx', label: 'Text size of the age', type: 'num', min: 10, max: 28, step: 1, unit: 'px', apply: refreshPanes },
       { h: 'Study date' },
+      { k: 'cueFontPx', label: 'Text size of the pane date', type: 'num', min: 10, max: 24, step: 1, unit: 'px', apply: refreshPanes },
       { k: 'dateStyle', label: 'Study dates (panes and pop-out cards)', type: 'select', opts: [['text', 'Bold orange text'], ['pill', 'Orange pill']], apply: () => { recolor(); }, help: 'Earlier-year priors keep the blue year either way. The pop-out study list has its own setting (Series window page).' },
       { k: 'paneDatePill', label: 'Orange pill on each pane’s study date', type: 'bool', apply: refreshPanes, help: 'Colors the viewer\u2019s own date and time line. An earlier-year prior shows its year in blue.' },
       { k: 'paneDateFallback', label: 'Add a date when the viewer shows none', type: 'bool', apply: refreshPanes, help: 'Only for panes whose overlay has no date line: a small date at the top right. Off = never add one.' },
@@ -2754,7 +2758,7 @@
       { t: 'Mammograms: CAD marks', d: 'Show or hide the marks from the study’s CAD report (key K, toolbar chip, ring).', ids: ['cadOnOpen', 'cadChip', 'cadRing', 'cadTomoNear', 'cadMatchView', 'cadModalities', 'cadKey', 'L:Copy the CAD check (mammograms)'] },
       { t: 'Mammograms: tomo loading and memory', d: 'Make tomosynthesis load faster and use less memory. Off until you switch them on.', ids: ['tomoNearOnly', 'tomoNearSlices', 'tomoAhead', 'tomoFreeHidden', 'tomoCacheMB', 'L:Copy the tomo memory check', 'L:Free images and measure (10 s test)'] },
       { t: 'Current vs prior frames', d: 'A colored frame round each image. It never covers the image.', ids: ['paneBorders', 'paneFramePx', 'paneFrameFade', 'paneFrameRadius'] },
-      { t: 'Text on the image', d: 'Patient age and study date in each pane.', ids: ['ageHighlight', 'cueFontPx', 'dateStyle', 'paneDatePill', 'paneDateFallback'] },
+      { t: 'Text on the image', d: 'Patient age and study date in each pane.', ids: ['ageHighlight', 'ageFontPx', 'cueFontPx', 'dateStyle', 'paneDatePill', 'paneDateFallback'] },
     ] },
     { id: 'colors', icon: '●', name: 'Colors', desc: 'Every color the script uses. Changes show at once.', fromGroup: 'colors' },
     { id: 'sw', icon: '⧉', name: 'Series window', desc: 'The pop-out window that lists the studies and their series.', sections: [
@@ -5676,7 +5680,7 @@
     // today's chest CT) count as current: blue in the panes and the map, LINKED in the list.
     let lk = new Set(); try { lk = swLinkedSet(studies, cur); } catch (e) {}
     for (const s of studies) s.linked = !s.current && lk.has(s.key);
-    for (const s of studies) { const t = Date.parse(s.dateText); s.recent = !s.current && !s.linked && isRecentPrior(t, curT); }
+    for (const s of studies) { const t = Date.parse(s.dateText); s.recent = !s.current && isRecentPrior(t, curT); }   // linked studies too: without it their year was colored like an earlier year's
     for (const s of studies) {
       s.showTime = perDay.get(s.dateText) > 1;
       if (s.showTime && !s.timeText) s.timeText = swOhifTime(s);
@@ -11839,8 +11843,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   const dateIsText = () => (cfg.dateStyle || 'text') !== 'pill';   // v3.51.0
   // v3.51.1: dates use exactly the red age's size and weight (the radiologist liked that size).
   // Measured from the age on screen; 1.15em until an age has been found.
-  // v3.53: age and date share ONE fixed size (cfg.cueFontPx), never measured (the age can be missing or wrong).
+  // v3.53: fixed sizes, never measured (the age can be missing or wrong). The age has its own size (cfg.ageFontPx).
   const cuePx = () => Math.max(10, Math.min(24, Math.round(+cfg.cueFontPx || 16))) + 'px';
+  const agePx = () => Math.max(10, Math.min(28, Math.round(+cfg.ageFontPx || 18))) + 'px';
   const dateTextCss = () => 'background:none!important;box-shadow:none!important;color:' + (cfg.colorDateText || '#ff9f0a') + '!important;font-weight:800!important;font-size:' + cuePx() + '!important;padding:0!important;border-radius:0!important;';
   const pillCss = () => dateIsText() ? dateTextCss() : 'background:' + pillFill() + '!important;box-shadow:inset 0 0 0 2.5px ' + (cfg.colorPillLine || '#ff9f0a') + '!important;color:' + (cfg.colorPillText || '#fff') + '!important;' + PILL_REST;
   const PILL_REST = 'font-weight:700!important;border-radius:5px!important;padding:0 6px!important;display:inline-block!important;text-shadow:none!important;';
@@ -12245,7 +12250,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   const ageMarks = new Set();
   function ageCss() {
     let st = document.getElementById('prv-age-css');
-    const css = '.prv-age{color:' + (cfg.colorAge || '#ff453a') + '!important;font-weight:800!important;font-size:' + cuePx() + '!important}';
+    const css = '.prv-age{color:' + (cfg.colorAge || '#ff453a') + '!important;font-weight:800!important;font-size:' + agePx() + '!important}';
     if (!st) { st = document.createElement('style'); st.id = 'prv-age-css'; (document.head || document.documentElement).appendChild(st); }
     if (st.textContent !== css) st.textContent = css;
   }
