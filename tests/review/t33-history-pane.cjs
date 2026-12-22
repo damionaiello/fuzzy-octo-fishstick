@@ -42,7 +42,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
 
   console.log('T33a one button per pane, top left, where the blue line was');
   const info = await vp.evaluate(() => {
-    const panes = [...document.querySelectorAll('.imageViewerViewport')].map((p) => p.getBoundingClientRect());
+    const panes = [...document.querySelectorAll('.imageViewerViewport')].map((p) => Element.prototype.getBoundingClientRect.call(p));
     const bs = [...document.querySelectorAll('[data-hist-btn]')].filter((b) => b.style.display !== 'none').map((b) => { const r = b.getBoundingClientRect(); return { l: r.left, t: r.top, b: r.bottom, uid: b.dataset.uid, st: b.dataset.st, x: r.left + 20, y: r.top + r.height / 2 }; });
     const blue = [...document.querySelectorAll('.topleft div')].find((d) => /\(Hx\)/.test(d.textContent)).getBoundingClientRect();
     const mrn = [...document.querySelectorAll('.topleft div')].find((d) => /MRN/.test(d.textContent)).getBoundingClientRect();

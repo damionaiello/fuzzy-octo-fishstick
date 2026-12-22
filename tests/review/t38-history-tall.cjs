@@ -47,7 +47,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   console.log('T38a tall outline at the left edge of every pane');
   const read = () => vp.evaluate(() => {
     const q = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
-    return { panes: [...document.querySelectorAll('.imageViewerViewport')].map(q), side: q(document.getElementById('side')),
+    return { panes: [...document.querySelectorAll('.imageViewerViewport')].map((p) => q({ getBoundingClientRect: () => Element.prototype.getBoundingClientRect.call(p) })), side: q(document.getElementById('side')),
       bs: [...document.querySelectorAll('[data-hist-btn]')].map((b) => { const c = getComputedStyle(b); return { ...q(b), uid: b.dataset.uid, st: b.dataset.st, title: b.title, bg: c.backgroundColor, bd: c.borderTopColor, bw: c.borderTopWidth, wm: c.writingMode, rad: c.borderTopLeftRadius, text: b.textContent }; }) };
   });
   const i1 = await read();
