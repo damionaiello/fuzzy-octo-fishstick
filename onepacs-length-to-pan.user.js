@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.22.0
+// @version      4.22.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.22.0';
+  const SCRIPT_VERSION = '4.22.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -6317,6 +6317,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       // Still showing "not found" (the list wasn't ready, or OnePacs swapped it out): look again.
       const d = swDoc();
       if (!swRoot || !swRoot.isConnected || (d && d.querySelector('#list .empty'))) { swRoot = null; swWatch(); swRender(); }
+      else swResort();
       swThumbs();
     }
     swMapRender();
@@ -6359,9 +6360,32 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   function swRender() {
     try { swRenderInner(); } catch (e) { log('series window render failed: ' + e.message); }
   }
+  // v4.22.1 (the radiologist's MR brain, Dec 22): the cards were sorted by series NAME before the images'
+  // tags had loaded (ADC maps after the coronals), and nothing sorted them again. Page Up/Down sorted
+  // afresh, by then with the tags (ADC maps with the axials), so it jumped around the window.
+  // Now the order on screen is remembered and is the order the keys follow, and the window
+  // sorts itself again when the tags change the order.
+  const swShown = new Map();   // study key -> series keys, as the window shows them now
+  function swStepList(s) {
+    const keys = swDoc() ? swShown.get(s.key) : null;
+    if (keys && keys.length === s.series.length) {
+      const by = new Map(s.series.map((x) => [x.key, x]));
+      const list = keys.map((k) => by.get(k));
+      if (list.every(Boolean)) return list;
+    }
+    return swOrdered(s);
+  }
+  function swResort() {
+    if (!swShown.size) return;
+    for (const s of swStudies() || []) {
+      const keys = swShown.get(s.key);
+      if (keys && keys.length === s.series.length && swOrdered(s).some((x, i) => x.key !== keys[i])) { swFlip(() => swRender()); return; }
+    }
+  }
   function swRenderInner() {
     const doc = swDoc();
     if (!doc || !doc.getElementById('list')) return;
+    swShown.clear();
     const studies = swStudies();
     const list = doc.getElementById('list'), strips = doc.getElementById('strips');
     if (!studies || !studies.length) {
@@ -6469,7 +6493,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         } else if (!row.querySelector('.wait')) row.innerHTML = '<div class="wait"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>';
         return;
       }
-      reconcile(row, swOrdered(s), (x) => x.key, (x) => {
+      const shownList = swOrdered(s);
+      swShown.set(s.key, shownList.map((x) => x.key));   // v4.22.1: Page Up/Down steps in exactly this order
+      reconcile(row, shownList, (x) => x.key, (x) => {
         const t = el(doc, 'div', 'th', '<div class="im"></div><div class="l"></div>');
         t.addEventListener('pointerdown', (e) => swThumbDown(e, t));
         return t;
@@ -6900,7 +6926,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const studies = swStudies();
     if (!studies) { stepWhy = 'study list not found'; return null; }
     for (const s of studies) {
-      const list = swOrdered(s);
+      const list = swStepList(s);
       const i = list.findIndex((x) => entryIds(x).some((v) => ids.series.includes(v)));
       if (i < 0) continue;
       if (s.current) {
@@ -7059,7 +7085,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (run !== followRun || !moved) { if (!moved) console.log('[Pan-revert] priors follow: current pane did not change'); return; }
     const studies = swStudies();
     if (!studies) { console.log('[Pan-revert] priors follow: study list not found'); return; }
-    const findSeries = (ids) => { for (const s of studies) { const list = swOrdered(s); const i = list.findIndex((x) => entryIds(x).some((v) => ids.includes(v))); if (i >= 0) return { s, list, i }; } return null; };
+    const findSeries = (ids) => { for (const s of studies) { const list = swStepList(s); const i = list.findIndex((x) => entryIds(x).some((v) => ids.includes(v))); if (i >= 0) return { s, list, i }; } return null; };
     const panes = swPanes();
     const cur = findSeries(paneIds(panes[curIdx], curIdx).series);
     if (!cur || !cur.s.current) { console.log('[Pan-revert] priors follow: pane ' + (curIdx + 1) + ' is not on the current study now (' + (cur ? 'found in a prior' : 'not found') + ')'); return; }
@@ -7355,7 +7381,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       t.src = 'displaySet' + (set.images ? '' : ' (no images)');
       t.mod = String(set.modality || '');
       let inst = null;
-      try { inst = set.images && (set.images[0] || (typeof set.images.getImage === 'function' && set.images.getImage(0))); } catch (e) {}
+      // v4.22.1: the MIDDLE image, not the first. The first image of a CT reformat can be a reference
+      // picture in another plane (a sagittal with the coronal cut lines), which made COR sort as SAG and SAG as COR.
+      try { const im = set.images; inst = im && (im[Math.floor((im.length || 0) / 2)] || im[0] || (typeof im.getImage === 'function' && im.getImage(0))); } catch (e) {}
       // OHIF v1 keeps instance metadata under camelCase names (imageOrientationPatient…);
       // other builds use the tag or the DICOM keyword. Try all three.
       const NAMES = { x00080008: ['ImageType', 'imageType'], x00200037: ['ImageOrientationPatient', 'imageOrientationPatient'],
@@ -8096,7 +8124,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const s = FV.st, S = s.study && fvStudyOf(s.study.key);
     if (!S || Date.now() - (s.stepAt || 0) < 200) return;
     s.stepAt = Date.now();
-    const list = swOrdered(S).filter((x) => { try { return fvImageIds(swDisplaySetOf(x)).length; } catch (e) { return false; } });
+    const list = swStepList(S).filter((x) => { try { return fvImageIds(swDisplaySetOf(x)).length; } catch (e) { return false; } });
     const i = list.findIndex((x) => x.key === s.seriesKey), nx = i < 0 ? null : list[i + dir];
     if (nx) fvOpen(nx, S.key);
   }
