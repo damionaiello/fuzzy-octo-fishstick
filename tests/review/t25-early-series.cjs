@@ -23,6 +23,8 @@ const prelude = (opt) => `
   window.__hdrClicks = {}; window.__csLoads = 0; window.__cache = new Map(); window.__rer = [];
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const sb = document.createElement('div'); sb.className = 'studyBrowser'; sb.style.cssText = 'position:absolute;left:0;top:40px;width:200px;bottom:0;overflow:auto';
+  // OnePacs rebuilds its side list: a new element takes the old one's place.
+  window.__rebuild = () => { const old = window.__sb || sb, nu = old.cloneNode(false); for (const s of list) nu.appendChild(drawItem(s)); old.replaceWith(nu); window.__sb = nu; };
   const drawItem = (s) => {
     const it = document.createElement('div'); it.className = 'studyBrowserItem';
     const h = document.createElement('div'); h.className = 'studyItemHeader';
@@ -36,8 +38,8 @@ const prelude = (opt) => `
       const u = s.studyInstanceUid; window.__hdrClicks[u] = (window.__hdrClicks[u] || 0) + 1;
       if (open.has(u)) { open.delete(u); setTimeout(fill, OPT.react || 0); return; }
       open.add(u);
-      s.displaySets.forEach((d) => { const id = d.images[Math.floor((d.images.length - 1) / 2)].imageId; window.__cache.set(id, { promise: new Promise((r) => setTimeout(() => r({ columns: 64, rows: 64 }), OPT.pix || 600)) }); });
-      setTimeout(fill, OPT.thumbs || 2500);
+      s.displaySets.forEach((d) => { const id = d.images[Math.floor((d.images.length - 1) / 2)].imageId; if (!OPT.never) window.__cache.set(id, { promise: new Promise((r) => setTimeout(() => r({ columns: 64, rows: 64 }), OPT.pix || 600)) }); });
+      if (!OPT.never) setTimeout(fill, OPT.thumbs || 2500);
       if (OPT.react) return;   // OnePacs changes nothing until its thumbnails are drawn
       it.classList.add('sel');
     });
@@ -53,7 +55,7 @@ const prelude = (opt) => `
   }
   window.OHIF = { viewerbase: { layoutManager: { viewportData: [], rerenderViewportWithNewDisplaySet: (i, ds) => window.__rer.push([i, ds.seriesInstanceUid]) } },
     viewer: { data: { studyInstanceUids: OPENED.slice() }, Studies: { all: () => list.slice() } } };
-  window.cornerstone = { imageCache: { getImageLoadObject: (id) => window.__cache.get(id) || null }, loadAndCacheImage: () => { window.__csLoads++; return Promise.resolve({ columns: 64, rows: 64 }); },
+  window.cornerstone = { imageCache: { getImageLoadObject: (id) => window.__cache.get(id) || null }, loadAndCacheImage: (id) => { window.__csLoads++; (window.__csIds = window.__csIds || []).push(id); if (OPT.fail) return Promise.reject(new Error('404')); return Promise.resolve({ columns: 64, rows: 64 }); },
     renderToCanvas: (c) => { const x = c.getContext('2d'); x.fillStyle = '#0f0'; x.fillRect(0, 0, c.width, c.height); }, getEnabledElements: () => [], metaData: { get: () => null } };
 })();`;
 
@@ -141,6 +143,51 @@ const prelude = (opt) => `
     await sleep(2800);
     const b = await strip(pop, key);
     R.check('T25.16 switch off: OnePacs\u2019s thumbnails still show', b && b.n === 6 && b.early === 0, JSON.stringify(b));
+    await ctx.close();
+  }
+  // 5. (v4.22.2) OnePacs rebuilt its list after the window opened: the first picked prior still gets
+  // its pictures, with no other prior opened. (v4.22.1 left it gray: its watcher sat on the old list.)
+  {
+    const { ctx, vp, pop } = await fresh({ how: 'date', thumbs: 1500, pix: 60000 });
+    await vp.evaluate(() => { window.__rebuild(); window.__T.swStudiesMemo.t = 0; window.__T.swRender(); });   // any redraw moves on to the new list
+    const key = await keyOf(pop, 0);
+    await pick(pop, key);
+    await sleep(3000);
+    const a = await strip(pop, key);
+    // The same, but the row was read before the rebuild (its elements are gone by the time of the click).
+    const key2 = await keyOf(pop, 1);
+    await pop.evaluate((k) => { window.opener.__rebuild(); document.querySelector('#list .study[data-key="' + CSS.escape(k) + '"]').click(); }, key2);
+    await sleep(3000);
+    const a2 = await strip(pop, key2), c2 = await vp.evaluate((u) => window.__hdrClicks[u], uidOfKey(1));
+    R.check('T25.23 list rebuilt just before the pick: the new row is clicked, once', c2 === 1 && a2 && a2.n === 6 && a2.early === 0, JSON.stringify([c2, a2]));
+    R.check('T25.17 list rebuilt: thumbnails show without opening another prior', a && a.n === 6 && a.early === 0, JSON.stringify(a));
+    const st = await vp.evaluate(() => ({ same: window.__T.swObsRoot === window.__sb, loads: window.__csLoads, perf: window.__T.perfReport() }));
+    R.check('T25.18 the watcher sits on the new list, nothing extra downloaded', st.same && st.loads === 0 && /list watcher moved [1-9]/.test(st.perf), JSON.stringify([st.same, st.loads]));
+    await ctx.close();
+  }
+  // 6. OnePacs never draws them, and the viewer window is covered (its own timers stop).
+  {
+    const { ctx, vp, pop } = await fresh({ how: 'date', never: true });
+    await vp.evaluate(() => Object.defineProperty(document, 'hidden', { get: () => true }));
+    const key = await keyOf(pop, 0);
+    await pick(pop, key);
+    await sleep(2200);
+    const n0 = await vp.evaluate(() => window.__csLoads);
+    await sleep(3800);
+    const a = await strip(pop, key), ids = await vp.evaluate(() => window.__csIds || []);
+    R.check('T25.19 OnePacs draws nothing: pictures come anyway, after 3 s', n0 === 0 && a && a.n === 6 && a.early === 0, JSON.stringify([n0, a]));
+    R.check('T25.20 ...one image per series, of the picked prior only', ids.length === 6 && new Set(ids).size === 6 && ids.every((x) => x.includes(uidOfKey(0) + '.')), JSON.stringify(ids));
+    await ctx.close();
+  }
+  // 7. The picture can't be loaded: the glow stops, the names stay, no endless retries.
+  {
+    const { ctx, vp, pop } = await fresh({ how: 'date', never: true, fail: true });
+    const key = await keyOf(pop, 0);
+    await pick(pop, key);
+    await sleep(8500);
+    const a = await strip(pop, key), n = await vp.evaluate(() => window.__csLoads);
+    R.check('T25.21 failed pictures: no glow, asked once each', a && a.n === 6 && a.early === 0 && n === 6, JSON.stringify([n, a]));
+    R.check('T25.22 no page errors', !(await vp.evaluate(() => window.__errors.length)));
     await ctx.close();
   }
   await browser.close();
