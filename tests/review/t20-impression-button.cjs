@@ -36,6 +36,8 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     const b = await vp.$('[data-imp-btn]'); await b.hover(); await sleep(900);
     const g = await vp.evaluate(() => { const x = document.querySelector('[data-imp-box]'), b = document.querySelector('[data-imp-btn]'); if (!x) return null; const r = x.getBoundingClientRect(), a = b.getBoundingClientRect(); return { dx: Math.round(r.left - a.left), gap: Math.round(a.top - r.bottom) }; });
     R.check('T20b the box opened on hover', !!g, g);
+    const fs1 = await vp.evaluate(() => { const b = document.querySelector('[data-imp-box] [data-imp-body]'); return b ? getComputedStyle(b).fontSize : null; });
+    R.check('T20b the text is 17 px, as in the History box', fs1 === '17px', fs1);
     R.check('T20b the box sits just above the button, left edges aligned', g && Math.abs(g.dx) <= 2 && g.gap >= 0 && g.gap <= 12, g);
     await vp.mouse.move(5, 5); await sleep(900);
     R.check('T20b the box goes away after the pointer leaves', !(await vp.$('[data-imp-box]')));

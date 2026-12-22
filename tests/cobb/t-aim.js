@@ -1,4 +1,4 @@
-// v4.20.1: with the pane frame on, the point OnePacs gets for a mouse position is the point under the
+// v4.21.1: with the pane frame on, the point OnePacs gets for a mouse position is the point under the
 // cursor. cornerstone measures from the pane's getBoundingClientRect(), which included the frame, so
 // measurements landed a frame width right and down of the cursor, and "Delete" was offered only there.
 // A stand-in for the viewer's Length tool uses cornerstone's own pageToPixel for drawing and hit tests.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.20.1
+// @version      4.21.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.20.1';
+  const SCRIPT_VERSION = '4.21.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -263,6 +263,7 @@
     historyBtnShape: 'tall',    // v4.16.0 (the radiologist): 'tall' = see-through outline with the word sideways, left edge of the pane at mid-height (a short sideways mouse move) | 'pill' = small button at the top left
     historyList: true,          // v4.9.0: hovering the CURRENT study's modality box in the series window shows the same box
     historyHideBlue: true,      // v4.9.0 (owner): hide OnePacs's small blue history line at the top left (the History box replaces it)
+    popFont: 17,                // v4.21.0 (the radiologist): text size in the History and Impression pop-ups (px; was 15 and 14)
     historyW: 480,              // v4.9.0: history box width (px)
     impressionButton: true,     // v3.57.0: small "Impression" button above OnePacs's bottom-right text on each prior pane; hover = show, click = keep open
     // v3.24: every color-coded element (⚙ > Colors). Defaults = the colors used so far.
@@ -2688,6 +2689,7 @@
       { k: 'historyBtnShape', label: 'History button shape', type: 'select', opts: [['tall', 'Tall outline, left edge, mid-height'], ['pill', 'Small button, top left']], apply: () => { try { histTick(); } catch (e) {} }, help: 'Tall: a see-through outline with the word sideways. It moves up or down to stay off the image\u2019s own markers and text.' },
       { k: 'historyHideBlue', label: 'Hide OnePacs\u2019s small blue history text at the top left (the box replaces it)', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Only hidden, never changed. Comes back when this or the History chip is off.' },
       { k: 'historyList', label: 'History when hovering the current study\u2019s modality box in the series window', type: 'bool', apply: () => { try { histListMark(); } catch (e) {} }, help: 'The box gets a blue outline only when there is a history to read.' },
+      { k: 'popFont', label: 'Text size in the History and Impression pop-ups', type: 'num', min: 13, max: 24, step: 1, unit: 'px', when: 'next time a pop-up opens' },
       { k: 'historyW', label: 'History box width (at most)', type: 'num', min: 300, max: 800, step: 10, unit: 'px' },
       { label: 'Copy the history check', type: 'action', run: () => { const t = histCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { k: 'allPriors', label: 'List every Study History prior in the pop-out (loaded when clicked)', type: 'bool', when: 'on the next case', help: 'OnePacs opens the viewer with only the priors it rates related (about 10 with the same exam name). With this on, the pop-out also lists the rest of the reporting window’s Study History. A prior is asked from OnePacs only when you click it, through OnePacs’s own viewer call. Only studies of the same patient are added. Needs this case’s report open.' },
@@ -2774,8 +2776,8 @@
       { t: 'Pane map and sizes', ids: ['swPaneDrag', 'swShowSelected', 'swMapH', 'swAsideW'] },
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
-      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
-      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'historyW', 'L:Copy the history check'] },
+      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionPrefetch', 'impressionSr', 'popFont', 'impressionW', 'impressionKey'] },
+      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'popFont', 'historyW', 'L:Copy the history check'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
       { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportCompareUsed', 'reportLinked', 'reportLink'] },
     ] },
@@ -6399,7 +6401,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     reconcile(list, shown, (s) => s.key, (s) => {
       const n = el(doc, 'div', 'study', '<div class="check"></div><div class="mod"></div><div class="meta"><div class="n"></div><div class="d"></div></div><span class="lkb" title="Reading this study too? Link it with the current one">🔗</span>');
       n.addEventListener('click', () => swToggleStudy(n.dataset.key));
-      { const m = n.querySelector('.mod'); m.addEventListener('mouseenter', () => { swImpEnter(n); swHistEnter(n); }); m.addEventListener('mouseleave', () => { swImpLeave(); swHistLeave(); }); }   // v3.95.0, v4.9.0 history on the current study
+      { const m = n.querySelector('.mod'); m.addEventListener('mouseenter', () => { swImpEnter(n); swHistEnter(n); }); m.addEventListener('mouseleave', () => { swImpLeave(); swHistLeave(); });
+        // v4.21.0: a click (ticking the study) closes the hover box, so it can't sit over that study's thumbnails with its Add Prior button under the next click. Hovering again brings it back.
+        m.addEventListener('click', () => { swImpHide(); swHistHide(); }); }   // v3.95.0, v4.9.0 history on the current study
       n.querySelector('.lkb').addEventListener('click', (e) => { e.stopPropagation(); if (cfg.reportLink === false) swToggleLinked(n.dataset.key); else swLinkOpen(n); });
       return n;
     }, (n, s) => {
@@ -10014,6 +10018,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   // The study date in an impression box's top bar: colored like the other dates, and never cut off
   // (a long study name is shortened instead).
+  // v4.21.0: one text size for both pop-ups; the smaller lines (title bar, signature) follow it.
+  const popFs = () => Math.max(13, Math.min(24, Math.round(+cfg.popFont) || 17));
+  const popFont = () => popFs() + 'px/' + Math.round(popFs() * 1.35) + 'px system-ui,sans-serif';
+  const popSmall = () => (popFs() - 3.5) + 'px';
   function impHeadDate(doc, text, color) {
     const d = doc.createElement('span'); d.setAttribute('data-imp-date', '1');
     d.style.cssText = 'flex:none;font-weight:700;font-variant-numeric:tabular-nums;color:' + color + ';';
@@ -10037,10 +10045,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       pos = 'left:' + Math.max(4, Math.min(left, innerWidth - W - 4)) + 'px;' + (top != null ? 'top:' + Math.max(4, Math.min(top, innerHeight - 60)) + 'px;' : 'bottom:' + Math.max(4, innerHeight - r.bottom + 22) + 'px;');
     }
     box.style.cssText = UI_BASE + 'position:fixed;z-index:2147483646;width:' + W + 'px;max-height:' + Math.round(innerHeight * 0.6) + 'px;display:flex;flex-direction:column;' + pos +
-      'background:rgba(22,22,26,.95);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.75) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:14px/19px system-ui,sans-serif;padding:0;';
+      'background:rgba(22,22,26,.95);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.75) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:' + popFont() + ';padding:0;';
     for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click', 'contextmenu', 'wheel', 'dblclick']) box.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'contextmenu') e.preventDefault(); });
     const hd = document.createElement('div');
-    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);cursor:move;font-size:12.5px;color:#bbb;user-select:none;white-space:nowrap;';
+    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);cursor:move;font-size:' + popSmall() + ';color:#bbb;user-select:none;white-space:nowrap;';
     const grip = document.createElement('span'); grip.textContent = '⋮⋮'; grip.style.cssText = 'color:#777;letter-spacing:-2px;';
     const ttl = document.createElement('b'); ttl.setAttribute('data-imp-title', '1'); ttl.textContent = 'IMPRESSION'; ttl.style.cssText = 'color:#fff;letter-spacing:.06em;font-size:12px;';
     const sub = document.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
@@ -10054,7 +10062,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const bd = document.createElement('div'); bd.setAttribute('data-imp-body', '1');
     bd.style.cssText = 'padding:9px 12px 8px;white-space:pre-wrap;overflow:auto;flex:1 1 auto;min-height:20px;';
     const ft = document.createElement('div'); ft.setAttribute('data-imp-foot', '1');
-    ft.style.cssText = 'padding:7px 12px 9px;font-size:12.5px;color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
+    ft.style.cssText = 'padding:7px 12px 9px;font-size:' + popSmall() + ';color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
     box.append(hd, bd, ft);
     box._cmpBtn = cmpBtn(document, inf); box._cmpNote = cmpNoteEl(document);   // v4.8.0; v4.11.0: in the bottom row
     // Drag by the top bar; the spot is remembered until the viewer page closes.
@@ -10151,9 +10159,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const box = doc.createElement('div');
     box.setAttribute('data-imp-box', 'list');
     box.style.cssText = 'position:fixed;z-index:99999;left:' + Math.max(4, Math.min(left, win.innerWidth - W - 4)) + 'px;top:' + Math.max(6, Math.round(m.top)) + 'px;width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
-      'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.75) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:14px/19px system-ui,sans-serif;text-align:left;cursor:default;';
+      'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.75) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:' + popFont() + ';text-align:left;cursor:default;';
     const hd = doc.createElement('div');
-    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:12.5px;color:#bbb;white-space:nowrap;';
+    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:' + popSmall() + ';color:#bbb;white-space:nowrap;';
     const ttl = doc.createElement('b'); ttl.setAttribute('data-imp-title', '1'); ttl.textContent = 'IMPRESSION'; ttl.style.cssText = 'color:#fff;letter-spacing:.06em;font-size:12px;';
     const sub = doc.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
     sub.textContent = s.desc || 'Prior';
@@ -10161,7 +10169,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const bd = doc.createElement('div'); bd.setAttribute('data-imp-body', '1');
     bd.style.cssText = 'padding:9px 12px 8px;white-space:pre-wrap;overflow:auto;flex:1 1 auto;min-height:20px;';
     const ft = doc.createElement('div'); ft.setAttribute('data-imp-foot', '1');
-    ft.style.cssText = 'padding:7px 12px 9px;font-size:12.5px;color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
+    ft.style.cssText = 'padding:7px 12px 9px;font-size:' + popSmall() + ';color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
     box.append(hd, bd, ft);
     box._cmpBtn = cmpBtn(doc, inf); box._cmpNote = cmpNoteEl(doc);   // v4.8.0; v4.11.0: in the bottom row
     for (const t of ['click', 'mousedown', 'dblclick']) box.addEventListener(t, (e) => e.stopPropagation());
@@ -10358,7 +10366,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // outline at the pane's left edge, centered at mid-height. It slides up or down (then shrinks) to
   // stay off anything already written there: the left/right side letter, corner text, the
   // Impression button.
-  const HIST_TALL = { w: 26, h: 120, gap: 4 };
+  const HIST_TALL = { w: 34, h: 140, gap: 4 };   // v4.21.0: as large as the Impression pill (easier to hit)
   function histTallSpot(pane, r) {
     const x0 = r.left, x1 = r.left + HIST_TALL.gap + HIST_TALL.w + 2, busy = [];
     const add = (q) => { if (q.width > 0 && q.height > 0 && q.left < x1 && q.right > x0 && q.bottom > r.top && q.top < r.bottom) busy.push([q.top - 4, q.bottom + 4]); };
@@ -10369,14 +10377,14 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     for (const x of document.querySelectorAll('[data-imp-btn]')) if (x.style.display !== 'none') add(x.getBoundingClientRect());
     const mid = r.top + r.height / 2;
-    for (const h of [HIST_TALL.h, 90, 64]) {
+    for (const h of [HIST_TALL.h, 105, 76]) {
       const lo = r.top + 4, hi = r.bottom - 4 - h, want = mid - h / 2;
       const ok = [want, ...busy.map((b) => b[0] - h), ...busy.map((b) => b[1])]
         .filter((t) => t >= lo && t <= hi && !busy.some((b) => t < b[1] && t + h > b[0]))
         .sort((a, b) => Math.abs(a - want) - Math.abs(b - want));
       if (ok.length) return { top: ok[0], h };
     }
-    return { top: mid - 32, h: 64 };
+    return { top: mid - 38, h: 76 };
   }
   function histPaneTick() {
     const on = histOn() && cfg.historyPaneBtn !== false;
@@ -10403,7 +10411,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           const base = UI_BASE + 'position:fixed;z-index:2147483645;cursor:pointer;white-space:nowrap;';
           if (tall) {
             b.textContent = 'History';
-            b.style.cssText = base + 'display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:' + HIST_TALL.w + 'px;padding:0;border-radius:999px;background:transparent;writing-mode:vertical-rl;transform:rotate(180deg);font:600 13px/1 system-ui,sans-serif;letter-spacing:.04em;text-shadow:0 0 3px #000,0 0 3px #000;' +
+            b.style.cssText = base + 'display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:' + HIST_TALL.w + 'px;padding:0;border-radius:999px;background:transparent;writing-mode:vertical-rl;transform:rotate(180deg);font:700 15px/1 system-ui,sans-serif;letter-spacing:.04em;text-shadow:0 0 3px #000,0 0 3px #000;' +
               'border:2px solid ' + (st === 'ok' ? col : 'rgba(150,150,150,.45)') + ';color:' + (st === 'ok' ? col : 'rgba(170,170,170,.6)') + ';';
           } else {
             b.textContent = '\ud83d\udccb History';
@@ -10573,10 +10581,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const W = Math.max(300, Math.min(+cfg.historyW || 480, win.innerWidth - 12));
     const box = doc.createElement('div');
     box.setAttribute('data-hist-box', opts.list ? 'list' : '1');
-    box.style.cssText = (opts.list ? '' : UI_BASE) + 'position:fixed;z-index:' + (opts.list ? 99999 : 2147483646) + ';left:' + Math.round(Math.max(4, Math.min(at.left, win.innerWidth - W - 4))) + 'px;top:' + Math.round(Math.max(4, at.top)) + 'px;width:max-content;min-width:200px;max-width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
-      'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(opts.prior ? cfg.paneColorPrior || '#bf5af2' : cfg.paneColorCur || '#0a84ff', 0.8) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:15px/21px system-ui,sans-serif;text-align:left;cursor:default;padding:0;';
+    box.style.cssText = (opts.list ? '' : UI_BASE) + 'position:fixed;z-index:' + (opts.list ? 99999 : 2147483646) + ';left:' + Math.round(Math.max(4, Math.min(at.left, win.innerWidth - W - 4))) + 'px;top:' + Math.round(Math.max(4, at.top)) + 'px;width:max-content;min-width:' + Math.min(W, Math.max(300, +cfg.impressionW || 430)) + 'px;max-width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
+      'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(opts.prior ? cfg.paneColorPrior || '#bf5af2' : cfg.paneColorCur || '#0a84ff', 0.8) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:' + popFont() + ';text-align:left;cursor:default;padding:0;';
     const hd = doc.createElement('div');
-    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:12.5px;color:#bbb;white-space:nowrap;';
+    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:' + popSmall() + ';color:#bbb;white-space:nowrap;';
     const ttl = doc.createElement('b'); ttl.textContent = 'HISTORY'; ttl.style.cssText = 'color:#fff;letter-spacing:.06em;font-size:12px;';
     const sub = doc.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;'; sub.textContent = opts.sub || '';
     hd.append(ttl, sub);
@@ -10605,7 +10613,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     // v4.18.0 (owner): the detailed version, with sources and field names, one click away in the same box.
     if (oItems.length || dItems.length) {
       const a = doc.createElement('a'); a.href = '#'; a.setAttribute('data-hist-more', '1'); a.textContent = box._histFull ? 'Show less' : 'View full history';
-      a.style.cssText = 'display:block;width:max-content;margin:6px 0 0 auto;color:#64b5ff;font-size:12px;line-height:16px;text-decoration:none;cursor:pointer;';
+      a.style.cssText = 'display:block;width:max-content;margin:6px 0 0 auto;color:#64b5ff;font-size:' + popSmall() + ';line-height:1.4;text-decoration:none;cursor:pointer;';
       a.addEventListener('click', (e) => { e.preventDefault(); box._histFull = !box._histFull; histFill(box, dic, ord); });
       bd.appendChild(a);
     }
@@ -10622,23 +10630,23 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     for (const r of rows) {
       const p = doc.createElement('div'); p.setAttribute('data-hist-item', r.src.join('+')); p.style.cssText = 'display:flex;align-items:flex-start;gap:9px;margin:4px 0;';
       const d = doc.createElement('span'); d.setAttribute('role', 'img'); d.setAttribute('aria-label', r.src.map((x) => (x === 'order' ? 'From the order' : 'From the images')).join(' and '));
-      d.style.cssText = 'flex:none;width:9px;height:9px;margin-top:6px;border-radius:50%;background:' + (r.src.length > 1 ? 'linear-gradient(90deg,' + col.order + ' 50%,' + col.dicom + ' 50%)' : col[r.src[0]]) + ';';
+      d.style.cssText = 'flex:none;width:9px;height:9px;margin-top:' + Math.round((popFs() * 1.35 - 9) / 2) + 'px;border-radius:50%;background:' + (r.src.length > 1 ? 'linear-gradient(90deg,' + col.order + ' 50%,' + col.dicom + ' 50%)' : col[r.src[0]]) + ';';
       const t = doc.createElement('div'); t.textContent = r.text; t.style.cssText = 'color:#fff;white-space:pre-wrap;min-width:0;overflow-wrap:anywhere;';
       p.append(d, t); bd.appendChild(p);
     }
     // Never let an unread order look like "no history".
     const note = !ord ? 'Checking the order\u2026' : !ord.answered ? 'Order not read: open this case\u2019s report to include it.' : rows.length ? '' : 'No history found.';
-    if (note) { const p = doc.createElement('div'); p.setAttribute('data-hist-note', '1'); p.textContent = note; p.style.cssText = 'margin:4px 0 0;color:#8a8a92;font-size:12.5px;line-height:17px;'; bd.appendChild(p); }
+    if (note) { const p = doc.createElement('div'); p.setAttribute('data-hist-note', '1'); p.textContent = note; p.style.cssText = 'margin:4px 0 0;color:#8a8a92;font-size:' + popSmall() + ';line-height:1.35;'; bd.appendChild(p); }
   }
   function histFillFull(bd, oItems, dItems, ord) {
     const doc = bd.ownerDocument;
     const sec = (name, color, items, empty) => {
       const h = doc.createElement('div'); h.textContent = name; h.style.cssText = 'margin:8px 0 3px;font:700 11px/14px system-ui,sans-serif;letter-spacing:.07em;color:' + color + ';';
       bd.appendChild(h);
-      if (!items.length) { const p = doc.createElement('div'); p.textContent = empty; p.style.cssText = 'color:#8a8a92;font-size:13px;line-height:18px;'; bd.appendChild(p); return; }
+      if (!items.length) { const p = doc.createElement('div'); p.textContent = empty; p.style.cssText = 'color:#8a8a92;font-size:' + popSmall() + ';line-height:1.35;'; bd.appendChild(p); return; }
       for (const it of items) {
         const p = doc.createElement('div'); p.setAttribute('data-hist-item', it.from); p.style.cssText = 'margin:2px 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;';
-        if (items.length > 1 || !/history/i.test(it.label)) { const l = doc.createElement('div'); l.textContent = it.label; l.style.cssText = 'font-size:11.5px;line-height:15px;color:#9a9aa6;'; p.appendChild(l); }
+        if (items.length > 1 || !/history/i.test(it.label)) { const l = doc.createElement('div'); l.textContent = it.label; l.style.cssText = 'font-size:' + (popFs() - 4) + 'px;line-height:1.3;color:#9a9aa6;'; p.appendChild(l); }
         const t = doc.createElement('div'); t.textContent = it.text; t.style.cssText = 'color:#fff;'; p.appendChild(t);
         bd.appendChild(p);
       }
@@ -12137,7 +12145,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const L = (dir, pos, size) => 'linear-gradient(' + dir + ', ' + edge + ') ' + pos + ' / ' + size + ' no-repeat border-box border-box';
     return [L('to right', 'left top', n + 'px 100%'), L('to left', 'right top', n + 'px 100%'), L('to bottom', 'left top', '100% ' + n + 'px'), L('to top', 'left bottom', '100% ' + n + 'px'), 'linear-gradient(#000, #000) border-box border-box'].join(', ');
   }
-  // v4.20.1: cornerstone turns the mouse position into an image point by measuring from the pane's
+  // v4.21.1: cornerstone turns the mouse position into an image point by measuring from the pane's
   // getBoundingClientRect(), i.e. from OUTSIDE the frame, while the image starts inside it. Every
   // measurement was drawn, and every right click looked up, one frame width too far right and down
   // (3 px with the plain line, 15 px since the fade). A framed pane therefore reports the rectangle
