@@ -253,6 +253,7 @@
     reportLink: true,           // v4.19.0 (the radiologist): the 🔗 on a prior's row in the series window can press OnePacs's own Link Study icon in the open report. Off = 🔗 only colors the study blue here
     impressionCompare: true,    // v4.8.0 (the radiologist): "Add as comparison" button in the impression box switches that prior's comparison toggle ON in the reporting window
     impressionRing: false,      // v3.95.0 (owner): the ring's Impression chip is off now that the list hover exists; this brings it back
+    impressionBullets: true,    // v4.22.2 (owner): an impression written as separate lines without numbers shows each line as a bullet
     impressionPrefetch: true,   // v3.61.3: read each shown prior's report in the background so hovering is instant and empty ones are crossed out
     impressionSide: 'left',     // v3.94.0 (the radiologist works from the left): which bottom corner of a prior pane holds the Impression button: 'left' | 'right'
     impressionBtnSize: 'large',  // v3.94.0: 'square' | 'large' | 'small' (small = the pill before v3.94.0)
@@ -2679,6 +2680,7 @@
       { k: 'impressionList', label: 'Impression when hovering a prior\u2019s modality box in the series window', type: 'bool', help: 'Purple outline on the box = a report is available. Dimmed box = no report.' },
       { k: 'impressionCompare', label: '“Add Prior” button in the impression box (marks it as the report’s comparison)', type: 'bool', help: 'Switches that prior’s comparison toggle ON in the open report’s Study History. It never switches one off: to remove a comparison, use the toggle there.' },
       { k: 'impressionRing', label: 'Impression chip in the right-click ring', type: 'bool', help: 'Off by default: the series window list and the button on the pane show the same thing.' },
+      { k: 'impressionBullets', label: 'Show an impression\u2019s separate lines as bullets (when it has no numbers)', type: 'bool' },
       { k: 'impressionPrefetch', label: 'Read shown priors\u2019 reports ahead of time (instant hover, \u2715 when there is none)', type: 'bool' },
       { k: 'impressionButton', label: 'Impression button on each prior pane', type: 'bool', help: 'Hover to read, click to keep open.' },
       { k: 'impressionSide', label: 'Impression button corner', type: 'select', opts: [['left', 'Bottom left'], ['right', 'Bottom right']], help: 'It sits just above OnePacs\u2019s own text in that corner.' },
@@ -2776,7 +2778,7 @@
       { t: 'Pane map and sizes', ids: ['swPaneDrag', 'swShowSelected', 'swMapH', 'swAsideW'] },
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
-      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionPrefetch', 'impressionSr', 'popFont', 'impressionW', 'impressionKey'] },
+      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionBullets', 'impressionPrefetch', 'impressionSr', 'popFont', 'impressionW', 'impressionKey'] },
       { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'popFont', 'historyW', 'L:Copy the history check'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
       { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportCompareUsed', 'reportLinked', 'reportLink'] },
@@ -11000,6 +11002,32 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     return out.join('\n');
   }
+  // v4.22.2 (owner: "carriage returns were used in the original report but no numbers; turn returns into
+  // dots"): split an un-numbered impression into its lines. A line break is a new item when the next
+  // line starts with a capital or a digit and the line before ends a sentence or stops well short of
+  // the report's line width. A break mid-sentence (the report's own wrapping: the next line starts in
+  // lower case, or the line before runs to the full width without a full stop) joins the lines.
+  // Numbered or bulleted impressions are left as they are.
+  function bulletReportText(t) {
+    const src = String(t || '').split('\n').map((l) => l.trim());
+    const item = /^(\(?\d{1,2}[.:)]|[-\u2022*\u25cf]|[A-Z][.)])\s/;
+    if (src.some((l) => item.test(l))) return null;
+    const full = src.filter(Boolean);
+    if (full.length < 2) return null;
+    const W = Math.max(...full.map((l) => l.length));
+    const out = []; let blank = false;
+    for (const l of src) {
+      if (!l) { blank = out.length > 0; continue; }
+      const prev = out[out.length - 1];
+      const ends = prev != null && /[.!?]["')\]]?$/.test(prev.split('\u0001').pop());
+      const lastPiece = prev == null ? '' : prev.split('\u0001').pop();
+      if (prev == null || blank || (/^["'(]?[A-Z0-9]/.test(l) && (ends || lastPiece.length < 0.7 * W))) out.push(l);
+      else out[out.length - 1] = prev + (/-$/.test(prev) && !/\s-$/.test(prev) ? '' : ' ') + '\u0001' + l;
+      blank = false;
+    }
+    if (out.length < 2) return null;
+    return out.map((x) => '\u2022 ' + x.replace(/\u0001/g, '')).join('\n');
+  }
   function parseReport(html) {
     html = String(html || '').replace(/This page was generated from a DICOM Structured Report\.?/gi, '');   // v3.79.2: SR page footer, not report text
     const HEAD_RE = RPT_HEAD_RE_(), SIG_RE = RPT_SIG_RE_();
@@ -11101,7 +11129,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     out.addendum = lines.some((l) => /^ADDENDUM\b/i.test(l));
     const stl = lines.map((l) => /^(?:report\s+)?(?:status\s*:?\s*)?(preliminary|final|amended|corrected|wet read)(?:\s+report)?$/i.exec(l.replace(/^\*+\s*|\s*\*+$/g, ''))).find(Boolean);   // also "***** FINAL *****"
     out.status = stl ? stl[1].toLowerCase() : (sig ? 'final' : '');
-    out.impression = tidyReportText(out.impression);   // v3.62.5
+    { const bl = /^(IMPRESSION|CONCLUSION)$/.test(out.section || '') && (typeof cfg === 'undefined' || cfg.impressionBullets !== false) ? bulletReportText(out.impression) : null;
+      out.impression = bl || tidyReportText(out.impression); }   // v3.62.5 tidy; v4.22.2 bullets for un-numbered lines
     out.found = out.impression ? (out.section || 'IMPRESSION').toLowerCase() + ' at line ' + i + ' of ' + lines.length : 'no section found in ' + lines.length + ' lines';
     return out;
   }
