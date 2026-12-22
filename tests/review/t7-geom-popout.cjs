@@ -88,7 +88,7 @@ const KEY = 'gm:onepacs-pan-revert-config';
       if (name === 'T11b') console.log('T11b the same when the list\'s thumbnail ids cannot be read');
       const { ctx, opener } = await seedCtx({ pre }, { openCurrentOnly: false });
       const vp = await ctx.newPage(); await vp.goto(HOST + '/viewer/view/123456789'); await sleep(4500);
-      const cols = await vp.evaluate(() => [...document.querySelectorAll('.imageViewerViewport')].map((el) => getComputedStyle(el).borderTopColor));
+      const cols = await vp.evaluate(() => [...document.querySelectorAll('.imageViewerViewport')].map((el) => { const c = getComputedStyle(el), m = /rgb\([^)]*\)/.exec(c.backgroundImage); return c.borderTopColor === 'rgba(0, 0, 0, 0)' && m ? m[0] : c.borderTopColor; }));
       const blue = (c) => /rgb\((10, 132, 255|124, 192, 255)\)/.test(c), purple = (c) => /rgb\((191, 90, 242|226, 179, 255)\)/.test(c);
       R.check(name + ' panes 1-2 (current study) have the blue frame (' + label + ')', blue(cols[0]) && blue(cols[1]), cols);
       R.check(name + ' panes 3-4 (prior) have the purple frame', purple(cols[2]) && purple(cols[3]), cols);
