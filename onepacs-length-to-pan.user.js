@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.14.3
+// @version      4.15.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.14.3';
+  const SCRIPT_VERSION = '4.15.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -271,7 +271,7 @@
     swThumbNum: 'images',       // v3.78: number in a thumbnail's corner: 'images' (image count), 'both' (count + series #) or 'series' (OnePacs's series #)
     swDateStyle: 'big',         // pop-out study dates: 'big' (larger orange/gray pill before the name) or 'pill' (pill after the name)
     priorsFollow: 'link',       // Page Up/Down on the current study also moves panes showing a prior: 'link' (only while Link is on), 'always', 'off'
-    swRelevantOnly: false,      // study list: only priors of the same body region
+    swDateFmt: 'name',         // series window dates: 'name' (Oct 23, 2026) or 'mdy' (10/23/2026)
     swAutoPrior: false,         // v3.44: pop-out starts with ONLY the current study ticked (true = also the newest relevant prior)
     openCurrentOnly: true,      // v3.44: on open, fill every pane with the current study's own series (no priors)
     openLayoutCtMr: '2x2',      // v3.44: layout on open for CT/MR (and PET, NM)
@@ -2636,7 +2636,6 @@
       { k: 'swFloatDbl', label: 'Double-click a thumbnail to open it in a floating viewer', type: 'bool', help: 'Look at a prior in its own small window without changing the viewer\u2019s panes. Scroll, W/L, zoom and pan there; the next double-click shows its series in the same window. A single click still loads into the selected pane, after a short wait (about a third of a second) to tell it from a double-click.' },
       { h: 'Study list and thumbnails' },
       { k: 'swMaxStudies', label: 'Studies shown side by side (most)', type: 'num', min: 1, max: 10, step: 1, unit: '', apply: swRefresh },
-      { k: 'swRelevantOnly', label: 'Only priors of the same body region', type: 'bool', apply: swRefresh },
       { k: 'swAutoPrior', label: 'Also tick the newest relevant prior when the window opens', type: 'bool', when: 'next window open', help: 'Off: only the current study is ticked; tick each prior you want.' },
       { k: 'swDayBracket', label: 'Bracket studies from the same day', type: 'bool', apply: swRefresh, help: 'An orange bracket in the list margin with the number of studies from that day.' },
       { k: 'swAlign', label: 'Align views (same series order in every study)', type: 'bool', apply: swRefresh },
@@ -2644,6 +2643,7 @@
       { label: 'Learned view order', type: 'info', text: () => (cfg.swViewOrder ? 'Learned from your drags' : 'Default (AP, PA, LAT, OBL…)'), action: ['Forget', () => { cfg.swViewOrder = null; save(); swRefresh(); }] },
       { k: 'swEarlyTiles', label: 'Show a picked study\u2019s series right away', type: 'bool', apply: () => { swStudiesMemo.t = 0; swRefresh(); }, help: 'Lists the series (name and image count) as soon as you pick a study, from the viewer\u2019s own records, while OnePacs is still drawing its thumbnails. Pictures fill in when OnePacs has them. Nothing extra is downloaded.' },
       { k: 'swThumbNum', label: 'Number on each thumbnail', type: 'select', opts: [['images', 'Number of images'], ['both', 'Images and series number'], ['series', 'Series number (OnePacs)']], apply: swRefresh, help: 'Number of images helps pick the thicker slices (e.g. 150 images instead of the 600-image source). The series number is always in the thumbnail\u2019s tooltip.' },
+      { k: 'swDateFmt', label: 'Date format in the series window', type: 'select', opts: [['name', 'Month name (Oct 23, 2026)'], ['mdy', 'Numbers (10/23/2026)']], apply: swRefresh, help: 'The study list, the cards and the list\u2019s impression box. The viewer panes keep OnePacs\u2019s own date line.' },
       { k: 'swDateStyle', label: 'Study dates', type: 'select', opts: [['big', 'Big pill before the name'], ['pill', 'Pill after the name']], apply: swRefresh },
       { k: 'swListDate', label: 'Dates in the study list (left)', type: 'select', opts: [['soft', 'Softer amber text'], ['text', 'Bold orange text'], ['rect', 'Soft orange box, no outline'], ['pill', 'Orange pill (as before)']], apply: swRefresh, help: 'The cards on the right and the viewer panes keep the pill.' },
       { k: 'swSameMod', label: 'Pink cue on priors of the same modality', type: 'select', opts: [['fill', 'Pink modality box'], ['letters', 'Pink letters'], ['dot', 'Pink corner dot'], ['off', 'Off']], apply: swRefresh, help: 'Spot every prior CT (or MR, US…) of a CT at a glance. The current study’s own box has none.' },
@@ -2716,7 +2716,7 @@
   // ---------------------------------------------------------------------------
   const NAV = [
     { id: 'common', icon: '★', name: 'Most used', desc: 'The settings people change most often. Each one also lives on its own page.', sections: [
-      { t: 'Everyday', ids: ['enabled', 'lengthToPan', 'returnTool', 'radialMenu', 'wlSync', 'openCurrentOnly', 'customLayout', 'paneBorders', 'paneTint', 'paneDatePill', 'ageHighlight', 'priorImpression', 'swRelevantOnly', 'lightMode'] },
+      { t: 'Everyday', ids: ['enabled', 'lengthToPan', 'returnTool', 'radialMenu', 'wlSync', 'openCurrentOnly', 'customLayout', 'paneBorders', 'paneTint', 'paneDatePill', 'ageHighlight', 'priorImpression', 'lightMode'] },
     ] },
     { id: 'layout', icon: '▦', name: 'Layout & monitors', desc: 'How the image panes are arranged and which monitor each window opens on.', sections: [
       { t: 'When a study opens', d: 'What the viewer shows first. Layouts and which series go where are on the Hanging protocols page.', ids: ['openCurrentOnly', 'openExtraPanes', 'L:Last study opened'] },
@@ -2755,10 +2755,10 @@
     { id: 'colors', icon: '●', name: 'Colors', desc: 'Every color the script uses. Changes show at once.', fromGroup: 'colors' },
     { id: 'sw', icon: '⧉', name: 'Series window', desc: 'The pop-out window that lists the studies and their series.', sections: [
       { t: 'The window', ids: ['L:Series window', 'swButton', 'swHideInViewer', 'swRaise', 'swDragToViewer', 'swFloatDbl'] },
-      { t: 'Which studies are shown', ids: ['swMaxStudies', 'swRelevantOnly', 'swAutoPrior', 'swPriorRows', 'swSameMod', 'swOpenedLinked'] },
+      { t: 'Which studies are shown', ids: ['swMaxStudies', 'swAutoPrior', 'swPriorRows', 'swSameMod', 'swOpenedLinked'] },
       { t: 'Order of the series', d: 'Line up the same views across studies.', ids: ['swAlign', 'swGroupOrder', 'L:Learned view order'] },
       { t: 'Thumbnails', d: 'Series shown right away, and the number in each thumbnail\u2019s corner.', ids: ['swEarlyTiles', 'swThumbNum'] },
-      { t: 'Dates', ids: ['swDateStyle', 'swListDate', 'swDayBracket'] },
+      { t: 'Dates', ids: ['swDateFmt', 'swDateStyle', 'swListDate', 'swDayBracket'] },
       { t: 'Layout buttons', d: 'The four spaces left of the pane map, top to bottom.', ids: ['swQBtn1', 'swQBtn2', 'swQBtn3', 'swQBtn4'] },
       { t: 'Pane map and sizes', ids: ['swPaneDrag', 'swShowSelected', 'swMapH', 'swAsideW'] },
     ] },
@@ -6030,6 +6030,21 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
 
   // Popup state (per viewer page).
   let swSel = null;              // Set of selected study keys
+  // "Relevant only" lasts for the study it was switched on for and is never saved, so every new
+  // study starts with all its priors listed (a saved switch hid priors on later studies).
+  let swRelOnly = false, swRelUid = '';
+  function swRelSet(on) { swRelOnly = !!on; swRelUid = on ? histCurUid() : ''; }
+  function swRelCheck() {   // the viewer moved on to another study without reloading: show everything again
+    if (!swRelOnly) return;
+    const u = histCurUid(); if (!u) return;
+    if (!swRelUid) swRelUid = u; else if (u !== swRelUid) swRelSet(false);
+  }
+  // A study date the way the series window shows it (cfg.swDateFmt); text that isn't a date stays as it is.
+  function swDateShow(text) {
+    if (cfg.swDateFmt !== 'mdy' || !text) return text;
+    const t = new Date(Date.parse(text)); if (isNaN(t)) return text;
+    return String(t.getMonth() + 1).padStart(2, '0') + '/' + String(t.getDate()).padStart(2, '0') + '/' + t.getFullYear();
+  }
   let swExpandedByUs = new Set();
   let swModel = [];
   const swWaitSince = new Map();      // study key -> when we started waiting for its thumbnails
@@ -6056,9 +6071,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     } catch (e) {}
     doc.body.innerHTML =
       '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay">' + swQlayHtml() + '</div><div id="map"></div></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
-      '<main><aside><div class="ah"><span>Studies</span><button id="rbtn" title="Show only priors of the same body region as the current study"><span class="sw"></span>Relevant only</button></div><div id="list"></div></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
+      '<main><aside><div class="ah"><span>Studies</span><button id="rbtn" title="Show only priors of the same body region as the current study. Turns itself off for the next study."><span class="sw"></span>Relevant only</button></div><div id="list"></div></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
       '<section id="strips"></section></main></div><div id="toast"></div>';
-    swSel = null; swExpandedByUs = new Set();
+    swSel = null; swExpandedByUs = new Set(); swRelSet(false);
     // Fill the left or right half of the screen the window is on.
     doc.getElementById('snap').addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
@@ -6067,8 +6082,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       try { w.moveTo(b.dataset.h === 'l' ? L : L + W, T); w.resizeTo(W, H); } catch (er) { log('half screen: ' + er.message); }
     });
     const rbtn = doc.getElementById('rbtn');
-    rbtn.classList.toggle('on', !!cfg.swRelevantOnly);
-    rbtn.addEventListener('click', () => { cfg.swRelevantOnly = !cfg.swRelevantOnly; save(); rbtn.classList.toggle('on', cfg.swRelevantOnly); swRender(); swToast(cfg.swRelevantOnly ? 'Showing relevant priors only' : 'Showing all studies'); });
+    rbtn.addEventListener('click', () => { swRelSet(!swRelOnly); swRender(); swToast(swRelOnly ? 'Showing relevant priors only, for this study' : 'Showing all studies'); });
     const abtn = doc.getElementById('abtn');
     abtn.classList.toggle('on', cfg.swAlign !== false);
     abtn.addEventListener('click', () => { cfg.swAlign = cfg.swAlign === false; save(); abtn.classList.toggle('on', cfg.swAlign); swFlip(() => swRender()); swToast(cfg.swAlign ? 'Aligned: ' + swGroups().map((g) => SW_GROUP_NAMES[g]).join(', ') : 'Original order (or your own)'); });
@@ -6241,7 +6255,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       if (prior) swSel.add(prior.key);
       for (const s of studies) if (swSel.has(s.key)) swEnsureOpen(s);
     }
-    const shown = cfg.swRelevantOnly ? studies.filter((s) => s.relevant || swSel.has(s.key)) : studies;
+    swRelCheck();
+    { const rb = doc.getElementById('rbtn'); if (rb) rb.classList.toggle('on', swRelOnly); }
+    const shown = swRelOnly ? studies.filter((s) => s.relevant || swSel.has(s.key)) : studies;
     // v3.39: studies from the same day get a bracket in the left margin with their count (cfg.swDayBracket).
     const dayPos = new Map();
     if (cfg.swDayBracket !== false) {
@@ -6275,7 +6291,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       n.title = s.current ? 'Current study (the one being read)' : s.linked ? 'Linked: read together with the current study' : s.virtual ? 'From Study History (not opened with the viewer). Click to load it from OnePacs.' : '';
       n.querySelector('.n').textContent = s.desc || 'Study';
       // v3.22.3: same-day time is plain text (soft mint since v3.23.3, cfg.swTimeColor) just LEFT of the pill (no dot); pills are right-justified, so the dates line up.
-      n.querySelector('.d').innerHTML = (s.current ? '<span class="ctag">CURRENT</span>' : '') + (s.linked ? '<span class="ltag">LINKED</span>' : '') + '<span class="tdp">' + (s.showTime && s.timeText ? '<span class="tml">' + esc(s.timeText) + '</span>' : '') + (!s.dateText ? '' : '<span class="dp' + (s.current ? '' : ' prior') + (s.recent ? ' recent' : '') + '">' + yearHtml(s.dateText, !s.current && !s.recent) + '</span>') + '</span>';   // v3.62.2: time + date kept together, time LEFT of the date on every row (CURRENT/LINKED tag above)
+      n.querySelector('.d').innerHTML = (s.current ? '<span class="ctag">CURRENT</span>' : '') + (s.linked ? '<span class="ltag">LINKED</span>' : '') + '<span class="tdp">' + (s.showTime && s.timeText ? '<span class="tml">' + esc(s.timeText) + '</span>' : '') + (!s.dateText ? '' : '<span class="dp' + (s.current ? '' : ' prior') + (s.recent ? ' recent' : '') + '">' + yearHtml(swDateShow(s.dateText), !s.current && !s.recent) + '</span>') + '</span>';   // v3.62.2: time + date kept together, time LEFT of the date on every row (CURRENT/LINKED tag above)
       const p = dayPos.get(s.key);
       let gb = n.querySelector(':scope > .gb');
       if (!p) { if (gb) gb.remove(); }
@@ -6298,7 +6314,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       n.classList.toggle('lnk', !!s.linked);
       n.querySelector('.n').innerHTML = esc((s.mod ? s.mod + ' · ' : '') + (s.desc || 'Study')) + (s.current ? '<span class="tag">CURRENT</span>' : s.linked ? '<span class="tag lt">LINKED</span>' : '');
       const dd = n.querySelector('.d');
-      dd.innerHTML = (s.showTime && s.timeText ? '<span class="tm">' + esc(s.timeText) + '</span>' : '') + yearHtml(s.dateText, !s.current && !s.recent);   // v3.61.2: time LEFT of the date, so dates stay right-aligned
+      dd.innerHTML = (s.showTime && s.timeText ? '<span class="tm">' + esc(s.timeText) + '</span>' : '') + yearHtml(swDateShow(s.dateText), !s.current && !s.recent);   // v3.61.2: time LEFT of the date, so dates stay right-aligned
       // Dates stand out: an orange pill on every study (size and place set in ⚙ "Pop-out dates").
       // v3.17: priors get a purple fill (orange = date, purple = prior).
       dd.classList.add('pill', 'new');
@@ -9613,6 +9629,14 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (rw === false) return { state: 'away', why: 'The report is in OnePacs, but the reporting window doesn\u2019t have this case open. Open its report there.' };
     return { state: 'ok' };
   }
+  // The study date in an impression box's top bar: colored like the other dates, and never cut off
+  // (a long study name is shortened instead).
+  function impHeadDate(doc, text, color) {
+    const d = doc.createElement('span'); d.setAttribute('data-imp-date', '1');
+    d.style.cssText = 'flex:none;font-weight:700;font-variant-numeric:tabular-nums;color:' + color + ';';
+    d.textContent = text || ''; if (!text) d.style.display = 'none';
+    return d;
+  }
   function impBox(pane, inf, opts) {
     opts = opts || {};
     impClose();
@@ -9638,11 +9662,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const ttl = document.createElement('b'); ttl.setAttribute('data-imp-title', '1'); ttl.textContent = 'IMPRESSION'; ttl.style.cssText = 'color:#fff;letter-spacing:.06em;font-size:12px;';
     const sub = document.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
     const s = inf.prior.stamp;
-    sub.textContent = (inf.prior.desc || 'Prior') + (s ? ' · ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][s.mo - 1] + ' ' + s.d + (s.y ? ', ' + s.y : '') : '');
+    const subDate = impHeadDate(document, s ? MONTHS3[s.mo - 1] + ' ' + s.d + (s.y ? ', ' + s.y : '') : '', cfg.colorDateText || '#ff9f0a');   // same orange as the pane's date
+    sub.textContent = inf.prior.desc || 'Prior';
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.title = 'Close (Esc)';
     x.style.cssText = 'margin-left:auto;flex:none;width:20px;height:20px;border-radius:10px;border:0;padding:0;background:rgba(255,255,255,.12);color:#ddd;font:12px/20px system-ui;cursor:pointer;';
     x.addEventListener('click', (e) => { e.stopPropagation(); impClose(); });
-    hd.append(grip, ttl, sub, x);
+    hd.append(grip, ttl, sub, subDate, x);
     const bd = document.createElement('div'); bd.setAttribute('data-imp-body', '1');
     bd.style.cssText = 'padding:9px 12px 8px;white-space:pre-wrap;overflow:auto;flex:1 1 auto;min-height:20px;';
     const ft = document.createElement('div'); ft.setAttribute('data-imp-foot', '1');
@@ -9748,8 +9773,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:12.5px;color:#bbb;white-space:nowrap;';
     const ttl = doc.createElement('b'); ttl.setAttribute('data-imp-title', '1'); ttl.textContent = 'IMPRESSION'; ttl.style.cssText = 'color:#fff;letter-spacing:.06em;font-size:12px;';
     const sub = doc.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
-    sub.textContent = (s.desc || 'Prior') + (s.dateText ? ' \u00b7 ' + s.dateText : '');
-    hd.append(ttl, sub);
+    sub.textContent = s.desc || 'Prior';
+    hd.append(ttl, sub, impHeadDate(doc, swDateShow(s.dateText), cfg.colorListDate || '#e0a050'));   // same amber as the list's dates
     const bd = doc.createElement('div'); bd.setAttribute('data-imp-body', '1');
     bd.style.cssText = 'padding:9px 12px 8px;white-space:pre-wrap;overflow:auto;flex:1 1 auto;min-height:20px;';
     const ft = doc.createElement('div'); ft.setAttribute('data-imp-foot', '1');
