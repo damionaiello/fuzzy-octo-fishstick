@@ -59,6 +59,14 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   R.check('T22b a second hover uses the saved answer (no new request)', (await vp.evaluate(() => window.__sent.length)) === 1 && !!(await pop.$('[data-imp-box]')));
   await pop.mouse.move(700, 700); await sleep(700);
 
+  await mods[1].hover(); await sleep(500);
+  await mods[1].click(); await sleep(900);
+  R.check('T22b a click on the box (ticking the study) closes the pop-up and it stays closed', !(await pop.$('[data-imp-box]')) && (await pop.evaluate(() => document.querySelectorAll('.study[data-key]')[1].classList.contains('on'))));
+  await pop.mouse.move(700, 700); await sleep(300);
+  await mods[1].hover(); await sleep(500);
+  R.check('T22b hovering again brings it back', !!(await pop.$('[data-imp-box]')));
+  await mods[1].click(); await pop.mouse.move(700, 700); await sleep(400);
+
   console.log('T22c a prior with no report says so at once; the current study shows nothing');
   await mods[2].hover(); await sleep(600);
   box = await pop.evaluate(() => { const b = document.querySelector('[data-imp-box]'); return b ? b.textContent : null; });
