@@ -3,7 +3,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL', e); process.exit(2
 (async () => {
   const h = await open({});
   const { page } = h;
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(2500);   // the pane frame has settled (it resizes the image once, about 1 s in)
   const mid = await h.at('p1', 256, 384);
   const menu = () => page.evaluate(() => { const m = document.querySelector('[data-prv-cobb-menu]'); return m ? [...m.querySelectorAll('button')].map((x) => x.textContent) : null; });
   const ring = async () => !!(await page.$('[data-ring-tool]'));

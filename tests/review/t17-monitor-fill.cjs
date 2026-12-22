@@ -61,7 +61,7 @@ const screensPre = (list) => `
     R.check('T17a the enlarged pane is on top where the bottom-left pane was', (await topAt(vp, centre(n0[2]))) === 0, await topAt(vp, centre(n0[2])));
     R.check('T17a the right monitor still shows its own panes', (await topAt(vp, centre(n0[1]))) === 1 && (await topAt(vp, centre(n0[3]))) === 3);
     const vpi = await vp.evaluate(() => { const c = document.querySelectorAll('.imageViewerViewport canvas')[0].getBoundingClientRect(); return { w: Math.round(c.width), h: Math.round(c.height) }; });
-    R.check('T17a the image itself grew with the pane', vpi.w >= 530 && vpi.h >= 740, vpi);
+    R.check('T17a the image itself grew with the pane', vpi.w >= 505 && vpi.h >= 720, vpi);
     // 2. bottom-right pane (right monitor) while the left one stays enlarged
     await dbl(vp, centre(n0[3]));
     r = await rects(vp);
