@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.21.1
+// @version      4.22.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.21.1';
+  const SCRIPT_VERSION = '4.22.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -12104,8 +12104,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // current study, purple = a prior. Drawn as an outline over OnePacs's border (no
   // layout change). The selected pane gets a thicker line. ⚙ "Pane borders: …".
   // v3.21.0: NEVER draw over image pixels. Only OnePacs's own pane border line
-  // (the 1 px line around each pane, outside the image canvas) is recolored:
-  // blue = current study, purple = prior; the selected pane gets a lighter shade.
+  // (the 1 px line around each pane, outside the image canvas) is recolored (black since v4.22.0).
   const paneBorderEls = new Map();   // element -> original inline border-color
   function paneBorderHost(pane, panes) {
     // The nearest wrapper of this pane (and of no other pane) that has a visible border.
@@ -12170,12 +12169,13 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     panes.forEach((pane, i) => {
       const prior = paneIsPrior(pane, paneStudyDate(pane));
       const col = prior ? (i === act ? cfg.paneColorPriorSel || '#e2b3ff' : cfg.paneColorPrior || '#bf5af2') : (i === act ? cfg.paneColorCurSel || '#7cc0ff' : cfg.paneColorCur || '#0a84ff');
-      // OnePacs's own 1 px line (outside the image) in the same color.
+      // OnePacs's own 1 px line round the pane is black, so two neighboring frames never touch
+      // (v4.22.0, the radiologist, Dec 22: "one pixel of black between these"; it had the frame's color).
       const h = paneBorderHost(pane, panes);
       if (h) {
         seen.add(h);
         if (!paneBorderEls.has(h)) paneBorderEls.set(h, h.style.borderColor);
-        if (h.dataset.prvBorder !== col) { h.dataset.prvBorder = col; h.style.setProperty('border-color', col, 'important'); }
+        if (h.dataset.prvBorder !== '1') { h.dataset.prvBorder = '1'; h.style.setProperty('border-color', '#000', 'important'); }
         const hr = frameRadius() ? (frameRadius() + 1) + 'px' : '';
         if (!hostRadius.has(h)) hostRadius.set(h, h.style.borderRadius);
         if (h.style.borderRadius !== (hr || hostRadius.get(h))) h.style.borderRadius = hr || hostRadius.get(h);
