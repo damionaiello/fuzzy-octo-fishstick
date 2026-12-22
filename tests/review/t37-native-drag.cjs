@@ -1,4 +1,4 @@
-// v4.14.3: Dr. Ryan's Dec 21 video. Pan did nothing and the cursor showed a red "can't drop here" circle:
+// v4.14.3: the radiologist's Dec 21 video. Pan did nothing and the cursor showed a red "can't drop here" circle:
 // Chrome's own drag-and-drop had started on the pane, so the viewer got no mouse moves and no release.
 // A browser drag that starts on an image pane is now cancelled; drags elsewhere are left alone.
 const fs = require('fs');

@@ -1738,7 +1738,7 @@
     });
   }
 
-  // v4.14.3 (Dr. Ryan, Dec 21 video): Pan stopped working and the cursor showed a red "can't drop here"
+  // v4.14.3 (the radiologist's Dec 21 video): Pan stopped working and the cursor showed a red "can't drop here"
   // circle. That is Chrome's own drag-and-drop: when a press on a pane lands on something the browser
   // can drag (a picture, a link, selected text), Chrome starts a drag, shows that sign over places that
   // take no drop, and sends the viewer no mouse moves and no release, so Pan does nothing. A browser drag
