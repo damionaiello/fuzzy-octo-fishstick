@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.19.1
+// @version      4.19.2
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -34,7 +34,7 @@
 // coaxion.onepacs.com/viewer/view/*). In the reporting window (v3.86.0: this text was
 // out of date) the script does only these things, each with its own switch in the
 // settings panel: it switches ON a prior's "comparing" toggle in Study History when
-// that prior is shown in the viewer; it reads, without clicking, which exams are
+// the radiologist has used that prior there (v4.19.2); it reads, without clicking, which exams are
 // linked on the open report and a prior's report text; it presses OnePacs's own
 // "Link Study" icon for one study when the user asks for that in the series window
 // (v4.19.0: OnePacs's warning is never answered by the script, only by the user; it
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.19.1';
+  const SCRIPT_VERSION = '4.19.2';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -224,7 +224,8 @@
     swQBtn1: '1', swQBtn2: '2', swQBtn3: '8', swQBtn4: 'c',   // v4.1.0: what each of the four layout-button spaces left of the pop-out map shows ('' = blank space)
     swPaneDrag: 'swap',         // v3.82: drag one map pane onto another: 'swap' (the two trade places), 'copy' (both show it) or 'off'
     swRaise: true,              // clicking in the viewer brings the series window to the front (focus stays in the viewer)
-    reportCompare: true,        // viewing a prior switches on its comparison toggle in the reporting window (only that)
+    reportCompare: true,        // using a prior switches on its comparison toggle in the reporting window (only that)
+    reportCompareUsed: true,    // v4.19.2: only priors the radiologist loaded or worked on; false = every prior on screen, also ones OnePacs hung by itself
     swAsideW: 260,              // pop-out: width of the study list (drag the divider)
     swShowSelected: false,      // pop-out map: white ring on the selected pane (the radiologist is trying it without)
     swTimeColor: '#c47f36',     // v3.79: muted orange (the radiologist's pick: secondary to the date, same family); was mint #64e0c8
@@ -1776,6 +1777,7 @@
     activateKeyRescue();   // v3.91.0: first, so no other handler can hide a press from it
     activateNoTranslate(); // v3.79.1: page translation breaks OnePacs's overlay text and tool labels
     activateNoNativeDrag(); // v4.14.3: a browser drag on a pane (red circle cursor) never takes over a tool drag
+    cmpUseWatch();         // v4.19.2: before every handler that can stop a wheel or press (it only looks)
     activateWlSync();      // first, so it sees every press
     activateHalo();        // before the ring and chords, so a near-miss right click goes to the annotation
     activateRotate();      // v3.27: before chords, so a free-rotate drag never reaches OnePacs
@@ -2659,7 +2661,8 @@
     ] },
     { id: 'sys', name: 'Reporting & system', items: [
       { h: 'Reporting window' },
-      { k: 'reportCompare', label: 'Switch ON the comparison toggle for priors I view', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Only ever switches ON, once per study per report.' },
+      { k: 'reportCompare', label: 'Switch ON the comparison toggle for priors I use', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Only ever switches ON, once per study per report.' },
+      { k: 'reportCompareUsed', label: 'Only priors I load or work on', type: 'bool', help: 'A prior counts once you load it into a pane, scroll through it, drag on it (W/L, zoom, pan, measure) or double-click it. A prior OnePacs opened by itself, or one you only hover or select, does not. Off = every prior on screen counts.' },
       { k: 'reportLinked', label: 'Exams linked on the report show blue in the viewer', type: 'bool', apply: () => { swStudiesMemo.t = 0; swCurMemo.t = 0; swRefresh(); refreshPanes(); }, help: 'Read only: the reporting window is never clicked for this.' },
       { k: 'reportLink', label: '🔗 in the series window can link a study on the report', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Presses OnePacs’s own Link Study icon for that study in the open report’s Study History. OnePacs’s warning is shown to you with its own buttons and is never answered for you. It never unlinks: use the icon in Study History. Off: 🔗 only shows the study blue here.' },
       { k: 'priorImpression', label: 'Prior’s impression box (key or ring chip on a prior’s pane)', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Shows the prior’s IMPRESSION and who signed it, read from the reporting window (needs this case’s report open there). Nothing is saved or edited. The box covers part of the image only while open; drag it anywhere, close with ✕ or Esc.' },
@@ -2767,7 +2770,7 @@
       { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
       { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'historyW', 'L:Copy the history check'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
-      { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportLinked', 'reportLink'] },
+      { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportCompareUsed', 'reportLinked', 'reportLink'] },
     ] },
     { id: 'pet', icon: '☢', name: 'PET', desc: 'Volume SUVmax. Test studies only until it is validated.', sections: [
       { t: 'Volume SUVmax', ids: ['suvVolume', 'suvShowSphere', 'suvLabelLine', 'L:Copy the SUV check (send it if the number looks wrong)', 'L:Copy the last SUV details'] },
@@ -7834,6 +7837,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (swBusy || from === to) return false;
     const doc = swDoc();
     const cells = [to, mode === 'swap' ? from : -1].map((i) => doc && doc.querySelector('#map .cell[data-i="' + i + '"]')).filter(Boolean);
+    try { cmpUsePane(from); } catch (e) {}   // v4.19.2: this pane was picked up by hand
     const snap = layoutSnapshot();
     const plan = [];
     let how = '';
@@ -8174,6 +8178,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const cell = doc && doc.querySelector('#map .cell[data-i="' + idx + '"]');
     swBusy = true;
     if (cell) cell.classList.add('loading');
+    try { const ds = series.entry.__apDs; cmpPick(idx, ds ? [ds.displaySetInstanceUid, ds.seriesInstanceUid].filter(Boolean).map(String) : entryIds(series)); } catch (e) {}   // v4.19.2: loaded by hand
     let how = null;
     try { how = await swLoad(series.entry, idx); } catch (e) { log('series window load failed: ' + e.message); } finally { swBusy = false; }   // v3.86.0: never left "busy" by an error
     if (cell) {
@@ -9426,7 +9431,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
 
   // ---------------------------------------------------------------------------
   // Comparison toggle in the REPORTING window (v3.13).
-  //   When a prior is shown in a viewer pane, the viewer tells the reporting
+  //   When a prior is used in a viewer pane (v4.19.2), the viewer tells the reporting
   //   window (same site) which study it is. There, and only there, the script
   //   finds that study's row in Study History and switches on its "Toggle to
   //   indicate if you are comparing the current study with this examination".
@@ -9493,6 +9498,76 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     return null;
   }
+  // v4.19.2: a chest film ended up ticked in Study History though the radiologist never touched it.
+  // OnePacs hangs a prior with the same description beside the current study when the viewer opens,
+  // and every prior on screen was announced. Now a prior is announced only once it was USED: loaded
+  // into a pane by hand, scrolled (also along with the current study by Link), dragged on (W/L, zoom,
+  // pan, measure) or double-clicked. A plain click only selects the pane (often just before another
+  // series is loaded over it), so it does not count, and neither does hovering anything.
+  const CMPU = { used: new Set(), picks: new Map(), seen: new Map(), actAt: 0, down: null, last: { el: null, t: 0 } };
+  const cmpUseKey = (info) => (info.uid ? String(info.uid) : info.desc + '|' + JSON.stringify(info.stamp));
+  const cmpSeriesOf = (ids) => ids.series.filter(swNotImg).join();
+  function cmpPaneAt(target) {
+    if (!target || !target.closest || target.closest('[data-pan-revert-ui], [data-imp-box]')) return -1;
+    return swPanes().findIndex((p) => (p.closest('.viewportContainer') || p).contains(target));
+  }
+  function cmpUsePane(i) {   // the prior shown in pane i now
+    if (i < 0) return;
+    let info = null; try { const p = swPanes()[i]; info = p && studyInfoOfPane(p, i, swStudies() || []); } catch (e) {}
+    if (!info || info.current === true) return;
+    const k = cmpUseKey(info);
+    if (CMPU.used.has(k)) return;
+    CMPU.used.add(k); capMap(CMPU.used, 500);
+    cmpSoon();
+  }
+  // A series is on its way into pane i by the radiologist's hand. It counts once it is there: `want` =
+  // its ids when known, else whatever series replaces the one showing now.
+  function cmpPick(i, want) {
+    const p = swPanes()[i], known = !!(want && want.length); if (!p && !known) return;
+    CMPU.picks.set(i, { want: known ? want : null, was: p ? cmpSeriesOf(paneIds(p, i)) : '', until: Date.now() + 20000 });
+    cmpSoon();
+  }
+  function cmpUseCheck(panes) {
+    panes.forEach((p, i) => {
+      const ids = paneIds(p, i), ser = cmpSeriesOf(ids), img = imageIdOf(p);
+      const k = CMPU.picks.get(i);
+      if (k) {
+        if (Date.now() > k.until) CMPU.picks.delete(i);
+        else if (k.want ? k.want.some((v) => ids.series.includes(v)) : ser && ser !== k.was) { CMPU.picks.delete(i); cmpUsePane(i); }
+      }
+      // Same series, another slice, right after a wheel, drag or scroll key: it was scrolled (Link included).
+      const s = CMPU.seen.get(i);
+      if (s && s.ser === ser && s.img && img && s.img !== img && Date.now() - CMPU.actAt < 6000) cmpUsePane(i);
+      CMPU.seen.set(i, { ser, img });
+    });
+  }
+  function cmpUseWatch() {
+    const on = (t, fn) => window.addEventListener(t, (e) => { if (!e.isTrusted || !cfg.enabled || cfg.reportCompare === false) return; try { fn(e); } catch (er) {} }, { capture: true, passive: true });
+    on('wheel', (e) => {
+      CMPU.actAt = Date.now();
+      if (CMPU.last.el === e.target && Date.now() - CMPU.last.t < 1000) return;   // one look a second is enough
+      CMPU.last = { el: e.target, t: Date.now() };
+      cmpUsePane(cmpPaneAt(e.target));
+    });
+    on('pointerdown', (e) => { CMPU.down = { i: cmpPaneAt(e.target), x: e.clientX, y: e.clientY, thumb: !!(e.target.closest && e.target.closest('.thumbnailEntry')) }; });
+    on('pointerup', (e) => {
+      const d = CMPU.down; CMPU.down = null;
+      if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
+      if (d.i >= 0) { CMPU.actAt = Date.now(); cmpUsePane(d.i); }
+      else if (d.thumb) { const i = cmpPaneAt(document.elementFromPoint(e.clientX, e.clientY)); if (i >= 0) cmpPick(i); }   // OnePacs's side list, dragged onto a pane
+    });
+    on('drop', (e) => { const i = cmpPaneAt(e.target); if (i >= 0) cmpPick(i); });
+    on('dblclick', (e) => {
+      const i = cmpPaneAt(e.target);
+      if (i >= 0) cmpUsePane(i);
+      else if (e.target.closest && e.target.closest('.thumbnailEntry')) cmpPick(swActiveIndex(swPanes()));
+    });
+    on('keydown', (e) => {
+      if (!/^(Arrow|Page|Home|End)/.test(e.key) || isTyping(e.target)) return;
+      CMPU.actAt = Date.now();
+      if (/^Page/.test(e.key)) cmpPick(swActiveIndex(swPanes()));
+    });
+  }
   function cmpAnnounceTick() {
     if (cfg.reportCompare === false || !cfg.enabled) return;
     let studies = null; try { studies = swStudies(); } catch (e) {}
@@ -9502,7 +9577,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     // v3.82.2: "CR, SR XR ANKLE…" with no modality: split the modality list off the description.
     const split = (desc, mod) => { const m = !mod && modList().exec(String(desc || '')); return m ? { desc: String(desc).slice(m[0].length), mod: m[1] } : { desc, mod }; };
     const curInfo = Object.assign({ stamp: stampOf(cur.key) }, split(cur.desc, cur.mod));
-    const infos = swPanes().map((p, i) => studyInfoOfPane(p, i, studies));   // v3.86.0: once per pane (was twice)
+    const panesNow = swPanes();
+    try { cmpUseCheck(panesNow); } catch (e) {}   // v4.19.2
+    const infos = panesNow.map((p, i) => studyInfoOfPane(p, i, studies));   // v3.86.0: once per pane (was twice)
     let curUid = '';
     for (const x of infos) if (x && x.current === true && x.uid) curUid = x.uid;
     infos.forEach((info) => {
@@ -9510,6 +9587,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (info.current === true) return;
       if (info.current === null && !(info.uid && curUid && info.uid !== curUid)) return;   // from OnePacs's records: must be another study
       if (!info.stamp) return;
+      if (cfg.reportCompareUsed !== false && !CMPU.used.has(cmpUseKey(info))) return;   // v4.19.2: on screen, but not used
       const key = curInfo.desc + '|' + JSON.stringify(curInfo.stamp) + '>' + info.desc + '|' + JSON.stringify(info.stamp) + '|' + (info.uid || '') + '|' + (curUid || '');   // v3.88.0: + study ids
       if (cmpSent.has(key)) return;
       cmpSent.add(key); capMap(cmpSent, 500);
@@ -9935,7 +10013,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     });
   }
   function cmpWhy(w) {
-    const m = { 'prior not in Study History': 'This prior is not in the report\u2019s Study History.', 'more than one row matches, left alone': 'Two Study History rows match this prior, so neither was switched on. Use the toggle in Study History.', 'that row is linked to this report, not a comparison': 'This exam is linked to the report (read together), so it is not a comparison.', 'that row is the current study': 'That row is the study being read.', 'toggle not found in the row': 'The comparison toggle was not found in that Study History row.' };
+    const m = { 'prior not in Study History': 'This prior is not in the report\u2019s Study History.', 'more than one row matches, left alone': 'Two Study History rows match this prior, so neither was switched on. Use the toggle in Study History.', 'that row is linked to this report, not a comparison': 'This exam is linked to the report (read together), so it is not a comparison.', 'that prior\u2019s row is not showing': 'This prior\u2019s row is not showing in Study History (scrolled away or filtered out). Show it there, then try again.', 'that row is the current study': 'That row is the study being read.', 'toggle not found in the row': 'The comparison toggle was not found in that Study History row.' };
     return m[w] || String(w || 'Not added.');
   }
   function cmpNoteEl(doc) {
@@ -11275,6 +11353,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       // v3.88.0: OnePacs's own study id first: where the grid's records can be read and one row
       // carries the prior's UID, that row is the one. Otherwise date, time and description, as before.
       const byUid = rowOfUid(rs, msg.prior.uid);
+      // v4.19.2: Study History holds that exact study, but its row is not drawn now (scrolled away or
+      // filtered). Another study can have the same time and name, so wait rather than match by those.
+      if (!byUid && msg.prior.uid) { const P = priorsRecords(); if (P && P.recs && P.recs.some((x) => { try { return String(x.get('studyInstanceUID') || '') === String(msg.prior.uid); } catch (e) { return false; } })) return 'that prior\u2019s row is not showing'; }
       const hits = byUid ? [{ r: byUid, score: 99 }] : rs.filter((r) => sameStamp(r.stamp, msg.prior.stamp) && !sameStamp(r.stamp, msg.current.stamp) || (sameStamp(r.stamp, msg.prior.stamp) && normDesc(r.text).includes(want)))
         .map((r) => ({ r, score: rowScore(want, mod, r.text) }))
         .sort((a, b) => b.score - a.score);
