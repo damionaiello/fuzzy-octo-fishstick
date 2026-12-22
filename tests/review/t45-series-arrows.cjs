@@ -1,4 +1,4 @@
-// T44 (v4.23.0): outline up/down arrows inside the right edge of every pane step that pane's series
+// T45 (v4.23.0): outline up/down arrows inside the right edge of every pane step that pane's series
 // like Page Up/Down, without the keyboard. They stay off the text and side letter, let drags that
 // start elsewhere through, pass the wheel on to the image, and go away with their setting.
 // Set SHOT=/path/file.png to save a picture of the mock.
@@ -33,41 +33,41 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
 
   let s = await read();
   const of = (i) => s.navs.find((n) => inP(n, s.panes[i]));
-  R.check('T44a one pair in each of the four panes, near the right edge', s.navs.length === 4 && [0, 1, 2, 3].every((i) => of(i) && s.panes[i].r - of(i).r >= 20 && s.panes[i].r - of(i).r < 40), s);
-  R.check('T44a up above down, see-through, labeled, no tooltip', s.navs.every((n) => n.up.b <= n.down.t && /, 0\)$/.test(n.fill) && n.text === 'Series Nav' && !n.titled), s.navs);
-  R.check('T44a blue on the current study, purple on a prior', /10, 132, 255/.test(of(0).color) && /191, 90, 242/.test(of(2).color), s.navs.map((n) => n.color));
-  R.check('T44a off the side letter', of(0).b <= s.side.t || of(0).t >= s.side.b, [of(0), s.side]);
+  R.check('T45a one pair in each of the four panes, near the right edge', s.navs.length === 4 && [0, 1, 2, 3].every((i) => of(i) && s.panes[i].r - of(i).r >= 20 && s.panes[i].r - of(i).r < 40), s);
+  R.check('T45a up above down, see-through, labeled, no tooltip', s.navs.every((n) => n.up.b <= n.down.t && /, 0\)$/.test(n.fill) && n.text === 'Series Nav' && !n.titled), s.navs);
+  R.check('T45a blue on the current study, purple on a prior', /10, 132, 255/.test(of(0).color) && /191, 90, 242/.test(of(2).color), s.navs.map((n) => n.color));
+  R.check('T45a off the side letter', of(0).b <= s.side.t || of(0).t >= s.side.b, [of(0), s.side]);
   if (process.env.SHOT) await vp.screenshot({ path: process.env.SHOT });
 
   const start = await shows();
-  R.check('T44b start', start[0] === '1.2.3.2.0' && start[2] === '1.2.3.3.0', start);
+  R.check('T45b start', start[0] === '1.2.3.2.0' && start[2] === '1.2.3.3.0', start);
   const order = await vp.evaluate(() => { const T = window.__T; return T.swStepList(T.swStudies().find((x) => x.current)).map((x) => x.desc); });
   const nameOf = (id) => ['AX SOFT', 'AX LUNG', 'COR', 'SAG'][+id.split('.').pop()];
   await clickAt(of(0).down); let v = await shows();
-  R.check('T44b down = next series in the Page Down order, on its own pane', nameOf(v[0]) === order[order.indexOf('AX SOFT') + 1] && v[1] === start[1], { order, v });
+  R.check('T45b down = next series in the Page Down order, on its own pane', nameOf(v[0]) === order[order.indexOf('AX SOFT') + 1] && v[1] === start[1], { order, v });
   await clickAt(of(0).up); v = await shows();
-  R.check('T44b up = back to the series before', v[0] === start[0], v);
+  R.check('T45b up = back to the series before', v[0] === start[0], v);
   await vp.evaluate(() => window.Session.set('activeViewport', 0));
   const p0 = (await shows())[0];
   await clickAt(of(2).down); v = await shows();
-  R.check('T44c on a prior: only that prior pane steps, though another pane was selected', v[2] === '1.2.3.3.1' && v[0] === p0, v);
-  R.check('T44c and that pane is selected for the next key', (await sel()) === 2, await sel());
+  R.check('T45c on a prior: only that prior pane steps, though another pane was selected', v[2] === '1.2.3.3.1' && v[0] === p0, v);
+  R.check('T45c and that pane is selected for the next key', (await sel()) === 2, await sel());
   const used = await vp.evaluate(() => [...window.__T.CMPU.used]);
-  R.check('T44c the prior counts as used, as with Page Down', used.includes('1.2.3.3'), used);
+  R.check('T45c the prior counts as used, as with Page Down', used.includes('1.2.3.3'), used);
   await clickAt(of(2).down); v = await shows();
-  R.check('T44c at the last series it stays', v[2] === '1.2.3.3.1', v);
+  R.check('T45c at the last series it stays', v[2] === '1.2.3.3.1', v);
   const foc = await vp.evaluate(() => document.activeElement === document.body);
-  R.check('T44c the keyboard stays with the viewer', foc, foc);
+  R.check('T45c the keyboard stays with the viewer', foc, foc);
   await vp.keyboard.press('PageUp'); await sleep(600); v = await shows();
-  R.check('T44c Page Up then acts on the same pane', v[2] === '1.2.3.3.0', v);
+  R.check('T45c Page Up then acts on the same pane', v[2] === '1.2.3.3.0', v);
 
   // Quick clicks while the page's own text moves: the arrow stays under the pointer.
   await vp.mouse.move(...mid(of(1).down)); const at = of(1);
   await vp.evaluate(() => { const m = document.createElement('div'); m.textContent = 'L'; m.style.cssText = 'position:absolute;top:48%;right:40px;font:14px/16px sans-serif'; document.querySelectorAll('.imageViewerViewportOverlay')[1].appendChild(m); });
   await sleep(2200); s = await read();
-  R.check('T44d it does not move away while the pointer is on it', of(1).t === at.t, [at.t, of(1).t]);
+  R.check('T45d it does not move away while the pointer is on it', of(1).t === at.t, [at.t, of(1).t]);
   await vp.mouse.move(700, 100); await sleep(2200); s = await read();
-  R.check('T44d it moves off the text once the pointer leaves', of(1).t !== at.t, [at.t, of(1).t]);
+  R.check('T45d it moves off the text once the pointer leaves', of(1).t !== at.t, [at.t, of(1).t]);
 
   // A drag that starts on the image passes through the arrows.
   const a = mid(of(0).down);
@@ -75,9 +75,9 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   const before = await shows();
   await vp.mouse.move(a[0] - 200, a[1]); await vp.mouse.down(); await vp.mouse.move(a[0] - 60, a[1]); await vp.mouse.move(a[0], a[1]); await vp.mouse.up(); await sleep(400);
   const hits = await vp.evaluate(() => window.__hits);
-  R.check('T44e a drag that ends over an arrow stays on the image and steps nothing', hits.includes('mouseup:image') && !hits.slice(1).includes('mousemove:arrow') && JSON.stringify(await shows()) === JSON.stringify(before), hits);
+  R.check('T45e a drag that ends over an arrow stays on the image and steps nothing', hits.includes('mouseup:image') && !hits.slice(1).includes('mousemove:arrow') && JSON.stringify(await shows()) === JSON.stringify(before), hits);
   await vp.mouse.move(a[0] - 200, a[1]); await vp.mouse.move(a[0], a[1]);
-  R.check('T44e afterwards the arrow can be clicked again', await vp.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest('[data-series-nav]'), a));
+  R.check('T45e afterwards the arrow can be clicked again', await vp.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest('[data-series-nav]'), a));
 
   // The wheel over an arrow reaches the pane under it, once per notch; reversed scrolling is kept.
   await vp.evaluate(() => { window.__wh = []; document.querySelectorAll('.imageViewerViewport')[0].addEventListener('wheel', (e) => window.__wh.push(e.deltaY)); });
@@ -85,17 +85,17 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   await vp.evaluate(() => window.__T.toggleFlip(window.cornerstone.getEnabledElements()[0].element));
   await vp.mouse.wheel(0, 100); await sleep(200);
   const wh = await vp.evaluate(() => window.__wh);
-  R.check('T44f the wheel over an arrow scrolls the pane, reversed when that series is', wh.length === 2 && wh[0] > 0 && wh[1] < 0, wh);
+  R.check('T45f the wheel over an arrow scrolls the pane, reversed when that series is', wh.length === 2 && wh[0] > 0 && wh[1] < 0, wh);
   const w0 = (await shows())[0];
   await vp.keyboard.down('Shift'); await vp.mouse.wheel(0, 100); await vp.keyboard.up('Shift'); await sleep(600);
-  R.check('T44f Shift + wheel over an arrow still steps the series', (await shows())[0] !== w0, await shows());
+  R.check('T45f Shift + wheel over an arrow still steps the series', (await shows())[0] !== w0, await shows());
 
   await vp.evaluate(() => { window.__T.cfg.seriesArrows = false; window.__T.navTick(); });
-  R.check('T44g off in the settings: gone', (await read()).navs.length === 0);
+  R.check('T45g off in the settings: gone', (await read()).navs.length === 0);
   await vp.evaluate(() => { window.__T.cfg.seriesArrows = true; window.__T.navTick(); });
-  R.check('T44g on again: back', (await read()).navs.length === 4);
+  R.check('T45g on again: back', (await read()).navs.length === 4);
   const listed = await vp.evaluate(() => window.__T.navResolve().some((p) => p.id === 'mouse' && JSON.stringify(p.sections.map((x) => x.items.map((i) => i.k))).includes('seriesArrows')));
-  R.check('T44g the switch is on the Mouse page of the settings', listed);
-  R.check('T44 no page errors', errs.length === 0 && (await vp.evaluate(() => window.__errors.length)) === 0, errs);
+  R.check('T45g the switch is on the Mouse page of the settings', listed);
+  R.check('T45 no page errors', errs.length === 0 && (await vp.evaluate(() => window.__errors.length)) === 0, errs);
   await browser.close(); process.exit(R.failed() ? 1 : 0);
 })().catch((e) => { console.log('FAIL suite crashed: ' + (e && e.stack || e)); process.exit(1); });
