@@ -29,6 +29,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   await vp.setViewportSize({ width: 1500, height: 900 });
   await vp.goto(HOST + '/viewer/view/123456789');
   await sleep(3500);
+  await vp.evaluate(() => { window.__T.cfg.historyBtnShape = 'pill'; });   // v4.16.0: the tall outline is the default now (t38); this suite tests the small button
   await vp.evaluate(() => window.__mock.load(2, 1, 0, 'test')); await sleep(800);
   await vp.evaluate(() => {
     for (const en of window.cornerstone.getEnabledElements()) { const d = en.image.data, o = d.string; if (o('x0020000d') === '1.2.3.2') d.string = (t) => (t === 'x001021b0' ? 'Shortness of breath' : o(t)); }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.15.0
+// @version      4.16.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.15.0';
+  const SCRIPT_VERSION = '4.16.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -255,6 +255,7 @@
     clinicalHistory: true,      // v4.9.0: "📋 History" chip + box: the current study's order history (reporting window) and DICOM history, larger than OnePacs's blue top-left text
     historyChip: false,         // v4.9.0: the chip in the toolbar row (hover = read, click = keep open); off since v4.10.0 (pane buttons instead)
     historyPaneBtn: true,       // v4.10.0 (owner): "📋 History" button at the top left of every pane, where OnePacs's blue history line was
+    historyBtnShape: 'tall',    // v4.16.0 (the radiologist): 'tall' = see-through outline with the word sideways, left edge of the pane at mid-height (a short sideways mouse move) | 'pill' = small button at the top left
     historyList: true,          // v4.9.0: hovering the CURRENT study's modality box in the series window shows the same box
     historyHideBlue: true,      // v4.9.0 (owner): hide OnePacs's small blue history line at the top left (the History box replaces it)
     historyW: 480,              // v4.9.0: history box width (px)
@@ -2669,9 +2670,10 @@
       { k: 'impressionBtnSize', label: 'Impression button shape', type: 'select', opts: [['large', 'Large pill'], ['square', 'Square box'], ['small', 'Small pill']] },
       { k: 'clinicalHistory', label: 'Clinical history box (order + DICOM history of each pane\u2019s study)', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, when: 'within a few seconds, in an open reporting window too', help: 'The order\u2019s history is read (read only) from the open reporting window; the DICOM history from the current study\u2019s images.' },
       { k: 'historyChip', label: '\u201c\ud83d\udccb History\u201d chip in the toolbar row', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Hover to read, click to keep open. Never on the image.' },
-      { k: 'historyPaneBtn', label: '\u201c\ud83d\udccb History\u201d button at the top left of every pane', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Where OnePacs\u2019s small blue history line was. Hover to read that pane\u2019s study history, click to keep it open. Dim = no history found.' },
+      { k: 'historyPaneBtn', label: '\u201c\ud83d\udccb History\u201d button on every pane', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Hover to read that pane\u2019s study history, click to keep it open. Gray = no history found.' },
+      { k: 'historyBtnShape', label: 'History button shape', type: 'select', opts: [['tall', 'Tall outline, left edge, mid-height'], ['pill', 'Small button, top left']], apply: () => { try { histTick(); } catch (e) {} }, help: 'Tall: a see-through outline with the word sideways. It moves up or down to stay off the image\u2019s own markers and text.' },
       { k: 'historyHideBlue', label: 'Hide OnePacs\u2019s small blue history text at the top left (the box replaces it)', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Only hidden, never changed. Comes back when this or the History chip is off.' },
-      { k: 'historyList', label: 'History when hovering the current study\u2019s modality box in the series window', type: 'bool' },
+      { k: 'historyList', label: 'History when hovering the current study\u2019s modality box in the series window', type: 'bool', apply: () => { try { histListMark(); } catch (e) {} }, help: 'The box gets a blue outline only when there is a history to read.' },
       { k: 'historyW', label: 'History box width', type: 'num', min: 300, max: 800, step: 10, unit: 'px' },
       { label: 'Copy the history check', type: 'action', run: () => { const t = histCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { k: 'allPriors', label: 'List every Study History prior in the pop-out (loaded when clicked)', type: 'bool', when: 'on the next case', help: 'OnePacs opens the viewer with only the priors it rates related (about 10 with the same exam name). With this on, the pop-out also lists the rest of the reporting window’s Study History. A prior is asked from OnePacs only when you click it, through OnePacs’s own viewer call. Only studies of the same patient are added. Needs this case’s report open.' },
@@ -2759,7 +2761,7 @@
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
       { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
-      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyChip', 'historyHideBlue', 'historyList', 'historyW', 'L:Copy the history check'] },
+      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'historyW', 'L:Copy the history check'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
       { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportLinked'] },
     ] },
@@ -6267,7 +6269,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       n.classList.toggle('pri', !s.current && !s.linked);
       n.classList.toggle('virt', !!s.virtual);
       n.classList.toggle('samemod', !s.current && curMods.length > 0 && swImageMods(s.mod).some((m) => curMods.includes(m)));   // v3.97.0
-      n.title = s.current ? 'Current study (the one being read)' : s.linked ? 'Linked: read together with the current study' : s.virtual ? 'From Study History (not opened with the viewer). Click to load it from OnePacs.' : '';
+      // v4.16.0 (the radiologist): the browser's white tooltip covered the boxes that open from the
+      // modality icon, so it is on the study name only, never on the icon.
+      n.querySelector('.n').title = s.linked ? 'Linked: read together with the current study' : s.virtual ? 'From Study History (not opened with the viewer). Click to load it from OnePacs.' : '';
       n.querySelector('.n').textContent = s.desc || 'Study';
       // v3.22.3: same-day time is plain text (soft mint since v3.23.3, cfg.swTimeColor) just LEFT of the pill (no dot); pills are right-justified, so the dates line up.
       n.querySelector('.d').innerHTML = (s.current ? '<span class="ctag">CURRENT</span>' : '') + (s.linked ? '<span class="ltag">LINKED</span>' : '') + '<span class="tdp">' + (s.showTime && s.timeText ? '<span class="tml">' + esc(s.timeText) + '</span>' : '') + (!s.dateText ? '' : '<span class="dp' + (s.current ? '' : ' prior') + (s.recent ? ' recent' : '') + '">' + yearHtml(s.dateText, !s.current && !s.recent) + '</span>') + '</span>';   // v3.62.2: time + date kept together, time LEFT of the date on every row (CURRENT/LINKED tag above)
@@ -9916,7 +9920,6 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (b) return b;
     b = document.createElement('button'); b.type = 'button';
     b.setAttribute('data-pan-revert-ui', '1'); b.setAttribute('data-hist-btn', '1');
-    b.textContent = '\ud83d\udccb History';
     b.addEventListener('mouseenter', () => { clearTimeout(HIST.hideT); clearTimeout(HIST.showT); HIST.showT = setTimeout(() => { const u = b.dataset.uid; if (u) histOpen(false, histTargetOf(u, pane), b); }, 120); });
     b.addEventListener('mouseleave', () => { clearTimeout(HIST.showT); if (HIST.el && !HIST.pinned) histHideSoon(); });
     b.addEventListener('click', (e) => { e.stopPropagation(); const u = b.dataset.uid; if (!u) return; if (HIST.el && HIST.anchor === b && HIST.pinned) histClose(); else if (HIST.el && HIST.anchor === b) HIST.pinned = true; else histOpen(true, histTargetOf(u, pane), b); });
@@ -9942,8 +9945,33 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     return { left: r.left + 8, top: r.top + 8 };
   }
+  // v4.16.0 (the radiologist: "a lateral mouse move to a vertical target"): a tall see-through
+  // outline at the pane's left edge, centered at mid-height. It slides up or down (then shrinks) to
+  // stay off anything already written there: the left/right side letter, corner text, the
+  // Impression button.
+  const HIST_TALL = { w: 26, h: 120, gap: 4 };
+  function histTallSpot(pane, r) {
+    const x0 = r.left, x1 = r.left + HIST_TALL.gap + HIST_TALL.w + 2, busy = [];
+    const add = (q) => { if (q.width > 0 && q.height > 0 && q.left < x1 && q.right > x0 && q.bottom > r.top && q.top < r.bottom) busy.push([q.top - 4, q.bottom + 4]); };
+    let root = pane; for (let k = 0; k < 5 && root.parentElement && !root.querySelector('.imageViewerViewportOverlay'); k++) root = root.parentElement;
+    for (const x of root.querySelectorAll('*')) {
+      if (x.children.length || x.closest('[data-pan-revert-ui]') || x.classList.contains('prv-hist-hide') || !(x.textContent || '').trim()) continue;
+      add(x.getBoundingClientRect());
+    }
+    for (const x of document.querySelectorAll('[data-imp-btn]')) if (x.style.display !== 'none') add(x.getBoundingClientRect());
+    const mid = r.top + r.height / 2;
+    for (const h of [HIST_TALL.h, 90, 64]) {
+      const lo = r.top + 4, hi = r.bottom - 4 - h, want = mid - h / 2;
+      const ok = [want, ...busy.map((b) => b[0] - h), ...busy.map((b) => b[1])]
+        .filter((t) => t >= lo && t <= hi && !busy.some((b) => t < b[1] && t + h > b[0]))
+        .sort((a, b) => Math.abs(a - want) - Math.abs(b - want));
+      if (ok.length) return { top: ok[0], h };
+    }
+    return { top: mid - 32, h: 64 };
+  }
   function histPaneTick() {
     const on = histOn() && cfg.historyPaneBtn !== false;
+    const tall = cfg.historyBtnShape !== 'pill', shape = tall ? 'tall' : 'pill';
     const keep = new Set();
     if (on) {
       const panes = swPanes();
@@ -9959,15 +9987,31 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         const c = histCount(uid), tg = histTargetOf(uid, pane);
         const col = tg.isCur ? cfg.paneColorCur || '#0a84ff' : cfg.paneColorPrior || '#bf5af2';
         const st = c.n ? 'ok' : c.known ? 'none' : 'wait';
-        if (b.dataset.st !== st || b.dataset.cur !== String(tg.isCur)) {
-          b.dataset.st = st; b.dataset.cur = String(tg.isCur);
-          b.title = (tg.isCur ? 'Current study' : 'Prior') + ' \u2014 ' + (st === 'ok' ? 'clinical history (order and/or images)' : st === 'none' ? 'no history on the order or in the images' : 'no history in the images; the order is read from the reporting window when it is open') + '.\nHover to read, click to keep open.';
-          b.style.cssText = UI_BASE + 'position:fixed;z-index:2147483645;display:block;padding:2px 9px;border-radius:9px;cursor:pointer;white-space:nowrap;font:600 12px/1.35 system-ui,sans-serif;' +
-            'border:1px solid ' + (st === 'ok' ? col : 'rgba(150,150,150,.6)') + ';background:' + (st === 'ok' ? hexRgba(col, 0.3) : 'rgba(20,20,20,.75)') + ';color:' + (st === 'ok' ? '#fff' : '#999') + ';';
+        if (b.dataset.st !== st || b.dataset.cur !== String(tg.isCur) || b.dataset.shape !== shape) {
+          b.dataset.shape = shape; b.dataset.st = st; b.dataset.cur = String(tg.isCur);
+          // aria-label, not title: the browser's white tooltip covered the History box.
+          b.setAttribute('aria-label', (tg.isCur ? 'Current study' : 'Prior') + ': ' + (st === 'none' ? 'no history found' : 'clinical history'));
+          const base = UI_BASE + 'position:fixed;z-index:2147483645;cursor:pointer;white-space:nowrap;';
+          if (tall) {
+            b.textContent = 'History';
+            b.style.cssText = base + 'display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:' + HIST_TALL.w + 'px;padding:0;border-radius:999px;background:transparent;writing-mode:vertical-rl;transform:rotate(180deg);font:600 13px/1 system-ui,sans-serif;letter-spacing:.04em;text-shadow:0 0 3px #000,0 0 3px #000;' +
+              'border:2px solid ' + (st === 'ok' ? col : 'rgba(150,150,150,.45)') + ';color:' + (st === 'ok' ? col : 'rgba(170,170,170,.6)') + ';';
+          } else {
+            b.textContent = '\ud83d\udccb History';
+            b.style.cssText = base + 'display:block;padding:2px 9px;border-radius:9px;font:600 12px/1.35 system-ui,sans-serif;' +
+              'border:1px solid ' + (st === 'ok' ? col : 'rgba(150,150,150,.6)') + ';background:' + (st === 'ok' ? hexRgba(col, 0.3) : 'rgba(20,20,20,.75)') + ';color:' + (st === 'ok' ? '#fff' : '#999') + ';';
+          }
         }
-        const sp = histBtnSpot(pane, r);
-        b.style.left = Math.round(Math.max(r.left + 2, Math.min(sp.left, r.right - 110))) + 'px';
-        b.style.top = Math.round(Math.max(r.top + 2, Math.min(sp.top, r.bottom - 30))) + 'px';
+        if (tall) {
+          const sp = histTallSpot(pane, r);
+          b.style.height = sp.h + 'px';
+          b.style.left = Math.round(r.left + HIST_TALL.gap) + 'px';
+          b.style.top = Math.round(sp.top) + 'px';
+        } else {
+          const sp = histBtnSpot(pane, r);
+          b.style.left = Math.round(Math.max(r.left + 2, Math.min(sp.left, r.right - 110))) + 'px';
+          b.style.top = Math.round(Math.max(r.top + 2, Math.min(sp.top, r.bottom - 30))) + 'px';
+        }
         b.style.right = 'auto'; b.style.bottom = 'auto';
         mountUi(b);
         keep.add(pane);
@@ -9980,7 +10024,25 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function histTick() {
     try { histHideBlue(); } catch (e) {}
     try { histPaneTick(); } catch (e) {}
+    try { histListMark(); } catch (e) {}
     histChipRender();
+  }
+  // v4.16.0 (the radiologist: "if there's no outline, no reason to look"): in the series window the
+  // current study's modality icon has a blue outline only when a history was found. `outline`, so
+  // the priors' purple report cue (box-shadow) is untouched.
+  function histListMark() {
+    const doc = swDoc(); if (!doc) return;
+    const uid = histOn() && cfg.historyList !== false ? histCurUid() : '';
+    if (uid) { const o = HIST.order.get(uid); if (!o || (!o.pending && !o.answered && Date.now() - o.t > 15e3)) histOrder(uid).then(() => { try { histListMark(); } catch (e) {} }); }
+    const any = !!uid && histCount(uid).n > 0;
+    for (const n of doc.querySelectorAll('.study[data-key]')) {
+      const m = n.querySelector('.mod'); if (!m) continue;
+      const v = any && n.classList.contains('cur') ? '1' : '';
+      if ((m.dataset.hist || '') === v) continue;
+      m.dataset.hist = v;
+      m.style.outline = v ? '2.5px solid ' + (cfg.paneColorCur || '#0a84ff') : '';
+      m.style.outlineOffset = v ? '1px' : '';
+    }
   }
   // v4.9.0 (owner): the box replaces OnePacs's small blue history line at the top left of each
   // pane, so that line is hidden (visibility only; OnePacs's text is untouched and comes back
@@ -10110,7 +10172,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const sub = doc.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;'; sub.textContent = opts.sub || '';
     hd.append(ttl, sub);
     if (!opts.list) {
-      const x = doc.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.title = 'Close (Esc)';
+      const x = doc.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Close');
       x.style.cssText = 'margin-left:auto;flex:none;width:20px;height:20px;border-radius:10px;border:0;padding:0;background:rgba(255,255,255,.12);color:#ddd;font:12px/20px system-ui;cursor:pointer;';
       x.addEventListener('click', (e) => { e.stopPropagation(); histClose(); });
       hd.appendChild(x);
@@ -10168,7 +10230,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (HIST.el) histClose();
     const an = anchor || HIST.chip;
     const a = an && an.isConnected ? an.getBoundingClientRect() : { left: 20, bottom: 60 };
-    const box = histBuild(document, window, { left: a.left, top: a.bottom + 6 }, { sub: tg.sub, prior: !tg.isCur });
+    const box = histBuild(document, window, an && an.dataset.shape === 'tall' ? { left: a.right + 6, top: a.top } : { left: a.left, top: a.bottom + 6 }, { sub: tg.sub, prior: !tg.isCur });
     HIST.elUid = uid; HIST.anchor = an; HIST.from = anchor ? 'pane' : 'chip'; HIST.pane = tg.pane || null;
     box.addEventListener('mouseenter', () => clearTimeout(HIST.hideT));
     box.addEventListener('mouseleave', () => { if (!HIST.pinned) histHideSoon(); });
@@ -10200,7 +10262,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const no = o && !o.pending ? o.list.length : 0;
     const any = n + no > 0, known = o && !o.pending && o.answered;
     c.textContent = '📋 History' + (any ? '' : known ? ': none' : '');
-    c.title = (tg.isCur ? 'Current study' : 'Selected prior') + ' \u2014 ' + (!uid ? 'clinical history' : (any ? 'Clinical history: ' + (no ? 'order' + (n ? ' + images' : '') : 'images only') : known ? 'No history on the order or in the images' : 'No history in the images; the order is read from the reporting window when it is open')) + '.\nShows the selected pane\u2019s study. Hover to read, click to keep open.';
+    c.setAttribute('aria-label', (tg.isCur ? 'Current study' : 'Selected prior') + ': ' + (known && !any ? 'no history found' : 'clinical history'));   // no title: the browser's tooltip covered the box
     const col = tg.isCur ? cfg.paneColorCur || '#0a84ff' : cfg.paneColorPrior || '#bf5af2';
     if (!tg.isCur) c.textContent = c.textContent.replace('History', 'History \u00b7 prior');
     c.style.cssText = UI_BASE + 'position:fixed;z-index:2147483646;display:block;padding:3px 10px;border-radius:10px;cursor:pointer;white-space:nowrap;font:600 12px/1.4 system-ui,sans-serif;' +
