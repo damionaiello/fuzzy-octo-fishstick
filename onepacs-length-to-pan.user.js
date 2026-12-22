@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.19.2
+// @version      4.20.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.19.2';
+  const SCRIPT_VERSION = '4.20.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -2634,7 +2634,7 @@
       { k: 'swRaise', label: 'Clicking an image brings the window to the front', type: 'bool', help: 'Only clicks on an image, so toolbar menus aren\u2019t interrupted.' },
       { k: 'swPaneDrag', label: 'Drag one map pane onto another', type: 'select', opts: [['swap', 'Swap the two panes'], ['copy', 'Copy (both panes show it)'], ['off', 'Off']], help: 'Drag a pane in the map at the top of the series window onto another pane. Swap: the two series trade places, keeping slice, zoom and W/L. Copy: the target shows the same series and the source keeps it. Hold Shift as you let go to do the other one.' },
       { k: 'swDragToViewer', label: 'Drag thumbnails out of the window onto viewer panes', type: 'bool', help: 'Hold the button and drag a thumbnail across into the viewer; the pane under the pointer lights up. The map still works too.' },
-      { k: 'swFloatDbl', label: 'Double-click a thumbnail to open it in a floating viewer', type: 'bool', help: 'Look at a prior in its own small window without changing the viewer\u2019s panes. Scroll, W/L, zoom and pan there; the next double-click shows its series in the same window. A single click still loads into the selected pane, after a short wait (about a third of a second) to tell it from a double-click.' },
+      { k: 'swFloatDbl', label: 'Double-click a thumbnail to open it in a floating viewer', type: 'bool', help: 'Look at a prior in its own small window without changing the viewer\u2019s panes. Your mouse buttons, two-button drags and W/L presets work there as in the viewer; the next double-click shows its series in the same window. A single click still loads into the selected pane, after a short wait (about a third of a second) to tell it from a double-click.' },
       { h: 'Study list and thumbnails' },
       { k: 'swMaxStudies', label: 'Studies shown side by side (most)', type: 'num', min: 1, max: 10, step: 1, unit: '', apply: swRefresh },
       { k: 'swAutoPrior', label: 'Also tick the newest relevant prior when the window opens', type: 'bool', when: 'next window open', help: 'Off: only the current study is ticked; tick each prior you want.' },
@@ -7937,7 +7937,158 @@ header .i.busy::after{content:' \\2022 loading';color:#ff9f0a}
 #bar{position:relative;background:#111;cursor:pointer}
 #bar i{position:absolute;left:2px;right:2px;border-radius:4px;background:#0a84ff;min-height:6px}
 footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-top:.5px solid rgba(255,255,255,.08)}
-#msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#98989d;font-size:14px;pointer-events:none}`;
+#msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#98989d;font-size:14px;pointer-events:none}
+#wlm{position:absolute;width:0;height:0;z-index:5}
+#wlm .rg{position:absolute;left:-123px;top:-81px;width:246px;height:162px;border-radius:50%;border:1px dashed rgba(240,160,48,.45);background:rgba(0,0,0,.35)}
+#wlm .c{position:absolute;left:-20px;top:-7px;width:40px;text-align:center;font:600 10px system-ui,sans-serif;color:#f0a030}
+#wlm button{position:absolute;width:66px;height:40px;border-radius:20px;cursor:pointer;padding:0;background:rgba(40,28,8,.95);border:1px solid #f0a030;color:#ffd9a0;font:600 11px/1.1 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.6)}
+#wlm button:hover{background:#6b4510}
+#wlm small{display:block;font:500 9px system-ui,sans-serif;color:#c9a46a}`;
+
+  // --- v4.20.0: the radiologist's own mouse buttons and W/L presets in the floating viewer ---
+  // Mouse: the left and right buttons do what the viewer's toolbar says they do at that moment
+  // (a measuring tool on the left counts as the usual tool it goes back to), the two-button drags
+  // are the ones set in ⚙, and Reverse zoom / Flip scroll apply here too. Speeds follow the
+  // viewer's own tools (cornerstoneTools).
+  const fvTool = (t) => { t = String(t || ''); return /stack|scroll/i.test(t) ? 'stack' : /^zoom/i.test(t) ? 'zoom' : /^mag/i.test(t) ? 'mag' : /w\/l|level|window/i.test(t) ? 'wl' : /^pan/i.test(t) ? 'pan' : null; };
+  const FV_TOOL_NAME = { stack: 'Stack', zoom: 'Zoom', mag: 'Mag', wl: 'W/L', pan: 'Pan' };
+  function fvButtonTool(button) {
+    if (button === 1) return 'pan';
+    if (button === 2) return fvTool(readTool(1)) || 'zoom';
+    return fvTool(readTool(0)) || (cfg.returnTool && cfg.returnTool !== 'auto' && fvTool(cfg.returnTool)) || fvTool(cfg.lastLeftTool) || 'pan';
+  }
+  function fvFooter(note) {
+    const doc = fvDoc(); if (!doc) return;
+    const s = FV.st, f = doc.querySelector('footer');
+    clearTimeout(s.noteT);
+    if (note) { f.textContent = note; f.style.color = '#ffd9a0'; s.noteT = setTimeout(() => fvFooter(), 2500); return; }
+    f.style.color = '';
+    const ch = cfg.chords || {}, L = ['Left: ' + FV_TOOL_NAME[fvButtonTool(0)], 'Right: ' + FV_TOOL_NAME[fvButtonTool(2)]];
+    if (ch['middle+right']) L.push('Wheel+Right: ' + ch['middle+right']);
+    if (ch['left+right']) L.push('Left+Right: ' + ch['left+right']);
+    L.push('Right-click: W/L presets', 'Dbl-click: fit', 'Esc: close');
+    f.textContent = L.join(' \u00b7 ');
+    f.title = 'The mouse buttons follow the viewer\u2019s toolbar. Wheel, arrow keys, Page Up/Down: images. Middle drag or Shift + left drag: pan. Your OnePacs W/L preset keys work here. R: reset. I: invert.';
+  }
+  function fvFlipped(s) {
+    if (!s.img || !cfg.flipSeries) return false;
+    let study = s.studyUid;
+    try { if (!study) { const g = cs().metaData.get('generalStudyModule', s.img.imageId); study = g && g.studyInstanceUID; } } catch (e) {}
+    try { return !!(study && cfg.flipSeries[flipKeyOfImage(s.img, study)]); } catch (e) { return false; }
+  }
+  // One step of a drag with a tool. g = the drag in progress.
+  function fvDrag(s, g, mode, dx, dy, ev) {
+    if (mode === 'wl') {
+      const w0 = fvWl(s); s.wl = { ww: Math.max(1, w0.ww + dx * w0.k), wc: w0.wc + dy * w0.k }; fvRebase();
+    } else if (mode === 'zoom') {
+      const z0 = s.zoom; s.zoom = Math.min(20, Math.max(0.1, z0 * Math.pow(1.7, (cfg.invertZoom ? -dy : dy) / 100)));
+      s.panX *= s.zoom / z0; s.panY *= s.zoom / z0;     // the middle of the window stays put
+    } else if (mode === 'pan') { s.panX += dx; s.panY += dy; }
+    else if (mode === 'stack') {
+      const per = Math.max(2, ev.currentTarget.clientHeight / Math.max(s.ids.length, 8));
+      g.acc = (g.acc || 0) + (g.flip ? -dy : dy);
+      const n = Math.trunc(g.acc / per);
+      if (n) { g.acc -= n * per; fvShow(s.i + n); }
+      return;
+    } else if (mode === 'mag') s.mag = { x: ev.offsetX, y: ev.offsetY };
+    fvDraw();
+  }
+  function fvSetWl(ww, wc, name) {
+    const s = FV.st; if (!s || !s.img) return;
+    if (s.img.color) { fvFooter('W/L presets do not apply to color images.'); return; }
+    s.wl = ww == null ? null : { ww: +ww, wc: +wc };
+    fvRebase(); fvDraw(); fvFooter('W/L ' + name + (ww == null ? '' : '  ' + Math.round(ww) + ' / ' + Math.round(wc)));
+  }
+  // The same presets the right-click ring shows for this kind of image, plus the image's own W/L.
+  function fvPresets(s) {
+    if (!s.img || s.img.color) return [];
+    const own = { n: 'Original', sub: 'from image', run: () => fvSetWl(null, null, 'Original') };
+    if (cfg.plainFilmRing !== false && pfIsPlain({ modality: s.modality })) return [{ n: 'Auto', sub: 'histogram', run: () => {
+      const w = pfAutoWindow(s.img, !!s.invert !== fvImgInv(s.img)); if (w) fvSetWl(w.ww, w.wc, 'Auto'); else fvFooter('Auto W/L: this image is flat (one value).'); } }, own];
+    const mods = String(cfg.wlPresetModalities || 'CT').toUpperCase();
+    const on = cfg.wlPresetsOn !== false && Array.isArray(cfg.wlPresets) && (mods === '*' || mods.split(/[^A-Z]+/).includes(s.modality));
+    return (on ? cfg.wlPresets.filter((p) => p && p.n && +p.ww > 0).slice(0, 8) : []).concat(own);
+  }
+  function fvMenuClose() { const d = fvDoc(), m = d && d.getElementById('wlm'); if (m) m.remove(); return !!m; }
+  function fvMenu(x, y) {
+    fvMenuClose();
+    const s = FV.st, doc = fvDoc(), list = fvPresets(s);
+    if (!list.length) { fvFooter('No W/L presets for this image.'); return; }
+    const cv = doc.getElementById('cv'), m = doc.createElement('div'); m.id = 'wlm';
+    const fitIn = (v, half, size) => (size < 2 * half ? size / 2 : Math.min(size - half, Math.max(half, v)));
+    m.style.left = fitIn(x, 126, cv.clientWidth) + 'px'; m.style.top = fitIn(y, 84, cv.clientHeight) + 'px';
+    m.innerHTML = '<div class="rg"></div><div class="c">W/L</div>';
+    list.forEach((p, i) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / list.length, b = doc.createElement('button');
+      b.type = 'button'; b.dataset.preset = p.n;
+      b.innerHTML = esc(p.n) + '<small>' + esc(p.sub || (p.ww + ' / ' + p.wc)) + '</small>';
+      b.style.left = 88 * Math.cos(a) - 33 + 'px'; b.style.top = 55 * Math.sin(a) - 20 + 'px';
+      b.addEventListener('click', () => { fvMenuClose(); if (p.run) p.run(); else fvSetWl(p.ww, p.wc, p.n); });
+      m.appendChild(b);
+    });
+    for (const t of ['pointerdown', 'dblclick']) m.addEventListener(t, (e) => e.stopPropagation());
+    cv.appendChild(m);
+  }
+  // OnePacs's own numbered W/L presets (its shortcut keys). Their values live inside OnePacs, so its
+  // own command is asked: it runs once with cornerstone's setViewport held back, the W/L it wanted to
+  // set is noted, and nothing changes in the viewer's panes. If it sets the W/L some other way, the
+  // panes are put back at once (in the same step, or within 0.3 s if OnePacs is late).
+  let fvAsking = false;
+  async function fvAskPreset(id) {
+    const L = opLive(), cmd = L && L.cmds[id], C = cs();
+    if (!cmd || typeof cmd.action !== 'function' || !C || fvAsking) return null;
+    const voiOf = (el) => { try { const v = C.getViewport(el); return v && v.voi ? { ww: +v.voi.windowWidth, wc: +v.voi.windowCenter } : null; } catch (e) { return null; } };
+    const before = enabledEls().map((el) => [el, voiOf(el), imageIdOf(el)]).filter((x) => x[1]);
+    const orig = C.setViewport;
+    let got = null;
+    const undo = () => {
+      for (const [el, v, img] of before) {
+        const n = voiOf(el);
+        if (!n || imageIdOf(el) !== img || (n.ww === v.ww && n.wc === v.wc)) continue;
+        got = got || n;
+        try { const vp = C.getViewport(el); vp.voi.windowWidth = v.ww; vp.voi.windowCenter = v.wc; orig.call(C, el, vp); } catch (e) {}
+      }
+    };
+    fvAsking = true;
+    lastInput = { els: [], t: 0 };       // nothing here may spread to linked panes
+    try {
+      try {
+        C.setViewport = function (el, vp) { if (vp && vp.voi && +vp.voi.windowWidth > 0) got = { ww: +vp.voi.windowWidth, wc: +vp.voi.windowCenter }; };
+        cmd.action(cmd.params);
+      } catch (e) { log('floating viewer: preset ' + id + ': ' + e.message); } finally { C.setViewport = orig; }
+      undo();
+      for (let k = 0; k < 10 && !got; k++) { await sleep(30); undo(); }
+    } finally { fvAsking = false; }
+    return got && isFinite(got.wc) ? got : null;
+  }
+  async function fvPresetKey(x) {
+    const s = FV.st, gen = s.gen;
+    if (/default/i.test(x.id) || /default/i.test(x.name)) { fvSetWl(null, null, 'Original'); return; }
+    const v = await fvAskPreset(x.id);
+    if (FV.st !== s || s.gen !== gen) return;
+    if (v) fvSetWl(v.ww, v.wc, String(x.name).replace(/^W\/L Preset:?\s*/i, '') || 'preset');
+    else fvFooter('OnePacs did not give the values of ' + x.name + '. Right-click for the presets.');
+  }
+  // The user's OnePacs shortcuts that make sense here. True = handled.
+  function fvUserKey(e) {
+    if (e.key === 'Escape') return false;
+    const hits = opTaken({ key: e.key, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey, metaKey: e.metaKey });
+    const pre = hits.find((x) => /^WLPreset/i.test(x.id) || /w\/l preset/i.test(x.name));
+    if (pre) { fvPresetKey(pre); return true; }
+    const tl = hits.find((x) => fvTool(x.tool));       // Pan, Zoom, W/L, Stack, Mag: the left button, here and in the viewer
+    if (tl) { selectTool(tl.tool, 0, true).then(() => fvFooter()); return true; }
+    if (hits.some((x) => x.id === 'invert')) { const s = FV.st; s.invert = !s.invert; fvRebase(); fvDraw(); return true; }
+    return false;
+  }
+  // Wheel on a one-image series (plain films) steps to the next series of that study, as in the viewer.
+  function fvStepSeries(dir) {
+    const s = FV.st, S = s.study && fvStudyOf(s.study.key);
+    if (!S || Date.now() - (s.stepAt || 0) < 200) return;
+    s.stepAt = Date.now();
+    const list = swOrdered(S).filter((x) => { try { return fvImageIds(swDisplaySetOf(x)).length; } catch (e) { return false; } });
+    const i = list.findIndex((x) => x.key === s.seriesKey), nx = i < 0 ? null : list[i + dir];
+    if (nx) fvOpen(nx, S.key);
+  }
   function fvStudyOf(key) {
     try { return (swStudies() || []).find((s) => s.key === key) || null; } catch (e) { return null; }
   }
@@ -7959,10 +8110,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     const s = fvStudyOf(studyKey);
     const st = FV.st;
-    Object.assign(st, { ids, desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
+    Object.assign(st, { ids, seriesKey: series.key, modality: String((set && set.modality) || (s && s.mod) || '').toUpperCase().split(/[^A-Z]/)[0], studyUid: String((set && set.studyInstanceUid) || ''), desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
     if (ids.length > 1 && /^(CR|DX|MG|XA|RF|US|OT)$/i.test(String((set && set.modality) || ''))) st.i = 0;
     FV.opens++;
-    fvHeader(); fvShow(st.i);
+    fvMenuClose(); fvHeader(); fvFooter(); fvShow(st.i);
     try { w.focus(); } catch (e) {}
     log('floating viewer: ' + st.desc + ' (' + ids.length + ' images)');
     return true;
@@ -7982,35 +8133,54 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     } catch (e) {}
     doc.body.innerHTML = '<div id="app"><header><span class="d" id="fd"></span><span class="n" id="fn"></span><span class="i" id="fi"></span></header>' +
       '<div id="mid"><div id="cv"><canvas></canvas><div id="msg"></div></div><div id="bar" title="Drag to move through the images"><i></i></div></div>' +
-      '<footer title="Wheel, arrow keys or Page Up/Down: images. Left drag: W/L. Right drag: zoom. Middle drag or Shift + left drag: pan. Double-click: fit. R: reset. I: invert. Esc: close.">Wheel: images \u00b7 Drag: W/L \u00b7 Right-drag: zoom \u00b7 Middle-drag: pan \u00b7 Dbl-click: fit \u00b7 R reset \u00b7 I invert \u00b7 Esc close</footer></div>';
+      '<footer></footer></div>';
     FV.st = { gen: 0, ids: [], i: 0, imgs: new Map(), wl: null, zoom: 1, panX: 0, panY: 0, invert: false, wheel: 0 };
     const cv = doc.getElementById('cv'), bar = doc.getElementById('bar');
     const st = () => FV.st;
     cv.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      const s = st(); s.wheel += e.deltaY;
-      const step = Math.abs(e.deltaY) >= 50 ? 1 : 0;
-      if (step || Math.abs(s.wheel) >= 50) { const d = Math.sign(s.wheel); s.wheel = 0; fvShow(s.i + d); }
+      e.preventDefault(); fvMenuClose();
+      const s = st(), mod = cfg.wheelSeriesMod || 'shift';
+      const modDown = mod === 'shift' ? e.shiftKey : mod === 'alt' ? e.altKey : false;
+      const d0 = e.deltaY || (e.shiftKey ? e.deltaX : 0);   // Chrome on Windows turns Shift+wheel into deltaX
+      s.wheel += d0;
+      if (Math.abs(d0) < 50 && Math.abs(s.wheel) < 50) return;
+      const d = Math.sign(s.wheel); s.wheel = 0;
+      if (!d) return;
+      if (modDown || (s.ids.length === 1 && cfg.wheelSeries !== false)) fvStepSeries(d);
+      else fvShow(s.i + (fvFlipped(s) ? -d : d));
     }, { passive: false });
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
     cv.addEventListener('dblclick', () => { const s = st(); s.zoom = 1; s.panX = 0; s.panY = 0; fvDraw(); });
     cv.addEventListener('pointerdown', (e) => {
-      const s = st(); if (!s.img) return;
-      e.preventDefault();
-      const mode = e.button === 2 ? 'zoom' : (e.button === 1 || e.shiftKey) ? 'pan' : e.button === 0 ? 'wl' : null;
-      if (!mode) return;
+      const s = st(); if (!s.img || e.button > 2) return;
+      e.preventDefault(); try { w.focus(); } catch (er) {}
+      const closed = fvMenuClose();
       try { cv.setPointerCapture(e.pointerId); } catch (er) {}
-      let x = e.clientX, y = e.clientY;
+      const own = e.button === 0 && e.shiftKey ? 'pan' : fvButtonTool(e.button), bit = MASK[e.button];
+      const g = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: Date.now(), chord: null, far: false, flip: fvFlipped(s), acc: 0 };
+      if (own === 'mag') { s.mag = { x: e.offsetX, y: e.offsetY }; fvDraw(); }
       const mv = (ev) => {
-        const dx = ev.clientX - x, dy = ev.clientY - y; x = ev.clientX; y = ev.clientY;
-        if (mode === 'wl') { const w0 = fvWl(s); s.wl = { ww: Math.max(1, w0.ww + dx * w0.k), wc: w0.wc + dy * w0.k }; fvRebase(); }
-        else if (mode === 'zoom') { s.zoom = Math.min(20, Math.max(0.1, s.zoom * Math.exp(-dy / 150))); }
-        else { s.panX += dx; s.panY += dy; }
-        fvDraw();
+        const dx = ev.clientX - g.x, dy = ev.clientY - g.y; g.x = ev.clientX; g.y = ev.clientY;
+        if (Math.hypot(g.x - g.x0, g.y - g.y0) > cfg.radialMaxMovePx) g.far = true;
+        // Two buttons held: the drag set for that pair in ⚙. After it, nothing until all are up.
+        const ch = chordFor(ev.buttons);
+        if (ch && ch !== g.chord) { g.chord = ch; g.acc = 0; if (s.mag) { s.mag = null; fvDraw(); } }
+        const mode = ch ? fvTool(cfg.chords[ch]) : !g.chord && (ev.buttons & bit) ? own : null;
+        if (mode && (dx || dy)) fvDrag(s, g, mode, dx, dy, ev);
+        else if (!mode && s.mag) { s.mag = null; fvDraw(); }
       };
-      const upf = () => { cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', upf); cv.removeEventListener('pointercancel', upf); };
+      const upf = (ev) => {
+        cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', upf); cv.removeEventListener('pointercancel', upf);
+        if (s.mag) { s.mag = null; fvDraw(); }
+        const m = cfg.radialModifier;
+        if (ev.type === 'pointerup' && e.button === 2 && !closed && !g.far && !g.chord && cfg.radialMenu !== false && Date.now() - g.t0 <= cfg.radialMaxClickMs && (!m || ev[m + 'Key'])) {
+          const r = cv.getBoundingClientRect(); fvMenu(ev.clientX - r.left, ev.clientY - r.top);
+        }
+      };
       cv.addEventListener('pointermove', mv); cv.addEventListener('pointerup', upf); cv.addEventListener('pointercancel', upf);
     });
+    // The toolbar may have changed while the radiologist was in the viewer.
+    w.addEventListener('focus', () => fvFooter()); cv.addEventListener('pointerenter', () => fvFooter());
     const barAt = (e) => { const s = st(); const r = bar.getBoundingClientRect(); fvShow(Math.round(Math.min(1, Math.max(0, (e.clientY - r.top) / Math.max(1, r.height))) * (s.ids.length - 1))); };
     bar.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
@@ -8022,6 +8192,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     });
     doc.addEventListener('keydown', (e) => {
       const s = st(); const k = e.key;
+      if (/^(Control|Shift|Alt|Meta)$/.test(k)) return;
+      if (k === 'Escape' && fvMenuClose()) { e.preventDefault(); return; }
+      if (!e.repeat && fvUserKey(e)) { e.preventDefault(); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (k === 'ArrowUp' || k === 'PageUp' || k === 'ArrowLeft') fvShow(s.i - 1);
       else if (k === 'ArrowDown' || k === 'PageDown' || k === 'ArrowRight') fvShow(s.i + 1);
       else if (k === 'Home') fvShow(0);
@@ -8108,12 +8282,13 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const im = s.img;
     const lo = Number(im.minPixelValue), hi = Number(im.maxPixelValue), sl = Number(im.slope) || 1, ic = Number(im.intercept) || 0;
     const range = isFinite(hi - lo) && hi > lo ? (hi - lo) * Math.abs(sl) : 1000;
-    const k = Math.max(0.5, range / 600);   // drag sensitivity follows the image's value range
+    const k = Math.max(0.1, range / 1024);   // W/L per pixel dragged: the viewer's own W/L tool uses the same rule
     if (s.wl) return { ...s.wl, k };
     let ww = fvFirst(im.windowWidth), wc = fvFirst(im.windowCenter);
     if (!(ww > 0) || !isFinite(wc)) { ww = range || 1; wc = (isFinite(lo) ? lo * sl + ic : 0) + ww / 2; }
     return { ww, wc, k };
   }
+  const fvImgInv = (im) => !!(im.invert || /MONOCHROME1/i.test(String(im.photometricInterpretation || '')));
   // Paint the image at its own size into an off-screen canvas, with the current W/L.
   function fvRebase() {
     const s = FV.st; const im = s && s.img; const doc = fvDoc(); if (!im || !doc) return;
@@ -8130,7 +8305,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       s.base = c; s.baseKey = key; return;
     }
     const out = ctx.createImageData(W, H), o = out.data, n = W * H;
-    const inv = !!s.invert !== !!(im.invert || /MONOCHROME1/i.test(String(im.photometricInterpretation || '')));
+    const inv = !!s.invert !== fvImgInv(im);
     if (im.color) {
       const step = pd.length >= n * 4 ? 4 : 3;
       for (let p = 0, q = 0; p < n; p++, q += step) { const r = pd[q], g = pd[q + 1], b = pd[q + 2]; const j = p * 4; o[j] = inv ? 255 - r : r; o[j + 1] = inv ? 255 - g : g; o[j + 2] = inv ? 255 - b : b; o[j + 3] = 255; }
@@ -8164,6 +8339,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     ctx.setTransform(z, 0, 0, z * ay, cw / 2 + s.panX * dpr - (W * z) / 2, ch / 2 + s.panY * dpr - (H * z * ay) / 2);
     ctx.drawImage(s.base, 0, 0);
+    if (s.mag) {   // Mag tool: a square at twice the size under the pointer, while the button is held
+      const mx = s.mag.x * dpr, my = s.mag.y * dpr, h = 100 * dpr, m = ctx.getTransform();
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.beginPath(); ctx.rect(mx - h, my - h, 2 * h, 2 * h); ctx.fillStyle = '#000'; ctx.fill(); ctx.clip();
+      ctx.setTransform(2 * m.a, 0, 0, 2 * m.d, 2 * m.e - mx, 2 * m.f - my); ctx.drawImage(s.base, 0, 0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.strokeStyle = '#8a8a8e'; ctx.lineWidth = 2 * dpr; ctx.strokeRect(mx - h, my - h, 2 * h, 2 * h); ctx.restore();
+    }
     fvInfo();
   }
   try { PAGE.__panRevertFloat = (desc) => { const all = swStudies() || []; for (const s of all) for (const x of s.series || []) if (!desc || String(x.desc).toLowerCase().includes(String(desc).toLowerCase())) return fvOpen(x, s.key); return false; }; } catch (e) {}
@@ -8568,26 +8749,29 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     try {
       const ids = paneIds(pane);
       const img = cs().getEnabledElement(pane).image;
-      const md = cs().metaData;
-      const ds = img.data && img.data.string ? img.data : null;
       if (!ids.study) return ids.series[0] || '';
-      let o = null;
-      for (const t of ['imagePlaneModule', 'imagePlane']) {
-        let pl = null; try { pl = md && md.get ? md.get(t, img.imageId) : null; } catch (e) {}
-        if (pl && pl.rowCosines && pl.columnCosines) { o = [...pl.rowCosines, ...pl.columnCosines]; break; }
-        if (pl && pl.imageOrientationPatient) { o = pl.imageOrientationPatient; break; }
-      }
-      if (!o) { const om = ohifMeta(img.imageId); if (om && om.iop) o = om.iop; }
-      if (!o && ds && ds.string('x00200037')) o = ds.string('x00200037').split('\\').map(Number);
-      if (typeof o === 'string') o = o.split('\\').map(Number);
-      let plane = '*';
-      if (o && o.length === 6 && [...o].every((v) => !isNaN(v))) {
-        const [a, b, c, d, e2, f2] = [...o].map(Number);
-        const n = [Math.abs(b * f2 - c * e2), Math.abs(c * d - a * f2), Math.abs(a * e2 - b * d)];   // normal = row x col
-        plane = n[2] >= n[0] && n[2] >= n[1] ? 'ax' : n[0] >= n[1] ? 'sag' : 'cor';
-      }
-      return ids.study + '|' + plane;
+      return flipKeyOfImage(img, ids.study);
     } catch (e) { return seriesKeyOf(pane); }
+  }
+  function flipKeyOfImage(img, study) {   // v4.20.0: also used by the floating viewer
+    const md = cs().metaData;
+    const ds = img.data && img.data.string ? img.data : null;
+    let o = null;
+    for (const t of ['imagePlaneModule', 'imagePlane']) {
+      let pl = null; try { pl = md && md.get ? md.get(t, img.imageId) : null; } catch (e) {}
+      if (pl && pl.rowCosines && pl.columnCosines) { o = [...pl.rowCosines, ...pl.columnCosines]; break; }
+      if (pl && pl.imageOrientationPatient) { o = pl.imageOrientationPatient; break; }
+    }
+    if (!o) { const om = ohifMeta(img.imageId); if (om && om.iop) o = om.iop; }
+    if (!o && ds && ds.string('x00200037')) o = ds.string('x00200037').split('\\').map(Number);
+    if (typeof o === 'string') o = o.split('\\').map(Number);
+    let plane = '*';
+    if (o && o.length === 6 && [...o].every((v) => !isNaN(v))) {
+      const [a, b, c, d, e2, f2] = [...o].map(Number);
+      const n = [Math.abs(b * f2 - c * e2), Math.abs(c * d - a * f2), Math.abs(a * e2 - b * d)];   // normal = row x col
+      plane = n[2] >= n[0] && n[2] >= n[1] ? 'ax' : n[0] >= n[1] ? 'sag' : 'cor';
+    }
+    return study + '|' + plane;
   }
   function isFlipped(pane) {
     if (!pane || !cfg.flipSeries) return false;
