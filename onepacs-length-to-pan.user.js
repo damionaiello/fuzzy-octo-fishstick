@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.17.0
+// @version      4.19.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -35,8 +35,10 @@
 // out of date) the script does only these things, each with its own switch in the
 // settings panel: it switches ON a prior's "comparing" toggle in Study History when
 // that prior is shown in the viewer; it reads, without clicking, which exams are
-// linked on the open report and a prior's report text; and it remembers where that
-// window was left. A slowdown recorder (numbers only) also runs there. Its clicks and
+// linked on the open report and a prior's report text; it presses OnePacs's own
+// "Link Study" icon for one study when the user asks for that in the series window
+// (v4.19.0: OnePacs's warning is never answered by the script, only by the user; it
+// never unlinks); and it remembers where that window was left. A slowdown recorder (numbers only) also runs there. Its clicks and
 // keys are page events inside those browser windows, not system-wide keystrokes, so
 // they cannot reach another application.
 //
@@ -67,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.17.0';
+  const SCRIPT_VERSION = '4.19.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -246,6 +248,7 @@
     impressionW: 430,           // impression box width (px)
     impressionSr: true,         // v3.59.0: also read SR report objects in the viewer (separate SR studies matched by date + description)
     impressionList: true,       // v3.95.0 (the radiologist): hovering a prior's modality box in the series window's study list shows its impression; the box is outlined when a report exists
+    reportLink: true,           // v4.19.0 (the radiologist): the 🔗 on a prior's row in the series window can press OnePacs's own Link Study icon in the open report. Off = 🔗 only colors the study blue here
     impressionCompare: true,    // v4.8.0 (the radiologist): "Add as comparison" button in the impression box switches that prior's comparison toggle ON in the reporting window
     impressionRing: false,      // v3.95.0 (owner): the ring's Impression chip is off now that the list hover exists; this brings it back
     impressionPrefetch: true,   // v3.61.3: read each shown prior's report in the background so hovering is instant and empty ones are crossed out
@@ -521,13 +524,13 @@
   function reportCfgRefresh() {
     if (Date.now() - reportCfgAt < 1000) return;
     reportCfgAt = Date.now();
-    try { const s = safeParse(GM_getValue(KEY, '{}')); for (const k of ['reportCompare', 'reportLinked', 'priorImpression', 'reportRemember', 'clinicalHistory']) cfg[k] = k in s ? s[k] : DEFAULTS[k]; } catch (e) {}
+    try { const s = safeParse(GM_getValue(KEY, '{}')); for (const k of ['reportCompare', 'reportLinked', 'reportLink', 'priorImpression', 'reportRemember', 'clinicalHistory']) cfg[k] = k in s ? s[k] : DEFAULTS[k]; } catch (e) {}
   }
   // Reporting window: only the comparison-toggle helper runs there, nothing else.
   if (/^\/web\//i.test(location.pathname) && !onViewerPage()) {
     try { reportWindowMemory(); } catch (e) {}
     let bridgeOn = false;
-    const bridgeStart = () => { if (!bridgeOn && (cfg.reportCompare !== false || cfg.reportLinked !== false || cfg.priorImpression !== false || cfg.clinicalHistory !== false)) { bridgeOn = true; reportBridge(); } };
+    const bridgeStart = () => { if (!bridgeOn && (cfg.reportCompare !== false || cfg.reportLinked !== false || cfg.reportLink !== false || cfg.priorImpression !== false || cfg.clinicalHistory !== false)) { bridgeOn = true; reportBridge(); } };
     bridgeStart();
     setInterval(() => { if (document.hidden) return; reportCfgRefresh(); try { bridgeStart(); } catch (e) {} }, 4000);   // v3.86.0: a switch turned on later starts the helper without a reload
     slowMonitor('web');   // v3.81.0: slowdown recorder (read only)
@@ -2658,6 +2661,7 @@
       { h: 'Reporting window' },
       { k: 'reportCompare', label: 'Switch ON the comparison toggle for priors I view', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Only ever switches ON, once per study per report.' },
       { k: 'reportLinked', label: 'Exams linked on the report show blue in the viewer', type: 'bool', apply: () => { swStudiesMemo.t = 0; swCurMemo.t = 0; swRefresh(); refreshPanes(); }, help: 'Read only: the reporting window is never clicked for this.' },
+      { k: 'reportLink', label: '🔗 in the series window can link a study on the report', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Presses OnePacs’s own Link Study icon for that study in the open report’s Study History. OnePacs’s warning is shown to you with its own buttons and is never answered for you. It never unlinks: use the icon in Study History. Off: 🔗 only shows the study blue here.' },
       { k: 'priorImpression', label: 'Prior’s impression box (key or ring chip on a prior’s pane)', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Shows the prior’s IMPRESSION and who signed it, read from the reporting window (needs this case’s report open there). Nothing is saved or edited. The box covers part of the image only while open; drag it anywhere, close with ✕ or Esc.' },
       { k: 'impressionW', label: 'Impression box width', type: 'num', min: 280, max: 800, step: 10, unit: 'px' },
       { k: 'impressionSr', label: 'Also read SR reports in the viewer (when OnePacs has none)', type: 'bool', help: 'SR studies are matched to the prior by date and description; an SR inside the prior\u2019s own study counts first.' },
@@ -2763,7 +2767,7 @@
       { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
       { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'historyW', 'L:Copy the history check'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
-      { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportLinked'] },
+      { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportLinked', 'reportLink'] },
     ] },
     { id: 'pet', icon: '☢', name: 'PET', desc: 'Volume SUVmax. Test studies only until it is validated.', sections: [
       { t: 'Volume SUVmax', ids: ['suvVolume', 'suvShowSphere', 'suvLabelLine', 'L:Copy the SUV check (send it if the number looks wrong)', 'L:Copy the last SUV details'] },
@@ -5485,6 +5489,109 @@
     try { refreshPanes(); } catch (e) {}
     try { swToast(s.linked ? 'No longer linked: shown as a prior (purple)' : 'Linked: shown as current (blue)'); } catch (e) {}
   }
+  // --- v4.19.0: link a study on the report from the series window -----------------
+  // The 🔗 on a prior's row opens a small panel. "Link on the report" asks the open reporting
+  // window to press OnePacs's own Link Study icon for that study. OnePacs then shows a warning:
+  // its own words and its own buttons are repeated in the panel, and the button the radiologist
+  // picks is pressed there. Nothing answers the warning by itself, no button is preselected, and
+  // the script never unlinks. Studies are matched by study UID only, never by date or name.
+  const LKP = { el: null, id: '', bc: null, t: 0, busy: false, off: null };
+  function swLinkOnReport(uid) { return !!(uid && rptLinked && (rptLinked.rows || []).some((r) => !r.cur && r.uid === uid)); }
+  function swLinkClose(note) {
+    clearTimeout(LKP.t); clearTimeout(LKP.t2);
+    if (LKP.off) { try { LKP.off(); } catch (e) {} LKP.off = null; }
+    if (LKP.bc) { try { LKP.bc.close(); } catch (e) {} LKP.bc = null; }
+    if (LKP.el) { try { LKP.el.remove(); } catch (e) {} LKP.el = null; }
+    if (note && LKP.busy) swToast('OnePacs\u2019s warning may still be open in the reporting window');
+    LKP.busy = false; LKP.id = '';
+  }
+  function swLinkOpen(n) {
+    swLinkClose(); swImpHide();
+    const doc = n.ownerDocument, win = doc.defaultView; if (!win) return;
+    const studies = swStudies() || [];
+    const s = studies.find((x) => x.key === n.dataset.key), cur = studies.find((x) => x.current);
+    if (!s || s.current) return;
+    const inf = swImpInf(s, studies), key = s.key;
+    const box = el(doc, 'div', 'lkp', '<div class="t">Link studies</div><span class="x" title="Close (Esc)">✕</span><div class="pr"></div><div class="bd"></div>');
+    box.setAttribute('data-link-panel', '1');
+    const line = (x) => '<b>' + esc(x.desc || 'Study') + '</b>' + (x.dateText ? ' · ' + esc(swDateShow(x.dateText)) : '') + (x.timeText ? ' ' + esc(x.timeText) : '');
+    box.querySelector('.pr').innerHTML = line(s) + (cur ? '<br>with ' + line(cur) : '');
+    const bd = box.querySelector('.bd');
+    const place = () => { const r = n.querySelector('.mod').getBoundingClientRect(), w = Math.min(340, win.innerWidth - 12); box.style.width = w + 'px'; box.style.left = Math.max(6, Math.min(Math.round(r.right + 8), win.innerWidth - w - 6)) + 'px'; box.style.top = Math.max(6, Math.min(Math.round(r.top), win.innerHeight - box.offsetHeight - 6)) + 'px'; };
+    const fit = () => { const r = box.getBoundingClientRect(); if (r.bottom > win.innerHeight - 6) box.style.top = Math.max(6, Math.round(win.innerHeight - 6 - r.height)) + 'px'; };
+    // msg: { text, cls } | { warn: { title, text } }; btns: [{ label, cls, off, run }]
+    const show = (msg, btns) => {
+      bd.textContent = '';
+      if (msg && msg.warn) { const w = el(doc, 'div', 'w'); const h = doc.createElement('b'); h.textContent = 'OnePacs asks' + (msg.warn.title ? ': ' + msg.warn.title : ''); w.append(h, doc.createTextNode(msg.warn.text)); bd.appendChild(w); }
+      else if (msg) { const m = el(doc, 'div', 'm' + (msg.cls ? ' ' + msg.cls : '')); m.textContent = msg.text; bd.appendChild(m); }
+      if (btns && btns.length) {
+        const row = el(doc, 'div', 'bs');
+        for (const b of btns) { const x = doc.createElement('button'); x.type = 'button'; x.textContent = b.label; if (b.cls) x.className = b.cls; x.disabled = !!b.off; x.addEventListener('click', b.run); row.appendChild(x); }
+        bd.appendChild(row);
+      }
+      fit();
+    };
+    const colorBtn = () => ({ label: s.linked ? 'Show it as a prior here' : 'Only show it blue here', cls: 'sub', run: () => { swLinkClose(); swToggleLinked(key); } });
+    const start = () => {
+      show({ text: 'Looking for this case\u2019s report\u2026' });
+      swLinkRun(inf, (m) => {
+        if (LKP.el !== box) return;
+        if (m.state === 'working') { show({ text: 'Pressing Link Study in the report\u2026' }); return; }
+        if (m.state === 'ask') {
+          LKP.busy = true;
+          const send = (i) => () => { show({ text: 'Sending your answer to OnePacs\u2026' }); m.answer(i); };
+          show({ warn: m }, m.buttons.map((b, i) => ({ label: b.label, off: b.off, run: send(i) }))); return;
+        }
+        if (m.state === 'there') { LKP.busy = true; show({ text: m.why }); return; }
+        LKP.busy = false;
+        if (m.state === 'linked') {
+          if (cfg.reportLinked === false) swLinkedManual.set(key, true); else swLinkedManual.delete(key);
+          swStudiesMemo.t = 0; swCurMemo.t = 0; try { priorMemo.t = 0; } catch (e) {}
+          try { swRender(); swMapRender(true); } catch (e) {} try { refreshPanes(); } catch (e) {}
+          show({ text: '\u2713 Linked on the report', cls: 'good' }); LKP.t2 = setTimeout(() => { if (LKP.el === box) swLinkClose(); }, 2200); return;
+        }
+        show({ text: 'Not linked: ' + m.why, cls: 'bad' }, [{ label: 'Try again', run: start }, colorBtn()]);
+      });
+    };
+    if (swLinkOnReport(inf.prior.uid)) show({ text: 'Already linked on the report. To unlink, use the link icon in the report\u2019s Study History.' }, [colorBtn()]);
+    else show(null, [{ label: 'Link on the report', cls: 'go', run: start }, colorBtn()]);
+    box.querySelector('.x').addEventListener('click', () => swLinkClose(true));
+    const onDown = (e) => { if (!box.contains(e.target) && !LKP.busy) swLinkClose(); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); swLinkClose(true); } };
+    win.addEventListener('pointerdown', onDown, true); win.addEventListener('keydown', onKey, true);
+    LKP.off = () => { win.removeEventListener('pointerdown', onDown, true); win.removeEventListener('keydown', onKey, true); };
+    doc.body.appendChild(box); LKP.el = box; place();
+  }
+  // One link request. Step 1 finds the one reporting window that has this case open (two windows
+  // on the same report must not both press the icon); step 2 tells only that window to press it.
+  function swLinkRun(inf, cb) {
+    if (LKP.bc) { try { LKP.bc.close(); } catch (e) {} LKP.bc = null; }
+    clearTimeout(LKP.t);
+    const end = (why) => cb({ state: 'no', why });
+    if (!inf.prior.uid || !inf.current || !inf.current.uid) return end('the viewer could not read this study\u2019s ID. Use the link icon in Study History.');
+    let bc = null; try { bc = new BroadcastChannel(CMP_CHANNEL_()); } catch (e) {}
+    if (!bc) return end('the viewer could not reach the reporting window.');
+    LKP.bc = bc;
+    const id = LKP.id = Math.random().toString(36).slice(2);
+    const base = { id, host: location.host, cur: inf.current.uid, uid: inf.prior.uid };
+    let found = null, wid = '';
+    const quiet = (ms) => { clearTimeout(LKP.t); LKP.t = setTimeout(() => cb({ state: 'there', why: 'OnePacs has not answered yet. Look at the reporting window: it may be asking something there.' }), ms); };
+    bc.onmessage = (e) => {
+      const d = e.data; if (!d || d.type !== 'link-reply' || d.id !== id) return;
+      if (!wid) { if (d.state === 'here' || d.state === 'linked') { if (!found || found.state === 'no') found = d; } else found = found || d; return; }
+      if (d.wid !== wid) return;
+      clearTimeout(LKP.t);
+      if (d.state === 'working') { cb(d); quiet(9000); return; }
+      if (d.state === 'ask') { cb(Object.assign({}, d, { answer: (i) => { bc.postMessage(Object.assign({ type: 'link-answer', wid, step: d.step, i, label: d.buttons[i].label }, base)); quiet(9000); } })); return; }
+      cb(d);
+    };
+    bc.postMessage(Object.assign({ type: 'link-find' }, base));
+    LKP.t = setTimeout(() => {
+      if (!found) return end('no reporting window answered. Open this case\u2019s report in OnePacs, then try again.');
+      if (found.state !== 'here') return cb(found);
+      wid = found.wid; bc.postMessage(Object.assign({ type: 'link-go', wid }, base)); quiet(9000);
+    }, 700);
+  }
   function swStudies() {
     if (swStudiesMemo.v !== undefined && Date.now() - swStudiesMemo.t < 1000 && (!swStudiesMemo.v || swStudiesMemo.root === swRoot)) return swStudiesMemo.v;
     const t0 = performance.now();
@@ -5963,8 +6070,8 @@ aside{border-right:.5px solid var(--line);display:flex;flex-direction:column;min
 .study.lnk::before,.study.lnk::after{content:"";position:absolute;top:2px;bottom:2px;width:7px;border:2.5px solid var(--cur,#0a84ff);pointer-events:none}
 .study.lnk::before{left:0;border-right:0;border-radius:6px 0 0 6px}.study.lnk::after{right:0;border-left:0;border-radius:0 6px 6px 0}
 .study .d .ltag{color:var(--cur,#0a84ff);font-weight:700;font-size:10px;letter-spacing:.3px;white-space:nowrap}
-.study .lkb{position:absolute;left:56px;top:2px;font-size:10px;line-height:15px;padding:0 2px;border-radius:4px;background:#2c2c2e;opacity:0;cursor:pointer;transition:opacity .15s}
-.study:hover .lkb{opacity:.6}.study .lkb:hover{opacity:1}.study.lnk .lkb{opacity:1;background:var(--cur,#0a84ff)}.study.cur .lkb{display:none}
+.study .lkb{position:absolute;left:56px;top:0;font-size:13px;line-height:19px;padding:0 4px;border-radius:4px;background:#2c2c2e;opacity:0;cursor:pointer;transition:opacity .15s}
+.study:hover .lkb{opacity:.9}.study .lkb:hover{opacity:1}.study.lnk .lkb{opacity:1;background:var(--cur,#0a84ff)}.study.cur .lkb{display:none}
 body.dtext .strip .h .d.pill,body.dtext .strip .h .d.pill.new,body.dtext .strip .h .d.pill.new.prior,body.dtext .strip .h .d.pill.new.prior.recent{background:none!important;box-shadow:none!important;color:var(--dtxt,#ff9f0a)!important;font-weight:800;padding-left:0;padding-right:0}
 .study .d .tdp{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
 .study .d .ctag+.tdp,.study .d .ltag+.tdp{flex-basis:100%;justify-content:flex-end}
@@ -6020,6 +6127,14 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
 #ins{position:fixed;left:0;top:0;width:3px;border-radius:2px;background:var(--blue);box-shadow:0 0 0 3px rgba(10,132,255,.25);z-index:98;pointer-events:none;transition:transform .08s var(--ease)}
 #ghost{position:fixed;left:0;top:0;width:132px;height:99px;border-radius:9px;overflow:hidden;pointer-events:none;z-index:99;box-shadow:0 18px 40px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.15);transform-origin:0 0;will-change:transform}
 #ghost canvas,#ghost img{width:100%;height:100%;object-fit:contain;background:#000}
+.lkp{position:fixed;z-index:99998;box-sizing:border-box;padding:12px 14px 13px;border-radius:12px;background:#2c2c2e;border:1px solid rgba(255,255,255,.16);box-shadow:0 12px 36px rgba(0,0,0,.6);color:#eee;font:13px/18px system-ui,sans-serif;max-height:calc(100vh - 12px);overflow:auto}
+.lkp .t{font-weight:700;font-size:13.5px;padding-right:22px}.lkp .x{position:absolute;right:8px;top:8px;width:22px;height:22px;line-height:22px;text-align:center;border-radius:6px;color:#aaa;cursor:pointer}.lkp .x:hover{background:rgba(255,255,255,.1);color:#fff}
+.lkp .pr{margin:7px 0 0;color:#c7c7cc}.lkp .pr b{color:#fff;font-weight:600}
+.lkp .m{margin:9px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.lkp .m.bad{color:#ffb4a8}.lkp .m.good{color:#7ef0a0}
+.lkp .w{margin:10px 0 0;padding:9px 11px;border-radius:8px;background:rgba(255,214,10,.1);border:1px solid rgba(255,214,10,.45);white-space:pre-wrap;overflow-wrap:anywhere}.lkp .w b{display:block;color:#ffd60a;margin-bottom:3px}
+.lkp .bs{display:flex;flex-wrap:wrap;gap:8px;margin-top:11px}
+.lkp button{font:600 12.5px/18px system-ui,sans-serif;padding:5px 13px;border-radius:7px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.09);color:#fff;cursor:pointer}.lkp button:hover{background:rgba(255,255,255,.17)}.lkp button:disabled{opacity:.45;cursor:default}
+.lkp button.go{background:var(--cur,#0a84ff);border-color:transparent}.lkp button.sub{background:none;border-color:transparent;color:#9ab;padding-left:4px;padding-right:4px;font-weight:500}
 #toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%) translateY(20px);opacity:0;background:rgba(44,44,46,.92);backdrop-filter:blur(20px);padding:8px 14px;border-radius:10px;font-size:12.5px;transition:all .25s var(--ease);pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 #toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:10px;border:3px solid transparent;background-clip:content-box}
@@ -6272,10 +6387,10 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     list.dataset.sm = cfg.swSameMod || 'off';       // v3.97.0: pink cue on same-modality priors
     const curMods = swImageMods((studies.find((x) => x.current) || {}).mod);
     reconcile(list, shown, (s) => s.key, (s) => {
-      const n = el(doc, 'div', 'study', '<div class="check"></div><div class="mod"></div><div class="meta"><div class="n"></div><div class="d"></div></div><span class="lkb" title="Reading this study too (linked)? Click to show it blue like the current study. Click again to undo.">🔗</span>');
+      const n = el(doc, 'div', 'study', '<div class="check"></div><div class="mod"></div><div class="meta"><div class="n"></div><div class="d"></div></div><span class="lkb" title="Reading this study too? Link it with the current one">🔗</span>');
       n.addEventListener('click', () => swToggleStudy(n.dataset.key));
       { const m = n.querySelector('.mod'); m.addEventListener('mouseenter', () => { swImpEnter(n); swHistEnter(n); }); m.addEventListener('mouseleave', () => { swImpLeave(); swHistLeave(); }); }   // v3.95.0, v4.9.0 history on the current study
-      n.querySelector('.lkb').addEventListener('click', (e) => { e.stopPropagation(); swToggleLinked(n.dataset.key); });
+      n.querySelector('.lkb').addEventListener('click', (e) => { e.stopPropagation(); if (cfg.reportLink === false) swToggleLinked(n.dataset.key); else swLinkOpen(n); });
       return n;
     }, (n, s) => {
       n.classList.toggle('on', swSel.has(s.key));
@@ -11107,6 +11222,16 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const bits = [tg, ...tg.querySelectorAll('*')].map((n) => [typeof n.className === 'string' ? n.className : (n.className && n.className.baseVal) || '', n.getAttribute('src') || '', n.getAttribute('aria-pressed') === 'true' ? 'active' : '', n.getAttribute('aria-checked') === 'true' ? 'active' : '', n.checked ? 'checked' : ''].join(' ')).join(' ');
       return /folder-?open|\bopen\b|active|selected|checked|\bon\b/i.test(bits);
     }
+    // OnePacs's grid (ExtJS) listens for pointer and mouse events: send the full click.
+    function pressEl(tg) {
+      const r = tg.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const ev = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+      try { tg.dispatchEvent(new PointerEvent('pointerdown', ev)); } catch (e) {}
+      tg.dispatchEvent(new MouseEvent('mousedown', ev));
+      try { tg.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, ev, { buttons: 0 }))); } catch (e) {}
+      tg.dispatchEvent(new MouseEvent('mouseup', Object.assign({}, ev, { buttons: 0 })));
+      tg.dispatchEvent(new MouseEvent('click', Object.assign({}, ev, { buttons: 0 })));
+    }
     function apply(msg, opt) {   // v4.8.0: opt.force = asked by the radiologist's button (runs with the automatic switch off too); opt.dry = only read the toggle (apply.was = 'on' | 'off')
       const o = opt || {};
       apply.was = '';
@@ -11137,14 +11262,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (o.dry) { apply.was = 'off'; return 'done'; }
       done.add(key);                                   // never click the same toggle twice
       apply.was = 'clicked';
-      const r = tg.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-      // OnePacs's grid (ExtJS) listens for pointer and mouse events: send the full click.
-      const ev = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true };
-      try { tg.dispatchEvent(new PointerEvent('pointerdown', ev)); } catch (e) {}
-      tg.dispatchEvent(new MouseEvent('mousedown', ev));
-      try { tg.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, ev, { buttons: 0 }))); } catch (e) {}
-      tg.dispatchEvent(new MouseEvent('mouseup', Object.assign({}, ev, { buttons: 0 })));
-      tg.dispatchEvent(new MouseEvent('click', Object.assign({}, ev, { buttons: 0 })));
+      pressEl(tg);
       lastNote = (o.force ? 'added from the viewer: ' : 'switched ON: ') + hits[0].r.text.slice(0, 40);
       say('switched ON for ' + hits[0].r.text.slice(0, 60));
       // Check it took; if OnePacs redraws the row, look the toggle up again.
@@ -11247,6 +11365,87 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const best = sc.filter((x) => x.s === top).map((x) => x.r);
       if (best.some((r) => rowIsCur(r.row))) return true;
       return !best.every((r) => linkState(r.row) === false);
+    }
+    // v4.19.0: link one study to this report, asked for from the series window. Presses OnePacs's
+    // own Link Study icon (action column 7) on the row with that study UID, only when it reads
+    // "not linked" (the same icon unlinks). OnePacs's warning is passed to the series window as it
+    // stands and waits for the radiologist; only the button they picked is pressed, and only while
+    // the very same warning is still showing. A warning that has boxes to fill in, or that can't be
+    // read, is left for them to answer here. Nothing about it is stored.
+    const LINK_WID = Math.random().toString(36).slice(2);
+    const linkShown = (n) => { if (!n || !n.isConnected) return false; const r = n.getBoundingClientRect(); if (r.width < 2 || r.height < 2 || r.right <= 0 || r.bottom <= 0) return false; const c = getComputedStyle(n); return c.visibility !== 'hidden' && c.display !== 'none'; };
+    function linkDialogs() {
+      const l = [...document.querySelectorAll('.x-window, .x-message-box, [role="dialog"], [role="alertdialog"]')].filter((n) => linkShown(n) && !n.closest('[data-pan-revert-ui]'));
+      return l.filter((n) => !l.some((m) => m !== n && m.contains(n)));
+    }
+    function linkDialogRead(d) {
+      const txt = (n) => String(n ? n.innerText || n.textContent || '' : '').replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+      let els = [...d.querySelectorAll('.x-btn, button, [role="button"]')].filter((b) => linkShown(b) && !b.closest('.x-tool, .x-window-header'));
+      els = els.filter((b) => !els.some((m) => m !== b && m.contains(b)));
+      const buttons = els.map((b) => ({ el: b, label: txt(b), off: /x-(btn|item)-disabled/.test(String(b.className)) || b.disabled === true || b.getAttribute('aria-disabled') === 'true' }));
+      const head = d.querySelector('.x-window-header'); const title = txt(head && head.querySelector('.x-title-text, .x-window-header-title, .x-window-header-text')) || txt(head).split('\n')[0];
+      let text = txt(d.querySelector('.x-window-body') || d);
+      if (!text || !d.querySelector('.x-window-body')) { const lb = new Set(buttons.map((b) => b.label)); text = text.split('\n').filter((l) => !lb.has(l) && l !== title).join('\n'); }
+      const form = [...d.querySelectorAll('input, textarea, select, [contenteditable="true"], .x-form-field')].some(linkShown);
+      const ok = !form && text.length > 0 && text.length < 3000 && buttons.length > 0 && buttons.length < 6 && buttons.every((b) => b.label && b.label.length < 60) && new Set(buttons.map((b) => b.label)).size === buttons.length;
+      return { ok, title, text, buttons, sig: JSON.stringify([title, text, buttons.map((b) => b.label)]) };
+    }
+    const linkIcon = (row) => [...row.querySelectorAll('.x-action-col-icon, [class*="op-study-"]')].find((n) => /op-study-unlinked/.test(String(n.className)) && !/x-(item|action-col)-disabled|x-hidden/.test(String(n.className))) || null;
+    const linkRowNow = (uid) => { rowsMemo.t = 0; const r = rowOfUid(rows(), uid); return r ? r.row : null; };
+    const linkRec = (uid) => { const P = priorsRecords(); return P && P.recs ? P.recs.find((x) => { try { return String(x.get('studyInstanceUID') || '') === uid; } catch (e) { return false; } }) : null; };
+    const linkIsOn = (uid) => { const r = linkRec(uid); return !!r && r.get('studyLinkStatus') === true; };
+    // null = this window is not for that case; else { state: 'here' | 'linked' | 'no', why, icon }
+    function linkCheck(q) {
+      if (!linkRec(q.cur)) return null;
+      const no = (why) => ({ state: 'no', why });
+      const curRow = linkRowNow(q.cur);
+      if (!curRow || !(rowIsCur(curRow) || (linkState(curRow) === true && rows().some((r) => rowIsCur(r.row))))) return no('the open report is for another study of this patient. Open the report of the study you are reading.');
+      if (!linkRec(q.uid)) return no('this study is not in the report\u2019s Study History.');
+      if (linkIsOn(q.uid)) return { state: 'linked' };
+      const row = linkRowNow(q.uid);
+      if (!row) return no('its Study History row is not on screen in the reporting window. Scroll to it there, then try again.');
+      if (rowIsCur(row)) return no('that is the study this report is for.');
+      const icon = linkIcon(row);
+      if (!icon) return no('OnePacs shows no link icon for this study, so it can\u2019t be linked from here.');
+      if (linkDialogs().length && [...document.querySelectorAll('.x-mask')].some(linkShown)) return no('OnePacs already has a window open on the report. Close it there first.');
+      return { state: 'here', icon };
+    }
+    let linkJob = null;
+    function linkMsg(q, post) {
+      if (cfg.reportLink === false || q.host !== location.host || !q.uid || !q.cur) return;
+      const say2 = (m) => post(Object.assign({ type: 'link-reply', id: q.id, wid: LINK_WID }, m));
+      if (q.type === 'link-find') { const c = linkCheck(q); if (c) say2({ state: c.state, why: c.why }); return; }
+      if (q.wid !== LINK_WID) return;
+      if (q.type === 'link-answer') {
+        const j = linkJob;
+        if (!j || j.id !== q.id || j.step !== q.step || !j.dlg) return say2({ state: 'no', why: 'that warning is no longer open. Check Study History.' });
+        const now = linkShown(j.dlg) ? linkDialogRead(j.dlg) : null, b = now && now.buttons[q.i];
+        if (!now || now.sig !== j.sig || !b || b.label !== q.label || b.off) return say2({ state: 'there', why: 'The warning changed before your answer arrived, so nothing was pressed. Answer it in the reporting window.' });
+        j.picked = b.label; pressEl(b.el); j.since = Date.now(); return;
+      }
+      if (q.type !== 'link-go') return;
+      const c = linkCheck(q);
+      if (!c) return say2({ state: 'no', why: 'the report changed. Try again.' });
+      if (c.state !== 'here') return say2({ state: c.state, why: c.why });
+      if (linkJob) clearInterval(linkJob.timer);
+      const j = linkJob = { id: q.id, step: 0, dlg: null, sig: '', picked: '', before: new Set(linkDialogs()), since: Date.now(), t0: Date.now(), timer: 0 };
+      say2({ state: 'working' });
+      const finish = (m) => { clearInterval(j.timer); if (linkJob === j) linkJob = null; say2(m); say('link: ' + m.state); };
+      j.timer = setInterval(() => {
+        if (linkIsOn(q.uid)) { lastNote = 'linked from the series window'; finish({ state: 'linked' }); lnkLast = ''; try { rowsMemo.t = 0; linkedTick(); } catch (e) {} badge(); return; }
+        const open = linkDialogs().filter((d) => !j.before.has(d));   // a window that was open all along is not the warning
+        if (j.dlg && open.includes(j.dlg) && linkDialogRead(j.dlg).sig === j.sig) { j.since = Date.now(); if (Date.now() - j.t0 > 15 * 60e3) finish({ state: 'no', why: 'OnePacs\u2019s warning is still waiting in the reporting window.' }); return; }
+        if (open.length) {   // a new warning, or the next one
+          const d = open[open.length - 1], x = linkDialogRead(d);
+          if (!x.text && Date.now() - j.since < 1500) return;   // still drawing
+          j.dlg = d; j.sig = x.sig; j.step++; j.since = Date.now();
+          if (x.ok) say2({ state: 'ask', step: j.step, title: x.title, text: x.text, buttons: x.buttons.map((b) => ({ label: b.label, off: b.off })) });
+          else say2({ state: 'there', why: 'OnePacs is asking something that has to be answered in the reporting window.' });
+          return;
+        }
+        if (Date.now() - j.since > 6000) finish({ state: 'no', why: j.step ? 'the warning was closed' + (j.picked ? ' (you picked \u201c' + j.picked + '\u201d)' : '') + ' and OnePacs still shows the study as not linked.' : 'OnePacs did not react to the link icon. Use the icon in Study History.' });
+      }, 200);
+      pressEl(c.icon);
     }
     let lnkLast = '', lnkInfo = 'not checked yet';
     function linkedRows() {
@@ -11493,6 +11692,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           setTimeout(() => { let s2 = ''; try { rowsMemo.t = 0; apply(q, { force: true, dry: true }); s2 = apply.was; } catch (er) {} reply(s2 === 'on' ? 'on' : 'no', s2 === 'on' ? '' : 'OnePacs did not take the click (the toggle still reads off). Use the toggle in Study History.', true); badge(); }, 800);
           return;
         }
+        if (e.data && /^link-(find|go|answer)$/.test(e.data.type)) { linkMsg(e.data, (m) => bc.postMessage(m)); return; }   // v4.19.0: link a study from the series window
         if (e.data && e.data.type === 'clinhist-request') {   // v4.9.0: the viewer's History box asks for the order's history
           const q = e.data; if (cfg.clinicalHistory === false || q.host !== location.host || !q.uid) return;
           let r = null; try { r = clinHistFor(String(q.uid)); } catch (er) { return; }
