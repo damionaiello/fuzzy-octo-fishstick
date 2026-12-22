@@ -271,7 +271,7 @@
     swThumbNum: 'images',       // v3.78: number in a thumbnail's corner: 'images' (image count), 'both' (count + series #) or 'series' (OnePacs's series #)
     swDateStyle: 'big',         // pop-out study dates: 'big' (larger orange/gray pill before the name) or 'pill' (pill after the name)
     priorsFollow: 'link',       // Page Up/Down on the current study also moves panes showing a prior: 'link' (only while Link is on), 'always', 'off'
-    swDateFmt: 'name',         // series window dates: 'name' (Oct 23, 2026) or 'mdy' (10/23/2026)
+    swDateFmt: 'mdy',          // series window dates: 'mdy' (10/23/2026) or 'name' (Oct 23, 2026)
     swAutoPrior: false,         // v3.44: pop-out starts with ONLY the current study ticked (true = also the newest relevant prior)
     openCurrentOnly: true,      // v3.44: on open, fill every pane with the current study's own series (no priors)
     openLayoutCtMr: '2x2',      // v3.44: layout on open for CT/MR (and PET, NM)
@@ -2643,7 +2643,7 @@
       { label: 'Learned view order', type: 'info', text: () => (cfg.swViewOrder ? 'Learned from your drags' : 'Default (AP, PA, LAT, OBL…)'), action: ['Forget', () => { cfg.swViewOrder = null; save(); swRefresh(); }] },
       { k: 'swEarlyTiles', label: 'Show a picked study\u2019s series right away', type: 'bool', apply: () => { swStudiesMemo.t = 0; swRefresh(); }, help: 'Lists the series (name and image count) as soon as you pick a study, from the viewer\u2019s own records, while OnePacs is still drawing its thumbnails. Pictures fill in when OnePacs has them. Nothing extra is downloaded.' },
       { k: 'swThumbNum', label: 'Number on each thumbnail', type: 'select', opts: [['images', 'Number of images'], ['both', 'Images and series number'], ['series', 'Series number (OnePacs)']], apply: swRefresh, help: 'Number of images helps pick the thicker slices (e.g. 150 images instead of the 600-image source). The series number is always in the thumbnail\u2019s tooltip.' },
-      { k: 'swDateFmt', label: 'Date format in the series window', type: 'select', opts: [['name', 'Month name (Oct 23, 2026)'], ['mdy', 'Numbers (10/23/2026)']], apply: swRefresh, help: 'The study list, the cards and the list\u2019s impression box. The viewer panes keep OnePacs\u2019s own date line.' },
+      { k: 'swDateFmt', label: 'Date format in the series window', type: 'select', opts: [['mdy', 'Numbers (10/23/2026)'], ['name', 'Month name (Oct 23, 2026)']], apply: swRefresh, help: 'The study list, the cards and the list\u2019s impression box. The viewer panes keep OnePacs\u2019s own date line.' },
       { k: 'swDateStyle', label: 'Study dates', type: 'select', opts: [['big', 'Big pill before the name'], ['pill', 'Pill after the name']], apply: swRefresh },
       { k: 'swListDate', label: 'Dates in the study list (left)', type: 'select', opts: [['soft', 'Softer amber text'], ['text', 'Bold orange text'], ['rect', 'Soft orange box, no outline'], ['pill', 'Orange pill (as before)']], apply: swRefresh, help: 'The cards on the right and the viewer panes keep the pill.' },
       { k: 'swSameMod', label: 'Pink cue on priors of the same modality', type: 'select', opts: [['fill', 'Pink modality box'], ['letters', 'Pink letters'], ['dot', 'Pink corner dot'], ['off', 'Off']], apply: swRefresh, help: 'Spot every prior CT (or MR, US…) of a CT at a glance. The current study’s own box has none.' },
@@ -6041,7 +6041,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   }
   // A study date the way the series window shows it (cfg.swDateFmt); text that isn't a date stays as it is.
   function swDateShow(text) {
-    if (cfg.swDateFmt !== 'mdy' || !text) return text;
+    if (cfg.swDateFmt === 'name' || !text) return text;
     const t = new Date(Date.parse(text)); if (isNaN(t)) return text;
     return String(t.getMonth() + 1).padStart(2, '0') + '/' + String(t.getDate()).padStart(2, '0') + '/' + t.getFullYear();
   }

@@ -66,7 +66,7 @@ const prelude = (opened) => `
     const t = await fresh([U(1), U(2)], [U(1), U(2), U(4), U(5)]);
     const L = await popList(t.pop);
     R.check('T29a chest portable (Study History only) shows 18:36, as Study History does', row(L, 'CHEST PORTABLE AP').virt && row(L, 'CHEST PORTABLE AP').time === '18:36', L);
-    R.check('T29a its date stays Dec 19, 2026', /Dec 19/.test(row(L, 'CHEST PORTABLE AP').date), row(L, 'CHEST PORTABLE AP'));
+    R.check('T29a its date stays 12/19/2026', /Dec 19/.test(row(L, 'CHEST PORTABLE AP').date), row(L, 'CHEST PORTABLE AP'));
     R.check('T29a a study opened with the viewer shows Study History\'s time too (14:10, header said 09:10)', row(L, 'XR CHEST PA').time === '14:10', row(L, 'XR CHEST PA'));
     R.check('T29a current CT head keeps 18:27', row(L, 'CT HEAD WO').time === '18:27', L);
     
