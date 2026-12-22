@@ -59,6 +59,9 @@ const prelude = (opt) => `
       WLPresetDefault: { name: 'W/L Preset: Default', action() {} }, WLPreset0: { name: 'W/L Preset: Soft Tissue', action: set(350, 50) },
       WLPreset1: { name: 'W/L Preset: Lung', action: () => { en.viewport.voi = { windowWidth: 1500, windowCenter: -600 }; } },      // sets it without setViewport
       WLPreset2: { name: 'W/L Preset: Late', action: () => setTimeout(() => { en.viewport.voi = { windowWidth: 90, windowCenter: 35 }; }, 60) } } } };
+    // The real cornerstone library is read-only: its functions are getters that cannot be replaced.
+    const ro = {}; for (const k of Object.keys(C)) Object.defineProperty(ro, k, { enumerable: true, get: () => C[k] });
+    window.cornerstone = ro;
     document.addEventListener('keydown', (e) => { const t = { p: 'Pan', s: 'Stack', z: 'Zoom', m: 'Length' }[e.key]; if (t) window.__tools(t, document.getElementById('toolbar').children[1].textContent); });
   }
 })();`;
@@ -167,7 +170,7 @@ const prelude = (opt) => `
     const drag = async (buttons, dx, dy) => { await fv.mouse.move(300, 300); for (const b of buttons) await fv.mouse.down({ button: b }); await fv.mouse.move(300 + dx / 2, 300 + dy / 2); await fv.mouse.move(300 + dx, 300 + dy); for (const b of buttons) await fv.mouse.up({ button: b }); await sleep(150); };
     const tools = (l, r) => vp.evaluate(([l, r]) => window.__tools(l, r), [l, r]);
     const foot = () => fv.evaluate(() => document.querySelector('footer').textContent);
-    const menu = () => fv.evaluate(() => [...document.querySelectorAll('#wlm button')].map((b) => b.dataset.preset));
+    const menu = () => fv.evaluate(() => [...document.querySelectorAll('#wlm [data-preset]')].map((b) => b.dataset.preset));
     let a = await st(), b;
     R.check('T28.20 the footer names the buttons as the viewer has them', /Left: Pan .*Right: Stack .*Wheel\+Right: Zoom .*Left\+Right: W\/L/.test(await foot()), await foot());
     await drag(['left'], 40, 20); b = await st();
@@ -194,7 +197,12 @@ const prelude = (opt) => `
     const m0 = await main();
     await fv.keyboard.press('1'); await sleep(200); b = await st();
     R.check('T28.29 OnePacs preset key 1 sets that preset\u2019s W/L here', b.ww === 350 && b.wc === 50 && /Soft Tissue/.test(await foot()), JSON.stringify(b) + await foot());
-    R.check('T28.30 ...and the viewer\u2019s pane was never touched', (await main()) === m0 && (await vp.evaluate(() => window.__mainSets)) === 0, await main());
+    R.check('T28.30 ...and the viewer\u2019s pane has its own W/L back before anything is painted', (await main()) === m0 && (await vp.evaluate(() => { window.__T.fvAskPreset('WLPreset0'); return JSON.stringify(window.__main.viewport.voi); })) === m0, await main());
+    await sleep(100);
+    await vp.evaluate(() => { window.__main.viewport.voi = { windowWidth: 350, windowCenter: 50 }; window.__T.fvAsked.clear(); window.__T.fvSetWl(700, 70, 'x'); });
+    await fv.keyboard.press('1'); await sleep(600); b = await st();
+    R.check('T28.30b a preset the viewer\u2019s pane already has works too', b.ww === 350 && b.wc === 50 && (await main()) === '{"windowWidth":350,"windowCenter":50}', JSON.stringify(b) + await main());
+    await vp.evaluate((v) => { window.__main.viewport.voi = JSON.parse(v); }, m0);
     await fv.keyboard.press('2'); await sleep(200); b = await st();
     R.check('T28.31 a preset OnePacs sets another way is read too, and the pane is put back', b.ww === 1500 && b.wc === -600 && (await main()) === m0, JSON.stringify(b) + await main());
     await fv.keyboard.press('3'); await sleep(500); b = await st();
@@ -205,7 +213,7 @@ const prelude = (opt) => `
     R.check('T28.34 the Default preset = the image\u2019s own W/L', b.ww === 1024 && b.wc === 0, JSON.stringify(b));
     // right-click presets
     await fv.mouse.click(300, 300, { button: 'right' }); await sleep(150);
-    R.check('T28.35 a right click offers the ring\u2019s presets and Original', (await menu()).join() === 'Abdomen,Bone,Lung,Brain,Vascular,Mediast.,Original', (await menu()).join());
+    R.check('T28.35 a right click offers the ring\u2019s presets', (await menu()).join() === 'Abdomen,Bone,Lung,Brain,Vascular,Mediast.', (await menu()).join());
     if (process.env.SHOT) await fv.screenshot({ path: process.env.SHOT });
     await fv.click('#wlm button[data-preset="Bone"]'); await sleep(150); b = await st();
     R.check('T28.36 picking Bone sets 2000 / 500 and closes the menu', b.ww === 2000 && b.wc === 500 && !(await menu()).length, JSON.stringify(b));
@@ -216,6 +224,38 @@ const prelude = (opt) => `
     R.check('T28.38 the Pan key picks Pan for the left button, here and in the viewer', /Left: Pan/.test(await foot()) && (await vp.evaluate(() => document.getElementById('toolbar').children[0].textContent)) === 'Pan', await foot());
     await fv.keyboard.press('m'); await sleep(300);
     R.check('T28.39 a measuring key does nothing here', (await vp.evaluate(() => document.getElementById('toolbar').children[0].textContent)) === 'Pan');
+    // v4.23.0: the viewer's own ring
+    const ring = async () => { await fv.mouse.click(300, 300, { button: 'right' }); await sleep(120); };
+    const click = async (sel) => { await fv.click(sel); await sleep(350); };
+    await ring();
+    const want = await vp.evaluate(() => { const c = window.__T.cfg; return c.radialTools.join(); });
+    const got = await fv.evaluate(() => [...document.querySelectorAll('#wlm .tl[data-tool]')].map((b) => b.dataset.tool).join());
+    R.check('T28.46 the menu has the ring\u2019s tools in the ring\u2019s order, plus More, settings, mouse and flip chips', got === want && (await fv.evaluate(() => !!document.querySelector('[data-more]') && document.querySelectorAll('#wlm .ch').length === 3)), got);
+    // same places as the viewer's own ring, measured from the \u2715
+    const at = (pg, sel, x) => pg.evaluate(([sel, x]) => { const mid = (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }; const o = mid([...document.querySelectorAll('button')].find((b) => b.textContent === '\u2715')); return [...document.querySelectorAll(sel)].map((e) => { const p = mid(e); return (e.dataset[x]) + ':' + Math.round(p[0] - o[0]) + ',' + Math.round(p[1] - o[1]); }).join(' '); }, [sel, x]);
+    await vp.evaluate(() => { window.__T.openRadial(640, 400); });
+    const p1 = await at(vp, 'button[data-ring-tool]', 'ringTool'), p2 = await at(fv, '#wlm .tl[data-tool]', 'tool');
+    R.check('T28.47 each tool sits where the viewer\u2019s ring has it', p1 && p1 === p2, p1 + ' | ' + p2);
+    await vp.evaluate(() => window.__T.closeRadial());
+    if (process.env.SHOT) await fv.screenshot({ path: process.env.SHOT + '.ring.png' });
+    await click('#wlm [data-tool="Length"]');
+    R.check('T28.48 a measuring tool is gray and says why; the viewer\u2019s button is unchanged', /main viewer/.test(await foot()) && (await fv.evaluate(() => document.querySelector('[data-tool="Length"]').classList.contains('no'))) && (await vp.evaluate(() => document.getElementById('toolbar').children[0].textContent)) === 'Pan', await foot());
+    await click('#wlm [data-tool="Stack"]');
+    R.check('T28.49 Stack from the menu sets the left button in both windows', (await vp.evaluate(() => document.getElementById('toolbar').children[0].textContent)) === 'Stack' && /Left: Stack/.test(await foot()), await foot());
+    await ring(); await click('#wlm [data-tool="Rotate"]');
+    await vp.evaluate(() => { const s = window.__T.FV.st; s.panX = 0; s.panY = 0; });
+    const c0 = await fv.evaluate(() => { const r = document.getElementById('cv').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+    await fv.mouse.move(c0[0] + 150, c0[1]); await fv.mouse.down(); await fv.mouse.move(c0[0] + 100, c0[1] + 100, { steps: 3 }); await fv.mouse.move(c0[0], c0[1] + 150, { steps: 3 }); await fv.mouse.up(); await sleep(150);
+    const px = await fvState(fv), deg = await vp.evaluate(() => window.__T.FV.st.rot);
+    R.check('T28.50 Free rotate: a quarter turn drags the image to 90\u00b0 (the ramp no longer runs left to right)', deg === 90 && Math.abs(px.left[0] - px.right[0]) < 3, deg + ' ' + JSON.stringify([px.left, px.right]));
+    await fv.mouse.dblclick(c0[0], c0[1]); await sleep(150);
+    R.check('T28.51 double-click = 0\u00b0, Esc ends Free rotate without closing the window', (await vp.evaluate(() => window.__T.FV.st.rot)) === 0 && (await fv.keyboard.press('Escape'), await sleep(150), !fv.isClosed()) && !(await vp.evaluate(() => window.__T.FV.st.rotOn)));
+    await ring(); await click('[data-chip="flip"]');
+    R.check('T28.52 Flip scroll from the menu', await vp.evaluate(() => { const T = window.__T, on = T.fvFlipped(T.FV.st); T.cfg.flipSeries = {}; return on; }), await foot());
+    await ring(); await click('[data-chip="mouse"]');
+    if (process.env.SHOT) await fv.screenshot({ path: process.env.SHOT + '.mouse.png' });
+    R.check('T28.53 the mouse-button list marks the current tools', (await fv.evaluate(() => [...document.querySelectorAll('#wlm .mm .on')].map((b) => b.className[0] + b.parentNode.dataset.row).join())) === 'LStack,RZoom', await fv.evaluate(() => (document.querySelector('.mm') || {}).textContent));
+    await fv.keyboard.press('Escape'); await sleep(100);
     // flipped scrolling
     await vp.evaluate(() => { const s = window.__T.FV.st; window.__T.cfg.flipSeries = { [s.studyUid + '|*']: 1 }; });
     a = await st(); await fv.mouse.move(300, 300); await fv.mouse.wheel(0, 100); await sleep(200); b = await st();
@@ -234,7 +274,7 @@ const prelude = (opt) => `
     const n1 = await name(); await fv.mouse.wheel(0, -100); await sleep(500);
     R.check('T28.42 one-image series: the wheel steps to the next series and back', n1 === 'LAT' && (await name()) === 'AP', n1 + ' ' + await name());
     await fv.mouse.click(300, 300, { button: 'right' }); await sleep(150);
-    R.check('T28.43 an X-ray offers Auto and Original', (await fv.evaluate(() => [...document.querySelectorAll('#wlm button')].map((b) => b.dataset.preset).join())) === 'Auto,Original');
+    R.check('T28.43 an X-ray offers Auto and Original', (await fv.evaluate(() => [...document.querySelectorAll('#wlm [data-preset]')].map((b) => b.dataset.preset).join())) === 'Auto,Original');
     await fv.click('#wlm button[data-preset="Auto"]'); await sleep(150);
     R.check('T28.44 Auto sets a window', /Auto/.test(await fv.evaluate(() => document.querySelector('footer').textContent)), await fv.evaluate(() => document.querySelector('footer').textContent));
     const errs = await vp.evaluate(() => window.__errors.slice());

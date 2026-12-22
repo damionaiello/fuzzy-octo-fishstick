@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.22.1
+// @version      4.23.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.22.1';
+  const SCRIPT_VERSION = '4.23.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -2313,6 +2313,7 @@
     R.push('Set twice: ' + (cl.length ? cl.map((c) => keyName(c.h) + ' = ' + c.nm + ' + ' + c.ops.map((o) => o.name).join('/') + (c.yields ? ' (OnePacs keeps it)' : ' (script uses it)')).join('; ') : 'none'));
     R.push('Script keys: ' + SCRIPT_KEYS.map(([ck, nm]) => nm + ' ' + keyName(cfg[ck])).join('; '));
     R.push('Tool keys followed: ' + (Object.entries(cfg.opFollowed || {}).map(([t, s]) => t + '=' + (s || 'none')).join(', ') || 'none yet'));
+    if (FV.presetNote) R.push('Floating viewer, last preset key: ' + FV.presetNote);
     R.push('Last save: ' + (OPK.saveErr || (OPK.savedAt ? 'ok at ' + new Date(OPK.savedAt).toLocaleTimeString() : 'none this session')) + '. Last change seen from Preferences: ' + (OPK.changed ? new Date(OPK.changed).toLocaleTimeString() : 'none this session') + '.');
     const notes = Object.values(cfg.opNotes || {});
     if (notes.length) R.push('Given up: ' + notes.join(' '));
@@ -7978,11 +7979,26 @@ header .i.busy::after{content:' \\2022 loading';color:#ff9f0a}
 footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-top:.5px solid rgba(255,255,255,.08)}
 #msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#98989d;font-size:14px;pointer-events:none}
 #wlm{position:absolute;width:0;height:0;z-index:5}
-#wlm .rg{position:absolute;left:-123px;top:-81px;width:246px;height:162px;border-radius:50%;border:1px dashed rgba(240,160,48,.45);background:rgba(0,0,0,.35)}
-#wlm .c{position:absolute;left:-20px;top:-7px;width:40px;text-align:center;font:600 10px system-ui,sans-serif;color:#f0a030}
-#wlm button{position:absolute;width:66px;height:40px;border-radius:20px;cursor:pointer;padding:0;background:rgba(40,28,8,.95);border:1px solid #f0a030;color:#ffd9a0;font:600 11px/1.1 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.6)}
-#wlm button:hover{background:#6b4510}
-#wlm small{display:block;font:500 9px system-ui,sans-serif;color:#c9a46a}`;
+#wlm button{position:absolute;cursor:pointer;color:#eee;padding:0;box-shadow:0 2px 8px rgba(0,0,0,.6);font:600 11px/1.1 system-ui,sans-serif}
+#wlm .tl{width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;padding:2px;overflow:visible;background:rgba(25,25,25,.92);border:1px solid #4aa3df}
+#wlm .tl .t{display:block;font-size:9.5px}
+#wlm .tl.r{border:2px solid #f0a030}#wlm .tl.l{background:#4aa3df;color:#000}#wlm .tl:not(.l):hover{background:#2f5f80}
+#wlm .no,#wlm .no:hover{opacity:.38;cursor:not-allowed;background:rgba(25,25,25,.92)}
+#wlm .bg{position:absolute;top:-4px;width:18px;height:18px;border-radius:50%;color:#000;font:700 11px/18px system-ui,sans-serif;text-align:center}
+#wlm .bg.L{left:-4px;background:#bfe3ff}#wlm .bg.R{right:-4px;background:#f0a030}
+#wlm .x{width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(60,60,60,.85);border:1px solid #4aa3df;font:15px/1 system-ui}
+#wlm .ch{height:24px;margin-top:-12px;border-radius:12px;background:rgba(40,40,40,.92);border:1px solid #777;font:600 11px/1 system-ui,sans-serif}
+#wlm .rg{position:absolute;border-radius:50%;border:1px dashed rgba(240,160,48,.45);background:rgba(0,0,0,.25);pointer-events:none}
+#wlm .c{position:absolute;width:40px;margin:-7px 0 0 -20px;text-align:center;font:600 10px system-ui,sans-serif;color:#f0a030}
+#wlm .p{width:66px;height:40px;margin:-20px 0 0 -33px;border-radius:20px;background:rgba(40,28,8,.95);border:1px solid #f0a030;color:#ffd9a0}
+#wlm .p:hover{background:#6b4510}#wlm .p small{display:block;font:500 9px system-ui,sans-serif;color:#c9a46a}
+#wlm .ml{position:absolute;width:124px;background:rgba(22,22,22,.97);border:1px solid #4aa3df;border-radius:8px;padding:4px 0;z-index:2}
+#wlm .ml button{position:static;display:block;width:100%;text-align:left;padding:5px 12px;border:0;background:none;box-shadow:none;font:12px system-ui,sans-serif}
+#wlm .mm{position:absolute;width:290px;margin-left:-145px;background:rgba(22,22,22,.97);border:1px solid #4aa3df;border-radius:10px;padding:10px 12px;box-shadow:0 4px 18px rgba(0,0,0,.8);font:12px system-ui,sans-serif}
+#wlm .mm>div{display:grid;grid-template-columns:1fr 52px 52px;align-items:center;height:28px}
+#wlm .mm span{text-align:center;color:#888}#wlm .mm b{font-weight:600}
+#wlm .mm button{position:static;justify-self:center;width:18px;height:18px;border-radius:50%;background:none;border:1.5px solid #4aa3df;box-shadow:none}
+#wlm .mm button.R{border-color:#f0a030}#wlm .mm button.on{background:#4aa3df;box-shadow:inset 0 0 0 3px #161616}#wlm .mm button.R.on{background:#f0a030}`;
 
   // --- v4.20.0: the radiologist's own mouse buttons and W/L presets in the floating viewer ---
   // Mouse: the left and right buttons do what the viewer's toolbar says they do at that moment
@@ -7990,10 +8006,11 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // are the ones set in ⚙, and Reverse zoom / Flip scroll apply here too. Speeds follow the
   // viewer's own tools (cornerstoneTools).
   const fvTool = (t) => { t = String(t || ''); return /stack|scroll/i.test(t) ? 'stack' : /^zoom/i.test(t) ? 'zoom' : /^mag/i.test(t) ? 'mag' : /w\/l|level|window/i.test(t) ? 'wl' : /^pan/i.test(t) ? 'pan' : null; };
-  const FV_TOOL_NAME = { stack: 'Stack', zoom: 'Zoom', mag: 'Mag', wl: 'W/L', pan: 'Pan' };
+  const FV_TOOL_NAME = { rot: 'Free rotate', stack: 'Stack', zoom: 'Zoom', mag: 'Mag', wl: 'W/L', pan: 'Pan' };
   function fvButtonTool(button) {
     if (button === 1) return 'pan';
     if (button === 2) return fvTool(readTool(1)) || 'zoom';
+    if (FV.st && FV.st.rotOn) return 'rot';
     return fvTool(readTool(0)) || (cfg.returnTool && cfg.returnTool !== 'auto' && fvTool(cfg.returnTool)) || fvTool(cfg.lastLeftTool) || 'pan';
   }
   function fvFooter(note) {
@@ -8005,16 +8022,17 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const ch = cfg.chords || {}, L = ['Left: ' + FV_TOOL_NAME[fvButtonTool(0)], 'Right: ' + FV_TOOL_NAME[fvButtonTool(2)]];
     if (ch['middle+right']) L.push('Wheel+Right: ' + ch['middle+right']);
     if (ch['left+right']) L.push('Left+Right: ' + ch['left+right']);
-    L.push('Right-click: W/L presets', 'Dbl-click: fit', 'Esc: close');
+    L.push('Right-click: menu', 'Dbl-click: ' + (s.rotOn && cfg.rotateDblReset ? '0\u00b0' : 'fit'), 'Esc: close');
     f.textContent = L.join(' \u00b7 ');
     f.title = 'The mouse buttons follow the viewer\u2019s toolbar. Wheel, arrow keys, Page Up/Down: images. Middle drag or Shift + left drag: pan. Your OnePacs W/L preset keys work here. R: reset. I: invert.';
   }
-  function fvFlipped(s) {
-    if (!s.img || !cfg.flipSeries) return false;
+  function fvFlipKey(s) {
+    if (!s.img) return '';
     let study = s.studyUid;
     try { if (!study) { const g = cs().metaData.get('generalStudyModule', s.img.imageId); study = g && g.studyInstanceUID; } } catch (e) {}
-    try { return !!(study && cfg.flipSeries[flipKeyOfImage(s.img, study)]); } catch (e) { return false; }
+    try { return study ? flipKeyOfImage(s.img, study) : ''; } catch (e) { return ''; }
   }
+  const fvFlipped = (s) => { const k = fvFlipKey(s); return !!(k && cfg.flipSeries && cfg.flipSeries[k]); };
   // One step of a drag with a tool. g = the drag in progress.
   function fvDrag(s, g, mode, dx, dy, ev) {
     if (mode === 'wl') {
@@ -8023,7 +8041,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const z0 = s.zoom; s.zoom = Math.min(20, Math.max(0.1, z0 * Math.pow(1.7, (cfg.invertZoom ? -dy : dy) / 100)));
       s.panX *= s.zoom / z0; s.panY *= s.zoom / z0;     // the middle of the window stays put
     } else if (mode === 'pan') { s.panX += dx; s.panY += dy; }
-    else if (mode === 'stack') {
+    else if (mode === 'rot') {        // around the image's own middle, with the viewer's snapping
+      const r = ev.currentTarget.getBoundingClientRect(), px = r.left + r.width / 2 + s.panX, py = r.top + r.height / 2 + s.panY;
+      if (!g.rot) g.rot = { a0: Math.atan2(g.y0 - py, g.x0 - px), r0: s.rot || 0 };
+      const deg = rotSnap(g.rot.r0 + (Math.atan2(ev.clientY - py, ev.clientX - px) - g.rot.a0) * 180 / Math.PI, ev.shiftKey);
+      s.rot = normDeg(deg); g.turned = true; fvFooter('\u27f3 ' + degTxt(deg));
+    } else if (mode === 'stack') {
       const per = Math.max(2, ev.currentTarget.clientHeight / Math.max(s.ids.length, 8));
       g.acc = (g.acc || 0) + (g.flip ? -dy : dy);
       const n = Math.trunc(g.acc / per);
@@ -8038,7 +8061,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     s.wl = ww == null ? null : { ww: +ww, wc: +wc };
     fvRebase(); fvDraw(); fvFooter('W/L ' + name + (ww == null ? '' : '  ' + Math.round(ww) + ' / ' + Math.round(wc)));
   }
-  // The same presets the right-click ring shows for this kind of image, plus the image's own W/L.
+  // The same presets the right-click ring shows for this kind of image.
   function fvPresets(s) {
     if (!s.img || s.img.color) return [];
     const own = { n: 'Original', sub: 'from image', run: () => fvSetWl(null, null, 'Original') };
@@ -8046,64 +8069,158 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const w = pfAutoWindow(s.img, !!s.invert !== fvImgInv(s.img)); if (w) fvSetWl(w.ww, w.wc, 'Auto'); else fvFooter('Auto W/L: this image is flat (one value).'); } }, own];
     const mods = String(cfg.wlPresetModalities || 'CT').toUpperCase();
     const on = cfg.wlPresetsOn !== false && Array.isArray(cfg.wlPresets) && (mods === '*' || mods.split(/[^A-Z]+/).includes(s.modality));
-    return (on ? cfg.wlPresets.filter((p) => p && p.n && +p.ww > 0).slice(0, 8) : []).concat(own);
+    return on ? cfg.wlPresets.filter((p) => p && p.n && +p.ww > 0).slice(0, 8) : [];
   }
   function fvMenuClose() { const d = fvDoc(), m = d && d.getElementById('wlm'); if (m) m.remove(); return !!m; }
+  function fvRotate(on) {
+    const s = FV.st; s.rotOn = !!on && cfg.freeRotate !== false;
+    if (s.rotOn) s.rotLabel = readTool(0) || '';
+    fvFooter(s.rotOn ? '\u27f3 Free rotate: drag to turn the image, Shift = ' + (+cfg.rotateSnapDeg || 15) + '\u00b0 steps' + (cfg.rotateDblReset ? ', double-click = 0\u00b0' : '') + '. Esc or any tool stops it.' : '');
+  }
+  // A tool from the menu or a shortcut key: the same button assignment as in the viewer.
+  function fvPick(tool, side) {
+    if (side === 0) {
+      if (tool === ROT_TOOL) { fvRotate(!FV.st.rotOn); return; }
+      if (FV.st.rotOn) fvRotate(false);
+      setRotateMode(false); setCobbMode(false); oneShot = null; noteLeftTool(tool);
+    }
+    selectTool(tool, side, true).then((ok) => fvFooter(ok ? '' : tool + ' could not be set from here. Pick it in the viewer\u2019s toolbar.'));
+  }
+  // v4.23.0 (owner: match the main viewer's menu more closely): the viewer's ring, same tools in the
+  // same places. Measuring tools stay visible but gray: this window cannot measure.
   function fvMenu(x, y) {
     fvMenuClose();
-    const s = FV.st, doc = fvDoc(), list = fvPresets(s);
-    if (!list.length) { fvFooter('No W/L presets for this image.'); return; }
-    const cv = doc.getElementById('cv'), m = doc.createElement('div'); m.id = 'wlm';
-    const fitIn = (v, half, size) => (size < 2 * half ? size / 2 : Math.min(size - half, Math.max(half, v)));
-    m.style.left = fitIn(x, 126, cv.clientWidth) + 'px'; m.style.top = fitIn(y, 84, cv.clientHeight) + 'px';
-    m.innerHTML = '<div class="rg"></div><div class="c">W/L</div>';
-    list.forEach((p, i) => {
-      const a = -Math.PI / 2 + (2 * Math.PI * i) / list.length, b = doc.createElement('button');
-      b.type = 'button'; b.dataset.preset = p.n;
-      b.innerHTML = esc(p.n) + '<small>' + esc(p.sub || (p.ww + ' / ' + p.wc)) + '</small>';
-      b.style.left = 88 * Math.cos(a) - 33 + 'px'; b.style.top = 55 * Math.sin(a) - 20 + 'px';
-      b.addEventListener('click', () => { fvMenuClose(); if (p.run) p.run(); else fvSetWl(p.ww, p.wc, p.n); });
-      m.appendChild(b);
-    });
-    for (const t of ['pointerdown', 'dblclick']) m.addEventListener(t, (e) => e.stopPropagation());
+    const s = FV.st, doc = fvDoc(), cv = doc.getElementById('cv');
+    const has = (t) => (t !== ROT_TOOL || cfg.freeRotate !== false) && (t !== COBB_TOOL || cfg.cobbTool !== false);
+    const tools = cfg.radialTools.filter(has), more = (cfg.radialMore || []).filter((t) => !tools.includes(t) && has(t));
+    const arc = more.length ? tools.concat([MORE]) : tools, presets = fvPresets(s), n = arc.length;
+    const works = (t) => t === ROT_TOOL || !!fvTool(t);
+    // Sizes as in openRadial.
+    const R = Math.max(95, Math.round((Math.max(n, 2) - 1) * 66 / Math.PI)), PY = 142, PRX = 88, PRY = 55;
+    const top = R + 40, bottom = presets.length ? PY + PRY + 34 : 72, half = Math.max(R + 40, PRX + 50);
+    const cw = cv.clientWidth, chh = cv.clientHeight, k = Math.min(1, cw / (2 * half), chh / (top + bottom));   // small window: smaller ring
+    const ox = Math.min(Math.max(x, half * k), cw - half * k), oy = Math.min(Math.max(y, top * k), chh - bottom * k);
+    const m = doc.createElement('div'); m.id = 'wlm';
+    m.style.left = ox + 'px'; m.style.top = oy + 'px'; if (k < 1) m.style.transform = 'scale(' + k + ')';
+    for (const t of ['pointerdown', 'pointerup', 'dblclick']) m.addEventListener(t, (e) => e.stopPropagation());
     cv.appendChild(m);
+    const curL = s.rotOn ? ROT_TOOL.toLowerCase() : (readTool(0) || '').toLowerCase(), curR = (readTool(1) || '').toLowerCase();
+    const put = (cls, px, py, title, fn, parent) => {
+      const b = doc.createElement('button'); b.type = 'button'; b.className = cls; b.title = title || '';
+      if (px != null) { b.style.left = px + 'px'; b.style.top = py + 'px'; }
+      b.addEventListener('pointerup', (e) => { e.stopPropagation(); if (e.button === 0 || e.button === 2) fn(); });
+      (parent || m).appendChild(b); return b;
+    };
+    const NO = 'Measuring works in the main viewer, not in this window.';
+    const pick = (t) => { if (!works(t)) { fvFooter(NO); return; } fvMenuClose(); fvPick(t, 0); };
+    let ml = null;
+    const openMore = (px, py) => {
+      if (ml) { ml.remove(); ml = null; return; }
+      ml = doc.createElement('div'); ml.className = 'ml';
+      ml.style.left = (ox + (px + 160) * k <= cw ? px + 36 : px - 160) + 'px'; ml.style.top = py - 20 + 'px';
+      for (const t of more) { const it = put(works(t) ? '' : 'no', null, null, works(t) ? '' : NO, () => pick(t), ml); it.dataset.tool = t; it.textContent = t; }
+      m.appendChild(ml);
+    };
+    arc.forEach((t, i) => {
+      const a = Math.PI + (n > 1 ? (Math.PI * i) / (n - 1) : Math.PI / 2), px = R * Math.cos(a), py = R * Math.sin(a);
+      if (t === MORE) { const b = put('tl', px, py, more.join(', '), () => openMore(px, py)); b.dataset.more = '1'; b.innerHTML = '<span style="display:block;font-size:16px;line-height:12px">\u22ef</span><span class="t">' + MORE + '</span>'; return; }
+      const l = works(t) && t.toLowerCase() === curL, r = t.toLowerCase() === curR;
+      const b = put('tl' + (l ? ' l' : '') + (r ? ' r' : '') + (works(t) ? '' : ' no'), px, py, works(t) ? (t === ROT_TOOL ? 'Free rotate: left drag turns the image' : 'Left button: ' + t) : NO, () => pick(t));
+      b.dataset.tool = t;
+      const ic = cfg.radialIcons ? (t === ROT_TOOL ? rotIcon() : t === COBB_TOOL ? cobbIcon() : renderIcon((cfg.icons || {})[t])) : null;
+      if (ic) { if (!l && cfg.iconTint) ic.style.color = cfg.iconTint; b.appendChild(ic); }
+      const nm = doc.createElement('span'); nm.textContent = t; if (ic) nm.className = 't'; b.appendChild(nm);
+      for (const [on, c] of [[l, 'L'], [r, 'R']]) if (on) { const g = doc.createElement('span'); g.className = 'bg ' + c; g.textContent = c; b.appendChild(g); }
+    });
+    put('x', 0, 0, 'Close', fvMenuClose).textContent = '\u2715';
+    const chip = (txt, title, px, w, fn) => { const b = put('ch', px - w / 2, 46, title, fn); b.style.width = w + 'px'; b.textContent = txt; return b; };
+    chip('\u2699', 'Settings (opens in the main viewer)', -92, 34, () => { fvMenuClose(); if (!panelEl) togglePanel(); try { PAGE.focus(); } catch (e) {} }).dataset.chip = 'gear';
+    chip('\ud83d\uddb1', 'Mouse buttons: choose the left and right button tools', 92, 34, () => fvMouseMenu(m, k, oy, chh)).dataset.chip = 'mouse';
+    const fk = fvFlipKey(s);
+    if (fk) {
+      const on = !!(cfg.flipSeries || {})[fk];
+      const b = chip('\u21c5 ' + (on ? 'Scroll reversed' : 'Flip scroll'), 'Reverse wheel and Stack scrolling for this study\u2019s series in this plane, here and in the viewer', 0, 112, () => { fvMenuClose(); fvFooter(toggleFlipKey(fk)); });
+      b.dataset.chip = 'flip'; b.style.borderColor = '#9b4dca'; if (on) b.style.background = '#9b4dca';
+    }
+    if (presets.length) {
+      const rg = doc.createElement('div'); rg.className = 'rg';
+      rg.style.cssText = `left:${-PRX - 35}px;top:${PY - PRY - 26}px;width:${2 * PRX + 70}px;height:${2 * PRY + 52}px`; m.appendChild(rg);
+      const c = doc.createElement('div'); c.className = 'c'; c.textContent = 'W/L'; c.style.cssText = `left:0;top:${PY}px`; m.appendChild(c);
+      presets.forEach((p, i) => {
+        const a = -Math.PI / 2 + (2 * Math.PI * i) / presets.length;
+        const b = put('p', PRX * Math.cos(a), PY + PRY * Math.sin(a), '', () => { fvMenuClose(); if (p.run) p.run(); else fvSetWl(p.ww, p.wc, p.n); });
+        b.dataset.preset = p.n; b.innerHTML = esc(p.n) + '<small>' + esc(p.sub || (p.ww + ' / ' + p.wc)) + '</small>';
+      });
+    }
+  }
+  // 🖱 The viewer's mouse-button list: a dot sets that button, here and in the viewer.
+  function fvMouseMenu(m, k, oy, chh) {
+    const doc = m.ownerDocument;
+    const tools = (cfg.mouseMenuTools || DEFAULTS.mouseMenuTools).filter((t) => t !== ROT_TOOL || cfg.freeRotate !== false);
+    const cur = [FV.st.rotOn ? ROT_TOOL : readTool(0) || '', readTool(1) || ''].map((t) => t.toLowerCase());
+    const h = 50 + tools.length * 28, d = doc.createElement('div'); d.className = 'mm';
+    d.style.left = '0'; d.style.top = Math.min(Math.max(-h / 2, 4 - oy / k), (chh - oy) / k - h - 4) + 'px';
+    d.innerHTML = '<div><b>\ud83d\uddb1 Mouse buttons</b><span>Left</span><span>Right</span></div>';
+    for (const t of tools) {
+      const row = doc.createElement('div'); row.dataset.row = t; row.innerHTML = '<div>' + esc(t === ROT_TOOL ? 'Free rotate' : t) + '</div>';
+      [0, 1].forEach((side) => {
+        if (side === 1 && (t === ROT_TOOL || !cfg.rightTools.some((r) => r.toLowerCase() === t.toLowerCase()))) { const no = doc.createElement('span'); no.textContent = '\u2014'; row.appendChild(no); return; }
+        const b = doc.createElement('button'); b.type = 'button'; b.className = (side ? 'R' : 'L') + (cur[side] === t.toLowerCase() ? ' on' : ''); b.title = (side ? 'Right' : 'Left') + ' button: ' + t;
+        b.addEventListener('pointerup', (e) => { e.stopPropagation(); fvMenuClose(); if (!side && t === ROT_TOOL) fvRotate(true); else fvPick(t, side); });
+        row.appendChild(b);
+      });
+      d.appendChild(row);
+    }
+    m.textContent = ''; m.appendChild(d);
   }
   // OnePacs's own numbered W/L presets (its shortcut keys). Their values live inside OnePacs, so its
-  // own command is asked: it runs once with cornerstone's setViewport held back, the W/L it wanted to
-  // set is noted, and nothing changes in the viewer's panes. If it sets the W/L some other way, the
-  // panes are put back at once (in the same step, or within 0.3 s if OnePacs is late).
+  // own command is asked: it runs on the viewer's selected pane, the W/L it set is noted, and the pane
+  // is put back in the same step, before the browser paints (or within 0.3 s if OnePacs is late).
+  // v4.22.2: nothing in cornerstone is replaced for this. The real library is read-only, so the old
+  // way (holding back its setViewport) failed there without a word.
   let fvAsking = false;
+  const fvAsked = new Map();             // command id -> the values it gave last time
   async function fvAskPreset(id) {
     const L = opLive(), cmd = L && L.cmds[id], C = cs();
-    if (!cmd || typeof cmd.action !== 'function' || !C || fvAsking) return null;
-    const voiOf = (el) => { try { const v = C.getViewport(el); return v && v.voi ? { ww: +v.voi.windowWidth, wc: +v.voi.windowCenter } : null; } catch (e) { return null; } };
-    const before = enabledEls().map((el) => [el, voiOf(el), imageIdOf(el)]).filter((x) => x[1]);
-    const orig = C.setViewport;
-    let got = null;
+    if (!C || fvAsking) return null;
+    if (!cmd || typeof cmd.action !== 'function') { FV.presetNote = id + ': no such OnePacs command'; return fvAsked.get(id) || null; }
+    const snap = (el) => { try { const v = C.getViewport(el); return v && v.voi ? Object.assign({}, v, { voi: Object.assign({}, v.voi) }) : null; } catch (e) { return null; } };
+    const before = enabledEls().map((el) => [el, snap(el), imageIdOf(el)]).filter((x) => x[1]);
+    let got = null, err = '';
     const undo = () => {
       for (const [el, v, img] of before) {
-        const n = voiOf(el);
-        if (!n || imageIdOf(el) !== img || (n.ww === v.ww && n.wc === v.wc)) continue;
-        got = got || n;
-        try { const vp = C.getViewport(el); vp.voi.windowWidth = v.ww; vp.voi.windowCenter = v.wc; orig.call(C, el, vp); } catch (e) {}
+        const n = snap(el);
+        if (!n || imageIdOf(el) !== img || (+n.voi.windowWidth === +v.voi.windowWidth && +n.voi.windowCenter === +v.voi.windowCenter)) continue;
+        got = got || { ww: +n.voi.windowWidth, wc: +n.voi.windowCenter };
+        try { C.setViewport(el, Object.assign({}, v, { voi: Object.assign({}, v.voi) })); } catch (e) { err = e.message; }
       }
     };
+    // A pane that already has this preset would show no change: nudge its W/L first (undone below).
+    const nudge = () => { for (const [el, v] of before) { try { C.setViewport(el, Object.assign({}, v, { voi: Object.assign({}, v.voi, { windowWidth: +v.voi.windowWidth + 0.015625 }) })); } catch (e) {} } };
+    const nudged = (g) => before.some(([, v]) => g.ww === +v.voi.windowWidth + 0.015625 && g.wc === +v.voi.windowCenter);
     fvAsking = true;
     lastInput = { els: [], t: 0 };       // nothing here may spread to linked panes
     try {
-      try {
-        C.setViewport = function (el, vp) { if (vp && vp.voi && +vp.voi.windowWidth > 0) got = { ww: +vp.voi.windowWidth, wc: +vp.voi.windowCenter }; };
-        cmd.action(cmd.params);
-      } catch (e) { log('floating viewer: preset ' + id + ': ' + e.message); } finally { C.setViewport = orig; }
+      try { cmd.action(cmd.params); } catch (e) { err = e.message; }
       undo();
       for (let k = 0; k < 10 && !got; k++) { await sleep(30); undo(); }
+      if (!got && !err) {
+        nudge();
+        try { cmd.action(cmd.params); } catch (e) { err = e.message; }
+        for (const [el] of before) { const n = snap(el), g = n && { ww: +n.voi.windowWidth, wc: +n.voi.windowCenter }; if (g && !nudged(g)) got = got || g; }
+        const keep = got; undo(); got = keep;
+      }
     } finally { fvAsking = false; }
-    return got && isFinite(got.wc) ? got : null;
+    if (got && (!isFinite(got.wc) || !(got.ww > 0))) got = null;
+    FV.presetNote = id + ': ' + (got ? got.ww + ' / ' + got.wc : 'no W/L change seen in ' + before.length + ' pane(s)') + (err ? ' (' + err + ')' : '');
+    log('floating viewer: preset ' + FV.presetNote);
+    if (got) fvAsked.set(id, got);
+    return got || fvAsked.get(id) || null;
   }
   async function fvPresetKey(x) {
     const s = FV.st, gen = s.gen;
     if (/default/i.test(x.id) || /default/i.test(x.name)) { fvSetWl(null, null, 'Original'); return; }
-    const v = await fvAskPreset(x.id);
+    let v = null; try { v = await fvAskPreset(x.id); } catch (e) { FV.presetNote = x.id + ': ' + e.message; }
     if (FV.st !== s || s.gen !== gen) return;
     if (v) fvSetWl(v.ww, v.wc, String(x.name).replace(/^W\/L Preset:?\s*/i, '') || 'preset');
     else fvFooter('OnePacs did not give the values of ' + x.name + '. Right-click for the presets.');
@@ -8115,7 +8232,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const pre = hits.find((x) => /^WLPreset/i.test(x.id) || /w\/l preset/i.test(x.name));
     if (pre) { fvPresetKey(pre); return true; }
     const tl = hits.find((x) => fvTool(x.tool));       // Pan, Zoom, W/L, Stack, Mag: the left button, here and in the viewer
-    if (tl) { selectTool(tl.tool, 0, true).then(() => fvFooter()); return true; }
+    if (tl) { fvPick(tl.tool, 0); return true; }
     if (hits.some((x) => x.id === 'invert')) { const s = FV.st; s.invert = !s.invert; fvRebase(); fvDraw(); return true; }
     return false;
   }
@@ -8149,7 +8266,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     const s = fvStudyOf(studyKey);
     const st = FV.st;
-    Object.assign(st, { ids, seriesKey: series.key, modality: String((set && set.modality) || (s && s.mod) || '').toUpperCase().split(/[^A-Z]/)[0], studyUid: String((set && set.studyInstanceUid) || ''), desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
+    Object.assign(st, { ids, seriesKey: series.key, modality: String((set && set.modality) || (s && s.mod) || '').toUpperCase().split(/[^A-Z]/)[0], studyUid: String((set && set.studyInstanceUid) || ''), desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, rot: 0, rotOn: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
     if (ids.length > 1 && /^(CR|DX|MG|XA|RF|US|OT)$/i.test(String((set && set.modality) || ''))) st.i = 0;
     FV.opens++;
     fvMenuClose(); fvHeader(); fvFooter(); fvShow(st.i);
@@ -8189,13 +8306,13 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       else fvShow(s.i + (fvFlipped(s) ? -d : d));
     }, { passive: false });
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
-    cv.addEventListener('dblclick', () => { const s = st(); s.zoom = 1; s.panX = 0; s.panY = 0; fvDraw(); });
+    cv.addEventListener('dblclick', () => { const s = st(); if (s.rotOn && cfg.rotateDblReset) { s.rot = 0; fvDraw(); fvFooter('\u27f3 0\u00b0'); return; } s.zoom = 1; s.panX = 0; s.panY = 0; fvDraw(); });
     cv.addEventListener('pointerdown', (e) => {
       const s = st(); if (!s.img || e.button > 2) return;
       e.preventDefault(); try { w.focus(); } catch (er) {}
       const closed = fvMenuClose();
       try { cv.setPointerCapture(e.pointerId); } catch (er) {}
-      const own = e.button === 0 && e.shiftKey ? 'pan' : fvButtonTool(e.button), bit = MASK[e.button];
+      const t0 = fvButtonTool(e.button), own = e.button === 0 && e.shiftKey && t0 !== 'rot' ? 'pan' : t0, bit = MASK[e.button];
       const g = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: Date.now(), chord: null, far: false, flip: fvFlipped(s), acc: 0 };
       if (own === 'mag') { s.mag = { x: e.offsetX, y: e.offsetY }; fvDraw(); }
       const mv = (ev) => {
@@ -8211,6 +8328,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const upf = (ev) => {
         cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', upf); cv.removeEventListener('pointercancel', upf);
         if (s.mag) { s.mag = null; fvDraw(); }
+        if (g.turned && cfg.allToolsReturn === true) fvRotate(false);
         const m = cfg.radialModifier;
         if (ev.type === 'pointerup' && e.button === 2 && !closed && !g.far && !g.chord && cfg.radialMenu !== false && Date.now() - g.t0 <= cfg.radialMaxClickMs && (!m || ev[m + 'Key'])) {
           const r = cv.getBoundingClientRect(); fvMenu(ev.clientX - r.left, ev.clientY - r.top);
@@ -8233,13 +8351,15 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const s = st(); const k = e.key;
       if (/^(Control|Shift|Alt|Meta)$/.test(k)) return;
       if (k === 'Escape' && fvMenuClose()) { e.preventDefault(); return; }
+      if (cfg.freeRotate !== false && keyIs(e, cfg.rotateKey)) { if (!e.repeat) fvRotate(!s.rotOn); e.preventDefault(); return; }
+      if (k === 'Escape' && s.rotOn) { fvRotate(false); e.preventDefault(); return; }
       if (!e.repeat && fvUserKey(e)) { e.preventDefault(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (k === 'ArrowUp' || k === 'PageUp' || k === 'ArrowLeft') fvShow(s.i - 1);
       else if (k === 'ArrowDown' || k === 'PageDown' || k === 'ArrowRight') fvShow(s.i + 1);
       else if (k === 'Home') fvShow(0);
       else if (k === 'End') fvShow(s.ids.length - 1);
-      else if (k === 'r' || k === 'R') { s.zoom = 1; s.panX = 0; s.panY = 0; s.wl = null; s.invert = false; fvRebase(); fvDraw(); }
+      else if (k === 'r' || k === 'R') { s.zoom = 1; s.panX = 0; s.panY = 0; s.wl = null; s.invert = false; s.rot = 0; fvRebase(); fvDraw(); }
       else if (k === 'i' || k === 'I') { s.invert = !s.invert; fvRebase(); fvDraw(); }
       else if (k === 'Escape') { fvSavePos(); try { w.close(); } catch (er) {} }
       else return;
@@ -8376,12 +8496,14 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const fit = Math.min(cw / W, ch / (H * ay));
     const z = fit * s.zoom;
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    ctx.setTransform(z, 0, 0, z * ay, cw / 2 + s.panX * dpr - (W * z) / 2, ch / 2 + s.panY * dpr - (H * z * ay) / 2);
+    ctx.setTransform(1, 0, 0, 1, cw / 2 + s.panX * dpr, ch / 2 + s.panY * dpr);
+    if (s.rot) ctx.rotate(s.rot * Math.PI / 180);
+    ctx.transform(z, 0, 0, z * ay, -(W * z) / 2, -(H * z * ay) / 2);
     ctx.drawImage(s.base, 0, 0);
     if (s.mag) {   // Mag tool: a square at twice the size under the pointer, while the button is held
       const mx = s.mag.x * dpr, my = s.mag.y * dpr, h = 100 * dpr, m = ctx.getTransform();
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.beginPath(); ctx.rect(mx - h, my - h, 2 * h, 2 * h); ctx.fillStyle = '#000'; ctx.fill(); ctx.clip();
-      ctx.setTransform(2 * m.a, 0, 0, 2 * m.d, 2 * m.e - mx, 2 * m.f - my); ctx.drawImage(s.base, 0, 0);
+      ctx.setTransform(2 * m.a, 2 * m.b, 2 * m.c, 2 * m.d, 2 * m.e - mx, 2 * m.f - my); ctx.drawImage(s.base, 0, 0);
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.strokeStyle = '#8a8a8e'; ctx.lineWidth = 2 * dpr; ctx.strokeRect(mx - h, my - h, 2 * h, 2 * h); ctx.restore();
     }
     fvInfo();
@@ -8820,14 +8942,17 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function toggleFlip(pane) {
     const k = pane && flipKeyOf(pane);
     if (!k) { toast('Can’t tell which series this pane shows.', 2000); return; }
+    toast(toggleFlipKey(k), 1800);
+  }
+  function toggleFlipKey(k) {   // v4.23.0: also the floating viewer's ring. Returns what to tell the user.
     const m = Object.assign({}, cfg.flipSeries || {});
     if (m[k]) delete m[k]; else m[k] = Date.now();
     const keys = Object.keys(m);
     if (keys.length > 300) keys.sort((a, b) => m[a] - m[b]).slice(0, keys.length - 300).forEach((x) => delete m[x]);
     cfg.flipSeries = m; save();
     const what = /\|ax$/.test(k) ? 'axial series of this study' : /\|sag$/.test(k) ? 'sagittal series of this study' : /\|cor$/.test(k) ? 'coronal series of this study' : 'series of this study';
-    toast(m[k] ? '⇅ Scrolling reversed for all ' + what : 'Scrolling back to normal for all ' + what, 1800);
     flipBadges();
+    return m[k] ? '⇅ Scrolling reversed for all ' + what : 'Scrolling back to normal for all ' + what;
   }
   const stackIndex = (pane) => { try { return PAGE.cornerstoneTools.getToolState(pane, 'stack').data[0].currentImageIdIndex; } catch (e) { return null; } };
   let flipReplaying = false;
