@@ -2,7 +2,8 @@
 // over it (this replaces the v4.7.0 background tint). p1 holds the current study, p2 a prior.
 const { open, check, summary } = require('./harness');
 (async () => {
-  const h = await open({ cfg: { debug: false, paneTint: 'both' } }); const { page } = h;
+  // historyPaneBtn off: since v4.16.0 the History button sits on the left edge at mid-height, exactly where this suite samples the frame.
+  const h = await open({ cfg: { debug: false, paneTint: 'both', historyPaneBtn: false } }); const { page } = h;
   // The real viewer's panes have fixed heights; the mock's row would otherwise grow with its canvas.
   await page.addStyleTag({ content: '#grid{grid-template:minmax(0,1fr) / minmax(0,1fr) minmax(0,1fr)} .vp{min-height:0} .vp canvas{display:block}' });
   await page.evaluate(() => {
