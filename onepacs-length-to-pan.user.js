@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.17.0
+// @version      4.18.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -67,7 +67,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.17.0';
+  const SCRIPT_VERSION = '4.18.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -2668,13 +2668,13 @@
       { k: 'impressionButton', label: 'Impression button on each prior pane', type: 'bool', help: 'Hover to read, click to keep open.' },
       { k: 'impressionSide', label: 'Impression button corner', type: 'select', opts: [['left', 'Bottom left'], ['right', 'Bottom right']], help: 'It sits just above OnePacs\u2019s own text in that corner.' },
       { k: 'impressionBtnSize', label: 'Impression button shape', type: 'select', opts: [['large', 'Large pill'], ['square', 'Square box'], ['small', 'Small pill']] },
-      { k: 'clinicalHistory', label: 'Clinical history box (order + DICOM history of each pane\u2019s study)', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, when: 'within a few seconds, in an open reporting window too', help: 'The order\u2019s history is read (read only) from the open reporting window; the DICOM history from the current study\u2019s images.' },
+      { k: 'clinicalHistory', label: 'Clinical history box (order + DICOM history of each pane\u2019s study)', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, when: 'within a few seconds, in an open reporting window too', help: 'Green dot = from the order, blue dot = from the images, both colors = the same text in both. The order\u2019s history is read (read only) from the open reporting window; the DICOM history from the current study\u2019s images.' },
       { k: 'historyChip', label: '\u201c\ud83d\udccb History\u201d chip in the toolbar row', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Hover to read, click to keep open. Never on the image.' },
       { k: 'historyPaneBtn', label: '\u201c\ud83d\udccb History\u201d button on every pane', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Hover to read that pane\u2019s study history, click to keep it open. Gray = no history found.' },
       { k: 'historyBtnShape', label: 'History button shape', type: 'select', opts: [['tall', 'Tall outline, left edge, mid-height'], ['pill', 'Small button, top left']], apply: () => { try { histTick(); } catch (e) {} }, help: 'Tall: a see-through outline with the word sideways. It moves up or down to stay off the image\u2019s own markers and text.' },
       { k: 'historyHideBlue', label: 'Hide OnePacs\u2019s small blue history text at the top left (the box replaces it)', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Only hidden, never changed. Comes back when this or the History chip is off.' },
       { k: 'historyList', label: 'History when hovering the current study\u2019s modality box in the series window', type: 'bool', apply: () => { try { histListMark(); } catch (e) {} }, help: 'The box gets a blue outline only when there is a history to read.' },
-      { k: 'historyW', label: 'History box width', type: 'num', min: 300, max: 800, step: 10, unit: 'px' },
+      { k: 'historyW', label: 'History box width (at most)', type: 'num', min: 300, max: 800, step: 10, unit: 'px' },
       { label: 'Copy the history check', type: 'action', run: () => { const t = histCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { k: 'allPriors', label: 'List every Study History prior in the pop-out (loaded when clicked)', type: 'bool', when: 'on the next case', help: 'OnePacs opens the viewer with only the priors it rates related (about 10 with the same exam name). With this on, the pop-out also lists the rest of the reporting window’s Study History. A prior is asked from OnePacs only when you click it, through OnePacs’s own viewer call. Only studies of the same patient are added. Needs this case’s report open.' },
       { label: 'Copy the all-priors check', type: 'action', run: () => { const t = apDiag(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
@@ -10189,7 +10189,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const W = Math.max(300, Math.min(+cfg.historyW || 480, win.innerWidth - 12));
     const box = doc.createElement('div');
     box.setAttribute('data-hist-box', opts.list ? 'list' : '1');
-    box.style.cssText = (opts.list ? '' : UI_BASE) + 'position:fixed;z-index:' + (opts.list ? 99999 : 2147483646) + ';left:' + Math.round(Math.max(4, Math.min(at.left, win.innerWidth - W - 4))) + 'px;top:' + Math.round(Math.max(4, at.top)) + 'px;width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
+    box.style.cssText = (opts.list ? '' : UI_BASE) + 'position:fixed;z-index:' + (opts.list ? 99999 : 2147483646) + ';left:' + Math.round(Math.max(4, Math.min(at.left, win.innerWidth - W - 4))) + 'px;top:' + Math.round(Math.max(4, at.top)) + 'px;width:max-content;min-width:200px;max-width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
       'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(opts.prior ? cfg.paneColorPrior || '#bf5af2' : cfg.paneColorCur || '#0a84ff', 0.8) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:15px/21px system-ui,sans-serif;text-align:left;cursor:default;padding:0;';
     const hd = doc.createElement('div');
     hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:12.5px;color:#bbb;white-space:nowrap;';
@@ -10212,25 +10212,56 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const bd = box && box.querySelector('[data-hist-body]'); if (!bd) return;
     const doc = box.ownerDocument;
     bd.textContent = '';
+    // v4.13.2 (owner, real case): OnePacs writes "<order history> (Hx) / <DICOM history> (DICOM Hx)".
+    // Any text carrying those tags is split, and each part goes to its own section.
+    const oItems = [], dItems = [];
+    for (const it of [...(ord ? ord.list : []), ...dic.list]) histAdd(histSide(it.from) === 'o' ? oItems : dItems, it.label, it.text, it.from);
+    if (box._histFull) histFillFull(bd, oItems, dItems, ord);
+    else histFillShort(bd, oItems, dItems, ord);
+    // v4.18.0 (owner): the detailed version, with sources and field names, one click away in the same box.
+    if (oItems.length || dItems.length) {
+      const a = doc.createElement('a'); a.href = '#'; a.setAttribute('data-hist-more', '1'); a.textContent = box._histFull ? 'Show less' : 'View full history';
+      a.style.cssText = 'display:block;width:max-content;margin:6px 0 0 auto;color:#64b5ff;font-size:12px;line-height:16px;text-decoration:none;cursor:pointer;';
+      a.addEventListener('click', (e) => { e.preventDefault(); box._histFull = !box._histFull; histFill(box, dic, ord); });
+      bd.appendChild(a);
+    }
+    try { const r = box.getBoundingClientRect(), win = doc.defaultView; if (r.bottom > win.innerHeight - 6) box.style.top = Math.max(4, Math.round(win.innerHeight - 6 - r.height)) + 'px'; } catch (e) {}
+  }
+  function histFillShort(bd, oItems, dItems, ord) {
+    const doc = bd.ownerDocument;
+    // v4.18.0 (the radiologist: "only the history as like a color-dot list"): no section or field
+    // names. The dot tells the source: green = the order, blue = the images, both when the texts match.
+    const rows = oItems.map((it) => ({ text: it.text, src: ['order'] }));
+    const key = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    for (const it of dItems) { const same = rows.find((r) => key(r.text) === key(it.text)); if (same) same.src.push('dicom'); else rows.push({ text: it.text, src: ['dicom'] }); }
+    const col = { order: '#30d158', dicom: '#64d2ff' };
+    for (const r of rows) {
+      const p = doc.createElement('div'); p.setAttribute('data-hist-item', r.src.join('+')); p.style.cssText = 'display:flex;align-items:flex-start;gap:9px;margin:4px 0;';
+      const d = doc.createElement('span'); d.setAttribute('role', 'img'); d.setAttribute('aria-label', r.src.map((x) => (x === 'order' ? 'From the order' : 'From the images')).join(' and '));
+      d.style.cssText = 'flex:none;width:9px;height:9px;margin-top:6px;border-radius:50%;background:' + (r.src.length > 1 ? 'linear-gradient(90deg,' + col.order + ' 50%,' + col.dicom + ' 50%)' : col[r.src[0]]) + ';';
+      const t = doc.createElement('div'); t.textContent = r.text; t.style.cssText = 'color:#fff;white-space:pre-wrap;min-width:0;overflow-wrap:anywhere;';
+      p.append(d, t); bd.appendChild(p);
+    }
+    // Never let an unread order look like "no history".
+    const note = !ord ? 'Checking the order\u2026' : !ord.answered ? 'Order not read: open this case\u2019s report to include it.' : rows.length ? '' : 'No history found.';
+    if (note) { const p = doc.createElement('div'); p.setAttribute('data-hist-note', '1'); p.textContent = note; p.style.cssText = 'margin:4px 0 0;color:#8a8a92;font-size:12.5px;line-height:17px;'; bd.appendChild(p); }
+  }
+  function histFillFull(bd, oItems, dItems, ord) {
+    const doc = bd.ownerDocument;
     const sec = (name, color, items, empty) => {
       const h = doc.createElement('div'); h.textContent = name; h.style.cssText = 'margin:8px 0 3px;font:700 11px/14px system-ui,sans-serif;letter-spacing:.07em;color:' + color + ';';
       bd.appendChild(h);
       if (!items.length) { const p = doc.createElement('div'); p.textContent = empty; p.style.cssText = 'color:#8a8a92;font-size:13px;line-height:18px;'; bd.appendChild(p); return; }
       for (const it of items) {
-        const p = doc.createElement('div'); p.setAttribute('data-hist-item', it.from); p.style.cssText = 'margin:2px 0 6px;white-space:pre-wrap;';
+        const p = doc.createElement('div'); p.setAttribute('data-hist-item', it.from); p.style.cssText = 'margin:2px 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;';
         if (items.length > 1 || !/history/i.test(it.label)) { const l = doc.createElement('div'); l.textContent = it.label; l.style.cssText = 'font-size:11.5px;line-height:15px;color:#9a9aa6;'; p.appendChild(l); }
         const t = doc.createElement('div'); t.textContent = it.text; t.style.cssText = 'color:#fff;'; p.appendChild(t);
         bd.appendChild(p);
       }
     };
-    // v4.13.2 (owner, real case): OnePacs writes "<order history> (Hx) / <DICOM history> (DICOM Hx)".
-    // Any text carrying those tags is split, and each part goes to its own section.
-    const oItems = [], dItems = [];
-    for (const it of [...(ord ? ord.list : []), ...dic.list]) histAdd(histSide(it.from) === 'o' ? oItems : dItems, it.label, it.text, it.from);
-    const oEmpty = !ord ? 'Asking the reporting window…' : ord.answered ? 'None on the order.' : 'No reporting window answered. Open this case\u2019s report to see the order history.';
+    const oEmpty = !ord ? 'Asking the reporting window\u2026' : ord.answered ? 'None on the order.' : 'No reporting window answered. Open this case\u2019s report to see the order history.';
     sec('FROM THE ORDER', '#30d158', oItems, oEmpty);
     sec('FROM THE IMAGES (DICOM)', '#64d2ff', dItems, 'None in the images.');
-    try { const r = box.getBoundingClientRect(), win = doc.defaultView; if (r.bottom > win.innerHeight - 6) box.style.top = Math.max(4, Math.round(win.innerHeight - 6 - r.height)) + 'px'; } catch (e) {}
   }
   function histSubText() {
     try { const st = swStudies(); const c = st && st.find((x) => x.current); if (c) return (c.desc || '') + (c.dateText ? ' \u00b7 ' + c.dateText : ''); } catch (e) {}

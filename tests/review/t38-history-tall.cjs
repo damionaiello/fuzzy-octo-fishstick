@@ -70,6 +70,22 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   R.check('T38b the pointer can travel sideways into the box', bx && bx.t <= (pri.t + pri.b) / 2 && bx.b >= (pri.t + pri.b) / 2 - 40, { bx, pri });
   const tips = await vp.evaluate(() => [...document.querySelectorAll('[data-hist-btn]')].filter((b) => b.closest('[title]')).length);
   R.check('T38b no tooltip on the buttons or in the box', tips === 0 && bx && bx.titled === 0, { tips, bx });
+
+  console.log('T38d View full history: the detailed version in the same box');
+  const link = () => vp.evaluate(() => { const a = document.querySelector('[data-hist-box] [data-hist-more]'); if (!a) return null; const r = a.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, text: a.textContent, body: document.querySelector('[data-hist-body]').textContent }; });
+  const labels = /FROM THE ORDER.*Reason for study.*Old prior reason.*FROM THE IMAGES/;
+  let k = await link();
+  R.check('T38d the short box has the link and no labels', k && k.text === 'View full history' && !/FROM THE|Reason for study/.test(k.body), k);
+  await vp.mouse.move(k.x, k.y); await vp.mouse.click(k.x, k.y); await sleep(300);
+  k = await link();
+  R.check('T38d a click shows sources and field names', k && k.text === 'Show less' && labels.test(k.body), k);
+  await vp.mouse.move(900, 800); await sleep(900);
+  k = await link();
+  R.check('T38d it stays open while it is read', k && labels.test(k.body), k);
+  await vp.mouse.click(k.x, k.y); await sleep(300);
+  k = await link();
+  R.check('T38d Show less goes back to the dot list', k && k.text === 'View full history' && !/FROM THE/.test(k.body), k);
+  await vp.keyboard.press('Escape');
   await vp.mouse.move(900, 800); await sleep(800);
 
   console.log('T38c series window: blue outline only with a history, no tooltip on the icon');
