@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.24.0
+// @version      4.25.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.24.0';
+  const SCRIPT_VERSION = '4.25.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -301,6 +301,7 @@
     loadGuardTrip: 40,          //   ...this many image downloads cut off in a minute pauses the script's extra loading for 3 minutes
     netWatch: true,             // v4.14.0: count this window's image downloads and the ones cut off, for the slowdown check (read only)
     paneBorders: true,          // colored frame around each pane's image area
+    smoothSwitch: true,         // v4.25.0: dress a pane (frame, age, date) in the same moment OnePacs redraws it, not on the next timed check
     paneFramePx: 3,             // frame width (px); the image shrinks to fit, no pixels are covered
     paneFrameFade: 12,          // v4.15.0: the frame color fades to black over this many px, between the frame line and the image (0 = plain line)
     paneFrameRadius: 6,         // v3.26: rounded OUTER corners of the frame (px); the image's own corners stay square and uncut
@@ -1813,7 +1814,7 @@
     activateAllPriors();         // v3.96.0: every Study History prior in the viewer
     activatePaneDates();
     activateSuv();         // v3.28: PET volume SUVmax (off unless ⚙ suvVolume)
-    every(1000, 'pane borders', paneBorderTick);
+    every(1000, 'pane borders', () => { paneBorderTick(); settleWatch(); });
     every(700, 'patient age', ageTick);   // v3.46
     activateWindowPlacement();
     activateMonitorFill();   // v3.90.0: double-click fills only its own monitor
@@ -2594,6 +2595,7 @@
       { label: 'Free images and measure (10 s test)', type: 'action', run: async () => { toast('Freeing images not on screen and measuring for 10 s…', 3000); const t = await tomoFreeTest(); copyText(t, t + '\n(copied)', 10000, t + NOT_COPIED); } },
       { h: 'Pane frames (never drawn over the image: the image area shrinks to fit)' },
       { k: 'paneBorders', label: 'Colored frame: current vs prior', type: 'bool', apply: refreshPanes },
+      { k: 'smoothSwitch', label: 'Smooth series changes', type: 'bool', apply: () => { try { settleWatch(); } catch (e) {} }, help: 'The frame, age and date are ready when a new series appears, so the image doesn\u2019t resize a moment later. Off: they follow within about a second.' },
       { k: 'paneFramePx', label: 'Frame width', type: 'num', min: 1, max: 6, step: 1, unit: 'px', apply: refreshPanes, help: 'Colors: Colors page.' },
       { k: 'paneFrameFade', label: 'Frame fade to black', type: 'num', min: 0, max: 20, step: 1, unit: 'px', apply: refreshPanes, help: 'The frame color fades out over this many pixels before the image starts. The image shrinks to make room, so nothing is drawn over it. 0 = a plain line.' },
       { k: 'paneFrameRadius', label: 'Frame corner rounding', type: 'num', min: 0, max: 12, step: 1, unit: 'px', apply: refreshPanes, help: 'Only the outside of the frame is rounded. The image corners stay square and are never cut off.' },
@@ -2769,7 +2771,7 @@
       { t: 'X-rays (plain films)', d: 'One-click Auto W/L.', ids: ['plainFilmModalities', 'plainFilmRing', 'autoWlRemember', 'autoWlOnOpen', 'autoWlLowPct', 'autoWlHighPct'] },
       { t: 'Mammograms: CAD marks', d: 'Show or hide the marks from the study’s CAD report (key K, toolbar chip, ring).', ids: ['cadOnOpen', 'cadChip', 'cadRing', 'cadTomoNear', 'cadMatchView', 'cadModalities', 'cadKey', 'L:Copy the CAD check (mammograms)'] },
       { t: 'Mammograms: tomo loading and memory', d: 'Make tomosynthesis load faster and use less memory. Off until you switch them on.', ids: ['tomoNearOnly', 'tomoNearSlices', 'tomoAhead', 'tomoFreeHidden', 'tomoCacheMB', 'L:Copy the tomo memory check', 'L:Free images and measure (10 s test)'] },
-      { t: 'Current vs prior frames', d: 'A colored frame round each image. It never covers the image.', ids: ['paneBorders', 'paneFramePx', 'paneFrameFade', 'paneFrameRadius'] },
+      { t: 'Current vs prior frames', d: 'A colored frame round each image. It never covers the image.', ids: ['paneBorders', 'smoothSwitch', 'paneFramePx', 'paneFrameFade', 'paneFrameRadius'] },
       { t: 'Text on the image', d: 'Patient age and study date in each pane.', ids: ['ageHighlight', 'ageFontPx', 'cueFontPx', 'dateStyle', 'paneDatePill', 'paneDateFallback'] },
     ] },
     { id: 'colors', icon: '●', name: 'Colors', desc: 'Every color the script uses. Changes show at once.', fromGroup: 'colors' },
@@ -12538,6 +12540,72 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     });
     for (const [h] of [...paneBorderEls]) if (!seen.has(h) || !h.isConnected) restore(h);
     for (const [p] of [...paneFrames]) if (!panes.includes(p) || !p.isConnected) { if (p.isConnected) unframe(p); else paneFrames.delete(p); }
+  }
+  // ---------------------------------------------------------------------------
+  // v4.25.0 Smooth series changes (owner's screen capture, Dec 22). OnePacs builds a NEW pane element for
+  // every series change. Its frame, age, date and hidden history line only came back on the next timed
+  // check (0.7 to 1.5 s apart, each on its own clock), and the late frame made the image shrink in
+  // front of the reader. Now one watcher on the pane grid does that work as OnePacs redraws the pane,
+  // before the browser paints it. No timer and no image loads: while nothing is missing (scrolling
+  // slices rewrites the overlay text too) a change costs a look at a handful of marks.
+  // The timed checks stay as the safety net.
+  // ---------------------------------------------------------------------------
+  const SETTLE = { obs: null, root: null, until: 0, again: 0 };
+  const SETTLE_SEL = '.imageViewerViewportOverlay, .imageViewerViewport, canvas';
+  const SETTLE_MS = 5000;   // how long a rebuilt pane is followed when its text is slow to arrive
+  function settleWatch() {   // called by the 1 s frame check: (re)attaches when the grid is another element
+    const on = cfg.enabled && cfg.smoothSwitch !== false;
+    let root = null;
+    if (on) {
+      const ps = bigPanes();
+      if (!ps.length) return;   // mid-change: keep the watcher
+      root = ps[0].parentElement;
+      while (root && root !== document.body && !ps.every((p) => root.contains(p))) root = root.parentElement;
+      for (let k = 0; k < 3 && root && root !== document.body; k++) root = root.parentElement;   // a new layout may replace the grid itself
+    }
+    if (root === SETTLE.root && (!root || root.isConnected)) return;
+    if (SETTLE.obs) SETTLE.obs.disconnect();
+    SETTLE.obs = null; SETTLE.root = root; SETTLE.until = 0;
+    if (!root) return;
+    SETTLE.obs = new MutationObserver(settleSeen);
+    SETTLE.obs.observe(root, { childList: true, subtree: true });
+  }
+  // Something the script had put on a pane is gone.
+  function settleLost() {
+    for (const p of paneFrames.keys()) if (!p.isConnected || !p.style.borderTopWidth) return true;
+    for (const m of dateMarks) if (!m.span.isConnected || !m.orig.isConnected || m.orig.nodeValue !== m.origVal) return true;
+    for (const m of ageMarks) if (m.el ? !m.el.isConnected : !m.span.isConnected || !m.orig.isConnected || m.orig.nodeValue !== m.origVal) return true;
+    return false;
+  }
+  // Every pane has its frame, and its text has been drawn and marked.
+  function settleDone() {
+    const ovs = ageOverlays();
+    if (cfg.paneBorders !== false && [...paneFrames.keys()].filter((p) => p.isConnected).length < ovs.length) return false;
+    if (cfg.paneDatePill === false && cfg.ageHighlight === false) return true;
+    return ovs.every((ov) => ov.querySelector('.prv-date, .prv-age'));
+  }
+  function settleSeen(recs) {
+    if (!cfg.enabled || cfg.smoothSwitch === false || document.hidden) return;
+    const t0 = performance.now();
+    const rebuilt = recs.some((r) => [...r.addedNodes].some((n) => n.nodeType === 1 && !n.closest('[data-pan-revert-ui]') && (n.matches(SETTLE_SEL) || n.querySelector(SETTLE_SEL))));
+    if (rebuilt || settleLost()) {
+      SETTLE.until = t0 + SETTLE_MS;
+      // One more look once OnePacs has finished: colors by study, and the pane's buttons.
+      clearTimeout(SETTLE.again);
+      SETTLE.again = setTimeout(settleAgain, 250);
+    }
+    if (t0 > SETTLE.until) return;
+    for (const f of [paneBorderTick, paneDateTick, ageTick, histHideBlue]) { try { f(); } catch (e) {} }
+    if (settleDone()) SETTLE.until = 0;
+    if (SETTLE.obs) SETTLE.obs.takeRecords();   // the script's own changes
+    perfAdd('series change', performance.now() - t0);
+  }
+  function settleAgain() {
+    if (!cfg.enabled || document.hidden) return;
+    const t0 = performance.now();
+    for (const f of [paneBorderTick, paneDateTick, histTick, navTick]) { try { f(); } catch (e) {} }
+    if (SETTLE.obs) SETTLE.obs.takeRecords();
+    perfAdd('series change, second look', performance.now() - t0);
   }
   function yearHtml(text, older) {
     const e = String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);

@@ -75,6 +75,7 @@ are run from; it is ignored by git.
 | `t-ellipse.js` | 13 | Ellipse (and any tool ticked under "go back") returns to the default tool after one drag or two clicks, however it was picked; never noted as the default; Length still returns; unticked it stays |
 | `t-alltools.js` | 24 | The "every measuring tool and Free rotate go back" switch: Rectangle, Ellipse, Length after a drag; Angle only after its closing click (or third click); Probe after one click; Polygon when closed on its first point; Cobb after its pair; Free rotate after one turn; with the switch off Angle and Free rotate stay |
 | `t-aim.js` | 13 | With the pane frame on (15 px fading, 3 px plain) a measurement is drawn exactly under the cursor, and a right click on or near the drawn line reaches it; with the frame off the pane is left alone |
+| `t-series-change.js` | 15 | Smooth series changes (v4.25.0): a pane OnePacs rebuilds has its frame, age, date and hidden history line in every painted frame and the image keeps one size, also with quick steps, a prior and a new layout; scrolling slices starts none of this work; switched off, the timed checks do it as before |
 | `t-firstpress.js` | 25 | OnePacs shortcuts work on the first press: an image click takes the keyboard back from a checkbox, dropdown, slider, text box or ⚙ panel button; a letter key on a non-text control still reaches OnePacs; typing in a text box is untouched; a tool key right after a measurement is not undone by the switch back; the setting turns it all off |
 
 ## What it is not
