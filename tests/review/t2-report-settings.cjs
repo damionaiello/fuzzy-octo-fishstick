@@ -46,7 +46,7 @@ const KEY = 'gm:onepacs-pan-revert-config';
   {
     const { ctx } = await newContext(browser, { script });
     const sender = await ctx.newPage(); await sender.goto(HOST + '/mock/sender.html');
-    await setCfg(sender, { reportCompare: false, reportLinked: false, reportLink: false, priorImpression: false, clinicalHistory: false });
+    await setCfg(sender, { reportCompare: false, reportLinked: false, reportLink: false, callResults: false, priorImpression: false, clinicalHistory: false });
     const rp = await ctx.newPage(); await rp.goto(HOST + '/web/main/#report/1002');
     await rp.evaluate((rows) => window.setRows(1002, rows), rows());
     await sleep(1500);
