@@ -5105,7 +5105,6 @@
     try { const bc = new BroadcastChannel(CMP_CHANNEL_()); bc.addEventListener('message', (e) => rptLinkedTake(e.data)); } catch (e) {}
     window.addEventListener('storage', (e) => { if (e.key === LNK_STORE_() && e.newValue) try { rptLinkedTake(JSON.parse(e.newValue)); } catch (er) {} });
     rptLinkedAsk();
-    every(2500, 'ask report for the results flag', crAsk, true);   // v4.26.0: only while the series window is open
     every(10000, 'ask report for links', () => { if (!rptLinked || Date.now() - rptLinked.t > 30000) rptLinkedAsk(); }, true);   // v3.52.0
   }
 
@@ -5643,7 +5642,7 @@
   // The reporting window tells which studies the open report covers (the study being read and those
   // linked to it) and whether each is flagged; the button only ever asks for what it is showing:
   // "flag these studies" or "remove the flag from these studies", never "switch over".
-  const CR = { bc: null, st: null, id: '', want: false, busy: false, t: 0, last: 0 };
+  const CR = { bc: null, st: null, id: '', want: false, busy: false, t: 0, last: 0, job: 0 };
   const CR_PHONE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>';
   function crCurUid() { try { const c = (swStudies() || []).find((x) => x.current); return c ? String(cmpCurUid(c) || '') : ''; } catch (e) { return ''; } }
   function crListen() {
@@ -6374,6 +6373,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const crb = doc.getElementById('crb');
     crb.addEventListener('click', (e) => { crb.blur(); if (!(e.detail > 1)) crClick(); });   // the second click of a double-click must not undo the first
     crShow(); crAsk();
+    if (!CR.job) CR.job = every(2500, 'ask report for the results flag', crAsk, true);   // from the first opening on: a job added at start-up shifts the timing of the others
     doc.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
