@@ -145,8 +145,8 @@ const prelude = (opt) => `
     R.check('T25.16 switch off: OnePacs\u2019s thumbnails still show', b && b.n === 6 && b.early === 0, JSON.stringify(b));
     await ctx.close();
   }
-  // 5. (v4.22.3) OnePacs rebuilt its list after the window opened: the first picked prior still gets
-  // its pictures, with no other prior opened. (v4.22.2 left it gray: its watcher sat on the old list.)
+  // 5. (v4.23.1) OnePacs rebuilt its list after the window opened: the first picked prior still gets
+  // its pictures, with no other prior opened. (v4.23.0 left it gray: its watcher sat on the old list.)
   {
     const { ctx, vp, pop } = await fresh({ how: 'date', thumbs: 1500, pix: 60000 });
     await vp.evaluate(() => { window.__rebuild(); window.__T.swStudiesMemo.t = 0; window.__T.swRender(); });   // any redraw moves on to the new list
