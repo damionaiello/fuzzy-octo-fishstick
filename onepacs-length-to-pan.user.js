@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.22.2
+// @version      4.22.3
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.22.2';
+  const SCRIPT_VERSION = '4.22.3';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -5269,10 +5269,10 @@
   // records (OHIF display sets), so the pop-out lists them right away: name, image count, and
   // click, drag and Page Up/Down work (they load through OHIF, like a Study History prior). The
   // picture is drawn from an image OnePacs has already downloaded or is downloading; only if there is
-  // none after 3 s is one image per series asked for (v4.22.2). OnePacs's own thumbnails replace these tiles when they arrive.
+  // none after 3 s is one image per series asked for (v4.22.3). OnePacs's own thumbnails replace these tiles when they arrive.
   const SW_EARLY = new Map();   // study key -> { uid, list }
   const SWE = { clicks: [], shown: 0, painted: 0, moved: 0, late: 0, asked: 0, err: '' };
-  const SW_EARLY_ASK_MS = 3000;   // v4.22.2: OnePacs drew nothing by then: ask for the picture ourselves
+  const SW_EARLY_ASK_MS = 3000;   // v4.22.3: OnePacs drew nothing by then: ask for the picture ourselves
   function swEarlyStudy(s, all) {
     const want = Date.parse(s.dateText); if (isNaN(want)) return null;
     const words = (t) => new Set(String(t || '').toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length > 1));
@@ -5338,7 +5338,7 @@
       let lo = null; try { lo = ic.getImageLoadObject(id); } catch (e) {}
       if (lo && lo.promise) { draw(lo.promise); return; }
     }
-    // v4.22.2: OnePacs neither drew nor started this picture: ask for ONE image of the series (only
+    // v4.22.3: OnePacs neither drew nor started this picture: ask for ONE image of the series (only
     // for a study he picked, through the load guard). Never a clip or tomo: that is one huge file.
     if (!x.since) x.since = Date.now();
     if (x.asked || x.noPic || Date.now() - x.since < SW_EARLY_ASK_MS) return;
@@ -6340,7 +6340,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     swMapRender();
   }
 
-  // v4.22.2: a picked prior's tiles stayed gray until ANOTHER prior was opened. The list watcher
+  // v4.22.3: a picked prior's tiles stayed gray until ANOTHER prior was opened. The list watcher
   // (swObs) sat on a list OnePacs had since rebuilt: any reader of the list moves swRoot to the new
   // one, so the "is it still in the page" check passed and nothing watched the new list. Now the
   // watcher moves too, and while a card still waits for pictures the list is simply read again.
@@ -6592,7 +6592,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   let swQueue = Promise.resolve();
   function swClickRow(s, toOpen) {
     swQueue = swQueue.then(async () => {
-      // v4.22.2: OnePacs may have rebuilt its list since this row was read: click the row that is there now.
+      // v4.22.3: OnePacs may have rebuilt its list since this row was read: click the row that is there now.
       swStudiesMemo.t = 0;
       const now = (swStudies() || []).find((x) => x.key === s.key && !x.virtual);
       if (now) { if (toOpen && now.series.length && !now.early) return true; s = now; }   // already open: a click would close it
@@ -6676,7 +6676,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (!doc || doc.visibilityState === 'hidden') return;
     for (const t of doc.querySelectorAll('.th')) {
       const x = t._series, c = t.querySelector('.im canvas');
-      if (x && x.early && x.painted !== true) { swEarlyPaint(x); t.classList.toggle('early', !x.noPic); continue; }   // v4.4.0: no picture yet: keep the shimmer (v4.22.2: unless none will come)
+      if (x && x.early && x.painted !== true) { swEarlyPaint(x); t.classList.toggle('early', !x.noPic); continue; }   // v4.4.0: no picture yet: keep the shimmer (v4.22.3: unless none will come)
       t.classList.remove('early');
       if (x && c && x.thumb && x.thumb.tagName === 'CANVAS') drawInto(c, x.thumb, false);
     }
