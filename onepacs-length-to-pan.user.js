@@ -1904,7 +1904,7 @@
     // v4.4.0: how long a study picked in the pop-out took to show its series (newest last)
     try {
       const c = SWE.clicks.filter((x) => !x.had);
-      L.push('pop-out picks: series listed early ' + SWE.shown + 'x, pictures from the cache ' + SWE.painted + (cfg.swEarlyTiles === false ? ' (early series OFF)' : ''));
+      L.push('pop-out picks: series listed early ' + SWE.shown + 'x, pictures from the cache ' + SWE.painted + (cfg.swEarlyTiles === false ? ' (early series OFF)' : '') + '; list watcher moved ' + SWE.moved + 'x, redraw missed ' + SWE.late + 'x, pictures asked for ' + SWE.asked + (SWE.err ? ', last picture error: ' + SWE.err : ''));
       for (const x of c.slice(-8)) L.push('  ' + Math.round((Date.now() - x.t) / 1000) + ' s ago: row reacted ' + (x.react != null ? x.react + ' ms (' + x.how + ')' : '-') + ', early series ' + (x.early != null ? x.early + ' ms' : '-') + ', OnePacs thumbnails ' + (x.list != null ? x.list + ' ms' : 'not yet'));
     } catch (e) {}
     return L.join('\n');
@@ -2655,7 +2655,7 @@
       { k: 'swAlign', label: 'Align views (same series order in every study)', type: 'bool', apply: swRefresh },
       { k: 'swGroupOrder', label: 'Align views order', type: 'select', opts: Object.keys(SW_GROUP_ORDERS).map((k) => [k, SW_GROUP_ORDERS[k].map((g) => SW_GROUP_NAMES[g]).join(', ')]), apply: swRefresh, help: 'Paperwork (dose sheets, scanned documents, reports) is always last. Lung windows = CT series with a lung window or lung kernel. X-ray views (AP, LAT…) sit in \u201cMIPs and other\u201d. Your own drags in a study always win.' },
       { label: 'Learned view order', type: 'info', text: () => (cfg.swViewOrder ? 'Learned from your drags' : 'Default (AP, PA, LAT, OBL…)'), action: ['Forget', () => { cfg.swViewOrder = null; save(); swRefresh(); }] },
-      { k: 'swEarlyTiles', label: 'Show a picked study\u2019s series right away', type: 'bool', apply: () => { swStudiesMemo.t = 0; swRefresh(); }, help: 'Lists the series (name and image count) as soon as you pick a study, from the viewer\u2019s own records, while OnePacs is still drawing its thumbnails. Pictures fill in when OnePacs has them. Nothing extra is downloaded.' },
+      { k: 'swEarlyTiles', label: 'Show a picked study\u2019s series right away', type: 'bool', apply: () => { swStudiesMemo.t = 0; swRefresh(); }, help: 'Lists the series (name and image count) as soon as you pick a study, from the viewer\u2019s own records, while OnePacs is still drawing its thumbnails. Pictures fill in when OnePacs has them. If it has drawn none after 3 seconds, one image per series is asked for.' },
       { k: 'swThumbNum', label: 'Number on each thumbnail', type: 'select', opts: [['images', 'Number of images'], ['both', 'Images and series number'], ['series', 'Series number (OnePacs)']], apply: swRefresh, help: 'Number of images helps pick the thicker slices (e.g. 150 images instead of the 600-image source). The series number is always in the thumbnail\u2019s tooltip.' },
       { k: 'swDateFmt', label: 'Date format in the series window', type: 'select', opts: [['mdy', 'Numbers (10/23/2026)'], ['name', 'Month name (Oct 23, 2026)']], apply: swRefresh, help: 'The study list, the cards and the list\u2019s impression box. The viewer panes keep OnePacs\u2019s own date line.' },
       { k: 'swDateStyle', label: 'Study dates', type: 'select', opts: [['big', 'Big pill before the name'], ['pill', 'Pill after the name']], apply: swRefresh },
@@ -4832,7 +4832,7 @@
   // ---------------------------------------------------------------------------
   const SW_NAME = 'onepacs-series-window';
   const SW_TOKEN = Math.random().toString(36).slice(2);
-  let swWin = null, swObs = null, swRoot = null, swClosedNative = false;
+  let swWin = null, swObs = null, swObsRoot = null, swRoot = null, swClosedNative = false;
   let swRenderTimer = null, swTick = null, swBadge = null, swBusy = false, swRenderFirst = 0;
   const swStudiesMemo = { t: 0, v: null };
 
@@ -5273,10 +5273,11 @@
   // boxes the radiologist waited on, Dec 18). The viewer already holds every opened study's series
   // records (OHIF display sets), so the pop-out lists them right away: name, image count, and
   // click, drag and Page Up/Down work (they load through OHIF, like a Study History prior). The
-  // picture is drawn only from an image OnePacs has already downloaded or is downloading (nothing
-  // extra is asked from the server); OnePacs's own thumbnails replace these tiles when they arrive.
+  // picture is drawn from an image OnePacs has already downloaded or is downloading; only if there is
+  // none after 3 s is one image per series asked for (v4.23.1). OnePacs's own thumbnails replace these tiles when they arrive.
   const SW_EARLY = new Map();   // study key -> { uid, list }
-  const SWE = { clicks: [], shown: 0, painted: 0 };
+  const SWE = { clicks: [], shown: 0, painted: 0, moved: 0, late: 0, asked: 0, err: '' };
+  const SW_EARLY_ASK_MS = 3000;   // v4.23.1: OnePacs drew nothing by then: ask for the picture ourselves
   function swEarlyStudy(s, all) {
     const want = Date.parse(s.dateText); if (isNaN(want)) return null;
     const words = (t) => new Set(String(t || '').toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length > 1));
@@ -5326,18 +5327,32 @@
       try { const O = pkg('OHIF'); const id = O.viewerbase.getImageId(im); if (id) return id; } catch (e) {}
       return im && im.imageId;
     };
-    for (const i of [...new Set([Math.floor((imgs.length - 1) / 2), 0, imgs.length - 1])]) {
+    const draw = (p) => {
+      x.painted = 'waiting';
+      p.then((image) => {
+        if (typeof C.renderToCanvas === 'function') C.renderToCanvas(x.thumb, image);
+        else if (typeof image.getCanvas === 'function') { const c = image.getCanvas(); x.thumb.width = c.width; x.thumb.height = c.height; x.thumb.getContext('2d').drawImage(c, 0, 0); }
+        else throw new Error('no way to draw');
+        x.painted = true; SWE.painted++;
+      }).catch((e) => { x.painted = false; if (x.asked) x.noPic = true; SWE.err = String(e && e.message || (e && e.error && e.error.message) || 'image did not load').slice(0, 80); })
+        .then(() => { try { swThumbs(); } catch (e) {} });
+    };
+    const mid = Math.floor((imgs.length - 1) / 2);
+    for (const i of [...new Set([mid, 0, imgs.length - 1])]) {
       const id = idOf(imgs[i]); if (!id) continue;
       let lo = null; try { lo = ic.getImageLoadObject(id); } catch (e) {}
-      if (!lo || !lo.promise) continue;
-      x.painted = 'waiting';
-      lo.promise.then((image) => {
-        try { if (typeof C.renderToCanvas === 'function') C.renderToCanvas(x.thumb, image); else if (typeof image.getCanvas === 'function') { const c = image.getCanvas(); x.thumb.width = c.width; x.thumb.height = c.height; x.thumb.getContext('2d').drawImage(c, 0, 0); } else throw new Error('no way to draw'); x.painted = true; SWE.painted++; }
-        catch (e) { x.painted = false; }
-        try { swThumbs(); } catch (e) {}
-      }, () => { x.painted = false; });
-      return;
+      if (lo && lo.promise) { draw(lo.promise); return; }
     }
+    // v4.23.1: OnePacs neither drew nor started this picture: ask for ONE image of the series (only
+    // for a study he picked, through the load guard). Never a clip or tomo: that is one huge file.
+    if (!x.since) x.since = Date.now();
+    if (x.asked || x.noPic || Date.now() - x.since < SW_EARLY_ASK_MS) return;
+    const id = idOf(imgs[mid]);
+    if (!id || typeof C.loadAndCacheImage !== 'function' || (imgs.length === 1 && Number(x.entry.__apDs.numImageFrames) > 1)) { x.noPic = true; return; }
+    let p = null; try { p = lgLoad(id, 'prior thumbnail', 'bg', (y) => C.loadAndCacheImage(y)); } catch (e) { x.noPic = true; return; }
+    if (!p) return;   // the guard says not now: try again at the next look
+    x.asked = true; SWE.asked++;
+    draw(Promise.resolve(p));
   }
   function apLoadInto(ds, idx) {
     const O = pkg('OHIF'); const lm = O && O.viewerbase && O.viewerbase.layoutManager;
@@ -6324,15 +6339,34 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       // Still showing "not found" (the list wasn't ready, or OnePacs swapped it out): look again.
       const d = swDoc();
       if (!swRoot || !swRoot.isConnected || (d && d.querySelector('#list .empty'))) { swRoot = null; swWatch(); swRender(); }
-      else swResort();
+      else { swCatchUp(); swResort(); }
       swThumbs();
     }
     swMapRender();
   }
 
+  // v4.23.1: a picked prior's tiles stayed gray until ANOTHER prior was opened. The list watcher
+  // (swObs) sat on a list OnePacs had since rebuilt: any reader of the list moves swRoot to the new
+  // one, so the "is it still in the page" check passed and nothing watched the new list. Now the
+  // watcher moves too, and while a card still waits for pictures the list is simply read again.
+  function swCatchUp() {
+    const doc = swDoc(); if (!doc) return;
+    const root = swFindRoot(), moved = !!root && root !== swObsRoot;
+    if (moved) { SWE.moved++; swWatch(); }
+    const waiting = [...doc.querySelectorAll('#strips .strip')].filter((n) => n.querySelector('.wait') || [...n.querySelectorAll('.th')].some((t) => t._series && t._series.early)).map((n) => n.dataset.key);
+    if (!moved && !waiting.length) return;
+    swStudiesMemo.t = 0;
+    const ready = (swStudies() || []).some((s) => waiting.includes(s.key) && s.series.length && !s.early);
+    if (ready && !moved && !swRenderFirst) SWE.late++;   // no redraw was on its way
+    if (moved || ready) swRender(); else swThumbs();
+  }
+  // After a pick: a few looks on the pop-out's own clock (the viewer's timers stop while its window is covered).
+  function swCatchUpSoon() {
+    for (const ms of [1000, 2000, 3300, 5000, 8000, 13000]) try { swWin.setTimeout(() => { try { swCatchUp(); } catch (e) {} }, ms); } catch (e) {}
+  }
   function swWatch() {
     if (swObs) swObs.disconnect();
-    const root = swFindRoot();
+    const root = swObsRoot = swFindRoot();
     if (!root) return;
     swObs = new MutationObserver(() => {
       swStudiesMemo.t = 0;   // the list changed: re-read it next time
@@ -6508,7 +6542,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         return t;
       }, (t, x) => {
         t._series = x;
-        t.classList.toggle('early', !!x.early && x.painted !== true);   // v4.4.0: listed before its picture came
+        t.classList.toggle('early', !!x.early && x.painted !== true && !x.noPic);   // v4.4.0: listed before its picture came
         const im = t.querySelector('.im');
         const isImg = x.thumb && x.thumb.tagName === 'IMG';
         let pic = im.querySelector(isImg ? 'img' : 'canvas');
@@ -6561,8 +6595,12 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   // an inner part of the row, so try the parts (date, name, modality box, whole row)
   // until the list reacts, and remember which one works.
   let swQueue = Promise.resolve();
-  function swClickRow(s) {
+  function swClickRow(s, toOpen) {
     swQueue = swQueue.then(async () => {
+      // v4.23.1: OnePacs may have rebuilt its list since this row was read: click the row that is there now.
+      swStudiesMemo.t = 0;
+      const now = (swStudies() || []).find((x) => x.key === s.key && !x.virtual);
+      if (now) { if (toOpen && now.series.length && !now.early) return true; s = now; }   // already open: a click would close it
       const cands = [['date', s.dEl], ['name', s.descEl], ['modality', s.modEl], ['row', s.header]].filter(([, e]) => e && e.isConnected);
       cands.sort((a, b) => (b[0] === cfg.swExpandHow) - (a[0] === cfg.swExpandHow));
       const ck = SWE.clicks.find((c) => c.key === s.key && c.react == null), t0 = Date.now();
@@ -6597,7 +6635,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (s.virtual) { apFetchOne(s.uid); return; }   // v3.96.0: the only time the server is asked for it
     if (s.series.length && !s.early) return;
     swExpandedByUs.add(s.key);
-    swClickRow(s).then((ok) => { if (!ok) swToast('Couldn\u2019t open ' + (s.desc || 'that study') + ' in the viewer list.'); });
+    swClickRow(s, true).then((ok) => { if (!ok) swToast('Couldn\u2019t open ' + (s.desc || 'that study') + ' in the viewer list.'); });
   }
   function swToggleStudy(key) {
     const s = swModel.find((x) => x.key === key);
@@ -6618,7 +6656,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       swSel.add(key);
       SWE.clicks.push({ key, t: Date.now(), had: s.series.length > 0 }); if (SWE.clicks.length > 12) SWE.clicks.shift();   // v4.4.0: timing for the performance check
       swStudiesMemo.t = 0;   // re-read now, so a picked study's series show at once
+      for (const x of (SW_EARLY.get(key) || { list: [] }).list) if (x.painted !== true) { x.since = 0; x.asked = x.noPic = false; }   // picked again: a fresh try
       swEnsureOpen(s);
+      swCatchUpSoon();
     }
     swRender();
   }
@@ -6641,7 +6681,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (!doc || doc.visibilityState === 'hidden') return;
     for (const t of doc.querySelectorAll('.th')) {
       const x = t._series, c = t.querySelector('.im canvas');
-      if (x && x.early && x.painted !== true) { swEarlyPaint(x); continue; }   // v4.4.0: no picture yet: keep the shimmer
+      if (x && x.early && x.painted !== true) { swEarlyPaint(x); t.classList.toggle('early', !x.noPic); continue; }   // v4.4.0: no picture yet: keep the shimmer (v4.23.1: unless none will come)
       t.classList.remove('early');
       if (x && c && x.thumb && x.thumb.tagName === 'CANVAS') drawInto(c, x.thumb, false);
     }
