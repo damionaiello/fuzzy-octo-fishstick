@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.25.1
+// @version      4.25.2
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.25.1';
+  const SCRIPT_VERSION = '4.25.2';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -10513,7 +10513,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     let sub = '';
     if (isCur) sub = histSubText();
     else {
-      try { const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === uid); if (st) { const d = stampOfDicom(st.studyDate, st.studyTime); sub = 'PRIOR \u00b7 ' + (st.studyDescription || '') + (d ? ' \u00b7 ' + MONTHS3[d.mo - 1] + ' ' + d.d + (d.y ? ', ' + d.y : '') : ''); } } catch (e) {}
+      try { const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === uid); if (st) { const d = stampOfDicom(st.studyDate, st.studyTime); sub = 'PRIOR \u00b7 ' + (st.studyDescription || '') + (d ? ' \u00b7 ' + dayText(d) : (histRowWhen(uid) ? ' \u00b7 ' + histRowWhen(uid).date : '')); } } catch (e) {}
       if (!sub) sub = 'PRIOR';
     }
     return { uid, isCur, sub };
@@ -10524,7 +10524,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     let sub = '';
     if (isCur && uid === cur) sub = histSubText();
     else {
-      try { const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === uid); if (st) { const d = stampOfDicom(st.studyDate, st.studyTime); sub = (isCur ? '' : 'PRIOR \u00b7 ') + (st.studyDescription || '') + (d ? ' \u00b7 ' + MONTHS3[d.mo - 1] + ' ' + d.d + (d.y ? ', ' + d.y : '') : ''); } } catch (e) {}
+      try { const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === uid); if (st) { const d = stampOfDicom(st.studyDate, st.studyTime); sub = (isCur ? '' : 'PRIOR \u00b7 ') + (st.studyDescription || '') + (d ? ' \u00b7 ' + dayText(d) : (histRowWhen(uid) ? ' \u00b7 ' + histRowWhen(uid).date : '')); } } catch (e) {}
       if (!sub) sub = isCur ? 'Current study' : 'PRIOR';
     }
     return { uid, isCur, sub, pane };
@@ -12854,20 +12854,26 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       let own = ownPills.get(pane);
       if (styled) { if (own) { own.remove(); ownPills.delete(pane); unshiftOverlays(pane); } continue; }
       // No date text in this pane's overlay: show our own.
-      const d = cfg.paneDateFallback === false ? '' : paneStudyDate(pane);
+      const { date: d, time: tm } = cfg.paneDateFallback === false ? { date: '', time: '' } : paneStudyWhen(pane);
       if (!d) { if (own) { own.remove(); ownPills.delete(pane); unshiftOverlays(pane); } continue; }
       if (!own) {
         own = document.createElement('div');
-        own.title = 'Study date';
+        own.title = 'Study date and time';
         own.setAttribute('data-pan-revert-ui', '1');
-        own.style.cssText = UI_BASE + 'position:fixed;z-index:900;pointer-events:none;font:700 13.8px/20.7px system-ui,sans-serif;padding:0 8px;border-radius:6px;border:0;' +
-          '';
+        own.style.cssText = UI_BASE + 'position:fixed;z-index:900;pointer-events:none;font:700 13.8px/20.7px system-ui,sans-serif;padding:0 8px;border-radius:6px;border:0;text-align:right';
         ownPills.set(pane, own);
       }
       const kd = paneKind(pane, d), bg = (cfg.dateStyle || 'text') + '|' + cuePx() + '|' + (cfg.colorDateText || '') + '|' + pillBg() + '|' + (cfg.colorPillLine || '#ff9f0a') + '|' + (cfg.colorPillText || '#fff') + '|' + (cfg.colorYear || '#8fd0ff');
       // v3.21.0: white text; on earlier-year priors only the year is blue.
-      const key = d + '|' + kd + '|' + (cfg.colorYear || '#8fd0ff');
-      if (own.dataset.key !== key) { own.dataset.key = key; own.innerHTML = yearHtml(d, kd === 'prior'); }
+      // v4.25.2: the time on its own line under the date, styled as in OnePacs's own line (dateMarkDraw).
+      const block = overlayBlocks(pane, outerRect(pane))[0];
+      const tpx = (block && getComputedStyle(block).fontSize) || '14px';
+      const key = d + '|' + tm + '|' + tpx + '|' + kd + '|' + (cfg.colorYear || '#8fd0ff') + '|' + (cfg.swTimeColor || '#c47f36');
+      if (own.dataset.key !== key) {
+        own.dataset.key = key;
+        own.innerHTML = '<span class="prv-d">' + yearHtml(d, kd === 'prior') + '</span>' +
+          (tm ? '<span class="prv-t" style="display:block;color:' + (cfg.swTimeColor || '#c47f36') + ';font-weight:600;font-size:' + tpx + ';line-height:1.3;font-variant-numeric:tabular-nums">' + tm + '</span>' : '');
+      }
       if (own.dataset.bg !== bg) {
         own.dataset.bg = bg;
         if (dateIsText()) { own.style.background = 'none'; own.style.boxShadow = 'none'; own.style.color = cfg.colorDateText || '#ff9f0a'; own.style.fontWeight = '800'; own.style.fontSize = cuePx(); own.style.lineHeight = '1.3'; own.style.textShadow = '0 0 3px #000, 0 0 2px #000'; own.style.padding = '0 2px'; }
@@ -12878,7 +12884,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       // dialogs; v3.81.2's spot inside the pane overlay wasn't shown on the real viewer).
       // z-index 900: above the panes, below OnePacs's menus (1000) and dialogs (1050).
       if (own.parentElement !== document.body) { try { if (own.matches(':popover-open')) own.hidePopover(); } catch (e) {} own.removeAttribute('popover'); document.body.appendChild(own); }
-      own.style.right = Math.round(innerWidth - r.right + 8) + 'px';
+      const br = block ? block.getBoundingClientRect().right : 0;   // in line with OnePacs's text below it
+      const edge = br > r.right - 60 && br <= r.right ? r.right - br - 2 : 8;
+      own.style.right = Math.round(innerWidth - r.right + edge) + 'px';
       own.style.left = 'auto';
       own.style.top = Math.round(r.top + 6) + 'px';
       shiftOverlay(pane, r, r.top + 6 + (own.offsetHeight || 21) + 3);   // v3.21.0: push the top-right text below the pill
@@ -13086,21 +13094,44 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   try { PAGE.__panRevertOverlayDiag = () => { const t = overlayDiag(); console.log(t); return t; }; } catch (e) {}
 
-  function paneStudyDate(pane) {
+  // v4.25.2 (owner, Dec 23): a prior fetched from Study History showed no date or time in its pane.
+  // OnePacs hands such a study over without a study date, so its own overlay line stays empty. The
+  // date and time then come from the prior's Study History row (what the pop-out list shows), and
+  // if there is none, from the image's own header.
+  const dayText = (x) => MONTHS3[x.mo - 1] + ' ' + x.d + ', ' + x.y;
+  const hmText = (x) => (x.h == null ? '' : String(x.h).padStart(2, '0') + ':' + String(x.mi).padStart(2, '0'));
+  function histRowWhen(uid) {   // { date, time } of a study's Study History row, or null
+    const row = uid && apOn() && AP.hist ? AP.hist.find((x) => x.uid === uid) : null;
+    const d = row && apHistDate(row);
+    if (!d || isNaN(d)) return null;
+    const x = { y: d.getFullYear(), mo: d.getMonth() + 1, d: d.getDate(), h: d.getHours(), mi: d.getMinutes() };
+    return { date: dayText(x), time: hmText(x) };
+  }
+  function paneStudyWhen(pane) {
     try {
       const ids = paneIds(pane);
+      let uid = ids.study;
+      if (!uid) for (const [k, list] of AP_SER) if (list.some((x) => x._ids.some((v) => ids.series.includes(v)))) { uid = k.replace(/^sh\|/, ''); break; }
+      const row = histRowWhen(uid);
+      // Study History's time wins over the header's, as in the pop-out (v4.7.1), when the day is the same.
+      const when = (x) => { const date = dayText(x); return { date, time: row && row.date === date ? row.time : hmText(x) }; };
       for (const st of ohifStudies()) {
-        if (!ids.study || String(st.studyInstanceUid || '') !== ids.study) continue;   // only the pane's own study
-        const s = stampOfDicom(st.studyDate, st.studyTime);
-        if (s) return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][s.mo - 1] + ' ' + s.d + ', ' + s.y;
+        if (!uid || String(st.studyInstanceUid || '') !== uid) continue;   // only the pane's own study
+        const x = stampOfDicom(st.studyDate, st.studyTime);
+        if (x) return when(x);
       }
-      const img = cs().getEnabledElement(pane).image;
-      const g = cs().metaData.get('generalStudyModule', img.imageId);
-      const s2 = g && stampOfDicom(g.studyDate, g.studyTime);
-      if (s2) return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][s2.mo - 1] + ' ' + s2.d + ', ' + s2.y;
+      let img = null; try { img = cs().getEnabledElement(pane).image; } catch (e) {}
+      const g = img && cs().metaData.get('generalStudyModule', img.imageId);
+      const x2 = g && stampOfDicom(g.studyDate, g.studyTime);
+      if (x2) return when(x2);
+      if (row) return row;
+      const h = img && img.data && typeof img.data.string === 'function' ? img.data : null;
+      const x3 = h && stampOfDicom(h.string('x00080020'), h.string('x00080030'));
+      if (x3) return when(x3);
     } catch (e) {}
-    return '';
+    return { date: '', time: '' };
   }
+  const paneStudyDate = (pane) => paneStudyWhen(pane).date;
   function activatePaneDates() { every(1000, 'pane date pills', paneDateTick); }
 
   // ---------------------------------------------------------------------------
