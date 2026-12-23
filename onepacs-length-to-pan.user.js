@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.19.1
+// @version      4.25.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -34,7 +34,7 @@
 // coaxion.onepacs.com/viewer/view/*). In the reporting window (v3.86.0: this text was
 // out of date) the script does only these things, each with its own switch in the
 // settings panel: it switches ON a prior's "comparing" toggle in Study History when
-// that prior is shown in the viewer; it reads, without clicking, which exams are
+// the radiologist has used that prior there (v4.19.2); it reads, without clicking, which exams are
 // linked on the open report and a prior's report text; it presses OnePacs's own
 // "Link Study" icon for one study when the user asks for that in the series window
 // (v4.19.0: OnePacs's warning is never answered by the script, only by the user; it
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.19.1';
+  const SCRIPT_VERSION = '4.25.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -215,6 +215,7 @@
     priorSeriesKeys: true,      // Page Up/Down = Previous/Next Series also for priors (viewer only)
     currentSeriesKeys: true,    // Page Up/Down on the CURRENT study also follows the series window order (Align views); off = OnePacs's own order
     wheelSeries: true,          // v3.69: mouse wheel = Page Up/Down on a pane whose series has ONE image (plain films)
+    seriesArrows: true,         // v4.23.0 (the radiologist's sketch): outline up/down arrows at the right side of every pane, one click = previous/next series
     wheelSeriesMod: 'shift',    // v3.69: hold this key + wheel to step series on ANY pane (stacks too): 'shift' | 'alt' | 'off'
     paneDatePill: true,         // orange pill on the study date in each viewer pane's overlay
     paneDateFallback: true,     // v4.3.0: only when the viewer shows no date line of its own, add a small one at the top right
@@ -224,7 +225,8 @@
     swQBtn1: '1', swQBtn2: '2', swQBtn3: '8', swQBtn4: 'c',   // v4.1.0: what each of the four layout-button spaces left of the pop-out map shows ('' = blank space)
     swPaneDrag: 'swap',         // v3.82: drag one map pane onto another: 'swap' (the two trade places), 'copy' (both show it) or 'off'
     swRaise: true,              // clicking in the viewer brings the series window to the front (focus stays in the viewer)
-    reportCompare: true,        // viewing a prior switches on its comparison toggle in the reporting window (only that)
+    reportCompare: true,        // using a prior switches on its comparison toggle in the reporting window (only that)
+    reportCompareUsed: true,    // v4.19.2: only priors the radiologist loaded or worked on; false = every prior on screen, also ones OnePacs hung by itself
     swAsideW: 260,              // pop-out: width of the study list (drag the divider)
     swShowSelected: false,      // pop-out map: white ring on the selected pane (the radiologist is trying it without)
     swTimeColor: '#c47f36',     // v3.79: muted orange (the radiologist's pick: secondary to the date, same family); was mint #64e0c8
@@ -239,7 +241,8 @@
     swOpenedLinked: false,      // v3.49.0: (was swLinkedAuto, on in v3.46-3.48) guess links from the studies OHIF opened together. OFF: it marked every same-time study as linked. The reporting window's studyLinkStatus is the source now.
     ageHighlight: true,         // v3.46: patient age in OnePacs's own overlay text: bold, red, a bit larger
     colorAge: '#ff453a',
-    cueFontPx: 16,              // v3.53: one fixed text size for the red age and the orange pane date
+    cueFontPx: 16,              // v3.53: fixed text size of the orange pane date
+    ageFontPx: 18,              // fixed text size of the red age, a size above the date
     dateStyle: 'text',          // v3.51.0: pane + pop-out card dates: 'text' (bold orange text, like the red age) or 'pill' (orange pill, as before)
     colorDateText: '#ff9f0a',   // v3.51.0: color of those dates as text
     reportLinked: true,         // v3.48.0: exams linked together in the REPORTING window (one report) count as current: blue. Read only there.        // v3.46: its color
@@ -251,6 +254,7 @@
     reportLink: true,           // v4.19.0 (the radiologist): the 🔗 on a prior's row in the series window can press OnePacs's own Link Study icon in the open report. Off = 🔗 only colors the study blue here
     impressionCompare: true,    // v4.8.0 (the radiologist): "Add as comparison" button in the impression box switches that prior's comparison toggle ON in the reporting window
     impressionRing: false,      // v3.95.0 (owner): the ring's Impression chip is off now that the list hover exists; this brings it back
+    impressionBullets: true,    // v4.22.2 (owner): an impression written as separate lines without numbers shows each line as a bullet
     impressionPrefetch: true,   // v3.61.3: read each shown prior's report in the background so hovering is instant and empty ones are crossed out
     impressionSide: 'left',     // v3.94.0 (the radiologist works from the left): which bottom corner of a prior pane holds the Impression button: 'left' | 'right'
     impressionBtnSize: 'large',  // v3.94.0: 'square' | 'large' | 'small' (small = the pill before v3.94.0)
@@ -261,6 +265,7 @@
     historyBtnShape: 'tall',    // v4.16.0 (the radiologist): 'tall' = see-through outline with the word sideways, left edge of the pane at mid-height (a short sideways mouse move) | 'pill' = small button at the top left
     historyList: true,          // v4.9.0: hovering the CURRENT study's modality box in the series window shows the same box
     historyHideBlue: true,      // v4.9.0 (owner): hide OnePacs's small blue history line at the top left (the History box replaces it)
+    popFont: 17,                // v4.21.0 (the radiologist): text size in the History and Impression pop-ups (px; was 15 and 14)
     historyW: 480,              // v4.9.0: history box width (px)
     impressionButton: true,     // v3.57.0: small "Impression" button above OnePacs's bottom-right text on each prior pane; hover = show, click = keep open
     // v3.24: every color-coded element (⚙ > Colors). Defaults = the colors used so far.
@@ -296,6 +301,7 @@
     loadGuardTrip: 40,          //   ...this many image downloads cut off in a minute pauses the script's extra loading for 3 minutes
     netWatch: true,             // v4.14.0: count this window's image downloads and the ones cut off, for the slowdown check (read only)
     paneBorders: true,          // colored frame around each pane's image area
+    smoothSwitch: true,         // v4.25.1: dress a pane (frame, age, date) in the same moment OnePacs redraws it, not on the next timed check
     paneFramePx: 3,             // frame width (px); the image shrinks to fit, no pixels are covered
     paneFrameFade: 12,          // v4.15.0: the frame color fades to black over this many px, between the frame line and the image (0 = plain line)
     paneFrameRadius: 6,         // v3.26: rounded OUTER corners of the frame (px); the image's own corners stay square and uncut
@@ -322,7 +328,7 @@
   // e.g. the ring went back to the default list once more), and a backup made by an older
   // version gets the moves that are newer than it when it is imported. A NEW one-time flag goes
   // in this list, with the version that made the move.
-  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87', sameModOff421: '4.2.1', histPane410: '4.10.0' };
+  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87', sameModOff421: '4.2.1', histPane410: '4.10.0', ageSize4193: '4.19.3' };
   const MIGRATION_FLAGS = Object.keys(MIGRATIONS);
   const verLt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; } return false; };
   function migrateCfg() {
@@ -363,6 +369,8 @@
   if (!cfg.cobbRing387) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Cobb') && !(Array.isArray(cfg.radialMore) && cfg.radialMore.includes('Cobb'))) { const i = rt.indexOf('Angle'); rt.splice(i >= 0 ? i + 1 : rt.length, 0, 'Cobb'); } cfg.radialTools = rt; cfg.cobbRing387 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   // v4.2.1: the pink same-modality cue is off by default now. A saved 'fill' was the old default, so it turns off once; a look picked in ⚙ later stays.
   // v4.10.0 (owner): the History button sits on each pane now; the toolbar chip is off unless switched back on.
+  // The red age got its own size, 2 px above the date's. A shared size picked in ⚙ before moves along once.
+  if (!cfg.ageSize4193) { if (cfg.cueFontPx && cfg.cueFontPx !== DEFAULTS.cueFontPx) cfg.ageFontPx = +cfg.cueFontPx + 2; cfg.ageSize4193 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   if (!cfg.histPane410) { cfg.historyChip = false; cfg.histPane410 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   if (!cfg.sameModOff421) { if (cfg.swSameMod === 'fill') cfg.swSameMod = 'off'; cfg.sameModOff421 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   }
@@ -564,6 +572,13 @@
     if (!el.isConnected) document.documentElement.appendChild(el);
     try { if (el.showPopover && !el.matches(':popover-open')) el.showPopover(); } catch (e) {}
   }
+  // The buttons that stay on the panes go in the background instead: ordinary page elements above the
+  // images but below OnePacs's menus (1000) and dialogs (1050), as the pane date has been since v3.81.3.
+  const PANE_Z = 900;
+  function mountPane(el) {
+    el.setAttribute('data-pan-revert-ui', '1');
+    if (el.parentElement !== document.body) document.body.appendChild(el);
+  }
   const UI_BASE = 'margin:0;inset:auto;overflow:visible;';
   let toastEl = null, toastTimer = null;
   // v3.88.0: say "copied" only when the copy worked. Chrome refuses the clipboard when the page
@@ -652,6 +667,9 @@
     return parts.join(' > ');
   }
 
+  // An element's true outer rectangle. A framed pane answers getBoundingClientRect() with its image
+  // area instead (see frameAim), so the script's own layout code asks here.
+  const outerRect = (el) => Element.prototype.getBoundingClientRect.call(el);
   const visible = (el) => {
     if (!el || !el.isConnected) return false;
     const r = el.getBoundingClientRect();
@@ -1605,6 +1623,7 @@
       for (const el of panes) { cadHookPane(el); const r = cadImageRef(el); if (r && r.study) cadStudy(r.study); }
       cadChipRender();
       try { histTick(); } catch (e) {}   // v4.9.0: same job, placed right of the CAD chip (no new timer)
+      try { navTick(); } catch (e) {}    // v4.23.0: same job
     });
     try { PAGE.__panRevertCadCheck = () => { const t = cadCheck(); console.log(t); return t; }; } catch (e) {}
   }
@@ -1756,7 +1775,7 @@
       if (!onPane) {
         try {
           const x = e.clientX, y = e.clientY;
-          onPane = swPanes().some((p) => { const r = p.getBoundingClientRect(); return r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+          onPane = swPanes().some((p) => { const r = outerRect(p); return r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
         } catch (er) {}
       }
       if (!onPane) return;
@@ -1776,6 +1795,7 @@
     activateKeyRescue();   // v3.91.0: first, so no other handler can hide a press from it
     activateNoTranslate(); // v3.79.1: page translation breaks OnePacs's overlay text and tool labels
     activateNoNativeDrag(); // v4.14.3: a browser drag on a pane (red circle cursor) never takes over a tool drag
+    cmpUseWatch();         // v4.19.2: before every handler that can stop a wheel or press (it only looks)
     activateWlSync();      // first, so it sees every press
     activateHalo();        // before the ring and chords, so a near-miss right click goes to the annotation
     activateRotate();      // v3.27: before chords, so a free-rotate drag never reaches OnePacs
@@ -1801,7 +1821,7 @@
     activateAllPriors();         // v3.96.0: every Study History prior in the viewer
     activatePaneDates();
     activateSuv();         // v3.28: PET volume SUVmax (off unless ⚙ suvVolume)
-    every(1000, 'pane borders', paneBorderTick);
+    every(1000, 'pane borders', () => { paneBorderTick(); settleWatch(); });
     every(700, 'patient age', ageTick);   // v3.46
     activateWindowPlacement();
     activateMonitorFill();   // v3.90.0: double-click fills only its own monitor
@@ -1892,7 +1912,7 @@
     // v4.4.0: how long a study picked in the pop-out took to show its series (newest last)
     try {
       const c = SWE.clicks.filter((x) => !x.had);
-      L.push('pop-out picks: series listed early ' + SWE.shown + 'x, pictures from the cache ' + SWE.painted + (cfg.swEarlyTiles === false ? ' (early series OFF)' : ''));
+      L.push('pop-out picks: series listed early ' + SWE.shown + 'x, pictures from the cache ' + SWE.painted + (cfg.swEarlyTiles === false ? ' (early series OFF)' : '') + '; list watcher moved ' + SWE.moved + 'x, redraw missed ' + SWE.late + 'x, pictures asked for ' + SWE.asked + (SWE.err ? ', last picture error: ' + SWE.err : ''));
       for (const x of c.slice(-8)) L.push('  ' + Math.round((Date.now() - x.t) / 1000) + ' s ago: row reacted ' + (x.react != null ? x.react + ' ms (' + x.how + ')' : '-') + ', early series ' + (x.early != null ? x.early + ' ms' : '-') + ', OnePacs thumbnails ' + (x.list != null ? x.list + ' ms' : 'not yet'));
     } catch (e) {}
     return L.join('\n');
@@ -2304,6 +2324,7 @@
     R.push('Set twice: ' + (cl.length ? cl.map((c) => keyName(c.h) + ' = ' + c.nm + ' + ' + c.ops.map((o) => o.name).join('/') + (c.yields ? ' (OnePacs keeps it)' : ' (script uses it)')).join('; ') : 'none'));
     R.push('Script keys: ' + SCRIPT_KEYS.map(([ck, nm]) => nm + ' ' + keyName(cfg[ck])).join('; '));
     R.push('Tool keys followed: ' + (Object.entries(cfg.opFollowed || {}).map(([t, s]) => t + '=' + (s || 'none')).join(', ') || 'none yet'));
+    if (FV.presetNote) R.push('Floating viewer, last preset key: ' + FV.presetNote);
     R.push('Last save: ' + (OPK.saveErr || (OPK.savedAt ? 'ok at ' + new Date(OPK.savedAt).toLocaleTimeString() : 'none this session')) + '. Last change seen from Preferences: ' + (OPK.changed ? new Date(OPK.changed).toLocaleTimeString() : 'none this session') + '.');
     const notes = Object.values(cfg.opNotes || {});
     if (notes.length) R.push('Given up: ' + notes.join(' '));
@@ -2539,6 +2560,7 @@
       { k: 'priorSeriesKeys', label: 'Page Up/Down steps through a prior’s series', type: 'bool' },
       { k: 'currentSeriesKeys', label: 'Page Up/Down on the current study follows the series window order', type: 'bool', help: 'The same order as the series window (Align views or your drags), so paperwork comes last. Off: OnePacs\u2019s own order.' },
       { k: 'priorsFollow', label: 'Priors follow Page Up/Down on the current study', type: 'select', opts: [['link', 'Only while Link is on'], ['always', 'Always'], ['off', 'Off']] },
+      { k: 'seriesArrows', label: 'Up and down series arrows on every pane', type: 'bool', apply: () => { try { navTick(); } catch (e) {} }, help: 'Outline arrows inside the right edge. Up = previous series, down = next series, the same steps as Page Up / Page Down.' },
       { k: 'wheelSeries', label: 'Mouse wheel steps series on one-image series (plain films)', type: 'bool', help: 'Wheel down = Page Down (next series), wheel up = Page Up, on a pane whose series has only one image. Stacks keep scrolling slices.' },
       { k: 'wheelSeriesMod', label: 'Hold this key + wheel to step series on any pane (CT/MR too)', type: 'select', opts: [['shift', 'Shift'], ['alt', 'Alt'], ['off', 'Off']] },
       { h: 'Your OnePacs shortcuts' },
@@ -2580,13 +2602,15 @@
       { label: 'Free images and measure (10 s test)', type: 'action', run: async () => { toast('Freeing images not on screen and measuring for 10 s…', 3000); const t = await tomoFreeTest(); copyText(t, t + '\n(copied)', 10000, t + NOT_COPIED); } },
       { h: 'Pane frames (never drawn over the image: the image area shrinks to fit)' },
       { k: 'paneBorders', label: 'Colored frame: current vs prior', type: 'bool', apply: refreshPanes },
+      { k: 'smoothSwitch', label: 'Smooth series changes', type: 'bool', apply: () => { try { settleWatch(); } catch (e) {} }, help: 'The frame, age and date are ready when a new series appears, so the image doesn\u2019t resize a moment later. Off: they follow within about a second.' },
       { k: 'paneFramePx', label: 'Frame width', type: 'num', min: 1, max: 6, step: 1, unit: 'px', apply: refreshPanes, help: 'Colors: Colors page.' },
       { k: 'paneFrameFade', label: 'Frame fade to black', type: 'num', min: 0, max: 20, step: 1, unit: 'px', apply: refreshPanes, help: 'The frame color fades out over this many pixels before the image starts. The image shrinks to make room, so nothing is drawn over it. 0 = a plain line.' },
       { k: 'paneFrameRadius', label: 'Frame corner rounding', type: 'num', min: 0, max: 12, step: 1, unit: 'px', apply: refreshPanes, help: 'Only the outside of the frame is rounded. The image corners stay square and are never cut off.' },
       { h: 'Patient age' },
       { k: 'ageHighlight', label: 'Patient age in bold red, a little larger', type: 'bool', apply: refreshPanes, help: 'Restyles OnePacs\u2019s own overlay text (top-left). Nothing new is drawn.' },
-      { k: 'cueFontPx', label: 'Text size of the age and the pane date', type: 'num', min: 10, max: 24, step: 1, unit: 'px', apply: refreshPanes, help: 'One size for both, bold.' },
+      { k: 'ageFontPx', label: 'Text size of the age', type: 'num', min: 10, max: 28, step: 1, unit: 'px', apply: refreshPanes },
       { h: 'Study date' },
+      { k: 'cueFontPx', label: 'Text size of the pane date', type: 'num', min: 10, max: 24, step: 1, unit: 'px', apply: refreshPanes },
       { k: 'dateStyle', label: 'Study dates (panes and pop-out cards)', type: 'select', opts: [['text', 'Bold orange text'], ['pill', 'Orange pill']], apply: () => { recolor(); }, help: 'Earlier-year priors keep the blue year either way. The pop-out study list has its own setting (Series window page).' },
       { k: 'paneDatePill', label: 'Orange pill on each pane’s study date', type: 'bool', apply: refreshPanes, help: 'Colors the viewer\u2019s own date and time line. An earlier-year prior shows its year in blue.' },
       { k: 'paneDateFallback', label: 'Add a date when the viewer shows none', type: 'bool', apply: refreshPanes, help: 'Only for panes whose overlay has no date line: a small date at the top right. Off = never add one.' },
@@ -2632,7 +2656,7 @@
       { k: 'swRaise', label: 'Clicking an image brings the window to the front', type: 'bool', help: 'Only clicks on an image, so toolbar menus aren\u2019t interrupted.' },
       { k: 'swPaneDrag', label: 'Drag one map pane onto another', type: 'select', opts: [['swap', 'Swap the two panes'], ['copy', 'Copy (both panes show it)'], ['off', 'Off']], help: 'Drag a pane in the map at the top of the series window onto another pane. Swap: the two series trade places, keeping slice, zoom and W/L. Copy: the target shows the same series and the source keeps it. Hold Shift as you let go to do the other one.' },
       { k: 'swDragToViewer', label: 'Drag thumbnails out of the window onto viewer panes', type: 'bool', help: 'Hold the button and drag a thumbnail across into the viewer; the pane under the pointer lights up. The map still works too.' },
-      { k: 'swFloatDbl', label: 'Double-click a thumbnail to open it in a floating viewer', type: 'bool', help: 'Look at a prior in its own small window without changing the viewer\u2019s panes. Scroll, W/L, zoom and pan there; the next double-click shows its series in the same window. A single click still loads into the selected pane, after a short wait (about a third of a second) to tell it from a double-click.' },
+      { k: 'swFloatDbl', label: 'Double-click a thumbnail to open it in a floating viewer', type: 'bool', help: 'Look at a prior in its own small window without changing the viewer\u2019s panes. Your mouse buttons, two-button drags and W/L presets work there as in the viewer; the next double-click shows its series in the same window. A single click still loads into the selected pane, after a short wait (about a third of a second) to tell it from a double-click.' },
       { h: 'Study list and thumbnails' },
       { k: 'swMaxStudies', label: 'Studies shown side by side (most)', type: 'num', min: 1, max: 10, step: 1, unit: '', apply: swRefresh },
       { k: 'swAutoPrior', label: 'Also tick the newest relevant prior when the window opens', type: 'bool', when: 'next window open', help: 'Off: only the current study is ticked; tick each prior you want.' },
@@ -2640,7 +2664,7 @@
       { k: 'swAlign', label: 'Align views (same series order in every study)', type: 'bool', apply: swRefresh },
       { k: 'swGroupOrder', label: 'Align views order', type: 'select', opts: Object.keys(SW_GROUP_ORDERS).map((k) => [k, SW_GROUP_ORDERS[k].map((g) => SW_GROUP_NAMES[g]).join(', ')]), apply: swRefresh, help: 'Paperwork (dose sheets, scanned documents, reports) is always last. Lung windows = CT series with a lung window or lung kernel. X-ray views (AP, LAT…) sit in \u201cMIPs and other\u201d. Your own drags in a study always win.' },
       { label: 'Learned view order', type: 'info', text: () => (cfg.swViewOrder ? 'Learned from your drags' : 'Default (AP, PA, LAT, OBL…)'), action: ['Forget', () => { cfg.swViewOrder = null; save(); swRefresh(); }] },
-      { k: 'swEarlyTiles', label: 'Show a picked study\u2019s series right away', type: 'bool', apply: () => { swStudiesMemo.t = 0; swRefresh(); }, help: 'Lists the series (name and image count) as soon as you pick a study, from the viewer\u2019s own records, while OnePacs is still drawing its thumbnails. Pictures fill in when OnePacs has them. Nothing extra is downloaded.' },
+      { k: 'swEarlyTiles', label: 'Show a picked study\u2019s series right away', type: 'bool', apply: () => { swStudiesMemo.t = 0; swRefresh(); }, help: 'Lists the series (name and image count) as soon as you pick a study, from the viewer\u2019s own records, while OnePacs is still drawing its thumbnails. Pictures fill in when OnePacs has them. If it has drawn none after 3 seconds, one image per series is asked for.' },
       { k: 'swThumbNum', label: 'Number on each thumbnail', type: 'select', opts: [['images', 'Number of images'], ['both', 'Images and series number'], ['series', 'Series number (OnePacs)']], apply: swRefresh, help: 'Number of images helps pick the thicker slices (e.g. 150 images instead of the 600-image source). The series number is always in the thumbnail\u2019s tooltip.' },
       { k: 'swDateFmt', label: 'Date format in the series window', type: 'select', opts: [['mdy', 'Numbers (10/23/2026)'], ['name', 'Month name (Oct 23, 2026)']], apply: swRefresh, help: 'The study list, the cards and the list\u2019s impression box. The viewer panes keep OnePacs\u2019s own date line.' },
       { k: 'swDateStyle', label: 'Study dates', type: 'select', opts: [['big', 'Big pill before the name'], ['pill', 'Pill after the name']], apply: swRefresh },
@@ -2659,7 +2683,8 @@
     ] },
     { id: 'sys', name: 'Reporting & system', items: [
       { h: 'Reporting window' },
-      { k: 'reportCompare', label: 'Switch ON the comparison toggle for priors I view', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Only ever switches ON, once per study per report.' },
+      { k: 'reportCompare', label: 'Switch ON the comparison toggle for priors I use', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Only ever switches ON, once per study per report.' },
+      { k: 'reportCompareUsed', label: 'Only priors I load or work on', type: 'bool', help: 'A prior counts once you load it into a pane, scroll through it, drag on it (W/L, zoom, pan, measure) or double-click it. A prior OnePacs opened by itself, or one you only hover or select, does not. Off = every prior on screen counts.' },
       { k: 'reportLinked', label: 'Exams linked on the report show blue in the viewer', type: 'bool', apply: () => { swStudiesMemo.t = 0; swCurMemo.t = 0; swRefresh(); refreshPanes(); }, help: 'Read only: the reporting window is never clicked for this.' },
       { k: 'reportLink', label: '🔗 in the series window can link a study on the report', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Presses OnePacs’s own Link Study icon for that study in the open report’s Study History. OnePacs’s warning is shown to you with its own buttons and is never answered for you. It never unlinks: use the icon in Study History. Off: 🔗 only shows the study blue here.' },
       { k: 'priorImpression', label: 'Prior’s impression box (key or ring chip on a prior’s pane)', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Shows the prior’s IMPRESSION and who signed it, read from the reporting window (needs this case’s report open there). Nothing is saved or edited. The box covers part of the image only while open; drag it anywhere, close with ✕ or Esc.' },
@@ -2668,6 +2693,7 @@
       { k: 'impressionList', label: 'Impression when hovering a prior\u2019s modality box in the series window', type: 'bool', help: 'Purple outline on the box = a report is available. Dimmed box = no report.' },
       { k: 'impressionCompare', label: '“Add Prior” button in the impression box (marks it as the report’s comparison)', type: 'bool', help: 'Switches that prior’s comparison toggle ON in the open report’s Study History. It never switches one off: to remove a comparison, use the toggle there.' },
       { k: 'impressionRing', label: 'Impression chip in the right-click ring', type: 'bool', help: 'Off by default: the series window list and the button on the pane show the same thing.' },
+      { k: 'impressionBullets', label: 'Show an impression\u2019s separate lines as bullets (when it has no numbers)', type: 'bool' },
       { k: 'impressionPrefetch', label: 'Read shown priors\u2019 reports ahead of time (instant hover, \u2715 when there is none)', type: 'bool' },
       { k: 'impressionButton', label: 'Impression button on each prior pane', type: 'bool', help: 'Hover to read, click to keep open.' },
       { k: 'impressionSide', label: 'Impression button corner', type: 'select', opts: [['left', 'Bottom left'], ['right', 'Bottom right']], help: 'It sits just above OnePacs\u2019s own text in that corner.' },
@@ -2678,6 +2704,7 @@
       { k: 'historyBtnShape', label: 'History button shape', type: 'select', opts: [['tall', 'Tall outline, left edge, mid-height'], ['pill', 'Small button, top left']], apply: () => { try { histTick(); } catch (e) {} }, help: 'Tall: a see-through outline with the word sideways. It moves up or down to stay off the image\u2019s own markers and text.' },
       { k: 'historyHideBlue', label: 'Hide OnePacs\u2019s small blue history text at the top left (the box replaces it)', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Only hidden, never changed. Comes back when this or the History chip is off.' },
       { k: 'historyList', label: 'History when hovering the current study\u2019s modality box in the series window', type: 'bool', apply: () => { try { histListMark(); } catch (e) {} }, help: 'The box gets a blue outline only when there is a history to read.' },
+      { k: 'popFont', label: 'Text size in the History and Impression pop-ups', type: 'num', min: 13, max: 24, step: 1, unit: 'px', when: 'next time a pop-up opens' },
       { k: 'historyW', label: 'History box width (at most)', type: 'num', min: 300, max: 800, step: 10, unit: 'px' },
       { label: 'Copy the history check', type: 'action', run: () => { const t = histCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { k: 'allPriors', label: 'List every Study History prior in the pop-out (loaded when clicked)', type: 'bool', when: 'on the next case', help: 'OnePacs opens the viewer with only the priors it rates related (about 10 with the same exam name). With this on, the pop-out also lists the rest of the reporting window’s Study History. A prior is asked from OnePacs only when you click it, through OnePacs’s own viewer call. Only studies of the same patient are added. Needs this case’s report open.' },
@@ -2736,6 +2763,7 @@
       { t: 'Two-button drags', d: 'Hold two mouse buttons on an image and drag.', ids: ['L:Wheel + right drag', 'L:Left + right drag', 'invertZoom'] },
       { t: 'Rotate', d: 'Turn an image freely with the mouse.', ids: ['freeRotate', 'rotateSnapDeg', 'rotateMagnet', 'rotateDblReset', 'L:Straighten every pane (0°)'] },
       { t: 'Cobb angle', d: 'Lines along the endplates of a spine film, and the angle between them. A display aid: nothing is saved to the study.', ids: ['cobbTool', 'cobbAfter', 'cobbLook', 'L:Remove every Cobb line'] },
+      { t: 'Series arrows', d: 'Change series with a click, without the keyboard or extra mouse buttons.', ids: ['seriesArrows'] },
       { t: 'Scrolling and annotations', d: 'Backwards scrolling and easier right-clicks on measurements.', ids: ['L:Flip scroll', 'annotationHaloPx'] },
     ] },
     { id: 'keys', icon: '⌨', name: 'Keyboard', desc: 'Keys this script adds, and your own OnePacs shortcuts. The two lists are kept in step.', sections: [
@@ -2750,8 +2778,8 @@
       { t: 'X-rays (plain films)', d: 'One-click Auto W/L.', ids: ['plainFilmModalities', 'plainFilmRing', 'autoWlRemember', 'autoWlOnOpen', 'autoWlLowPct', 'autoWlHighPct'] },
       { t: 'Mammograms: CAD marks', d: 'Show or hide the marks from the study’s CAD report (key K, toolbar chip, ring).', ids: ['cadOnOpen', 'cadChip', 'cadRing', 'cadTomoNear', 'cadMatchView', 'cadModalities', 'cadKey', 'L:Copy the CAD check (mammograms)'] },
       { t: 'Mammograms: tomo loading and memory', d: 'Make tomosynthesis load faster and use less memory. Off until you switch them on.', ids: ['tomoNearOnly', 'tomoNearSlices', 'tomoAhead', 'tomoFreeHidden', 'tomoCacheMB', 'L:Copy the tomo memory check', 'L:Free images and measure (10 s test)'] },
-      { t: 'Current vs prior frames', d: 'A colored frame round each image. It never covers the image.', ids: ['paneBorders', 'paneFramePx', 'paneFrameFade', 'paneFrameRadius'] },
-      { t: 'Text on the image', d: 'Patient age and study date in each pane.', ids: ['ageHighlight', 'cueFontPx', 'dateStyle', 'paneDatePill', 'paneDateFallback'] },
+      { t: 'Current vs prior frames', d: 'A colored frame round each image. It never covers the image.', ids: ['paneBorders', 'smoothSwitch', 'paneFramePx', 'paneFrameFade', 'paneFrameRadius'] },
+      { t: 'Text on the image', d: 'Patient age and study date in each pane.', ids: ['ageHighlight', 'ageFontPx', 'cueFontPx', 'dateStyle', 'paneDatePill', 'paneDateFallback'] },
     ] },
     { id: 'colors', icon: '●', name: 'Colors', desc: 'Every color the script uses. Changes show at once.', fromGroup: 'colors' },
     { id: 'sw', icon: '⧉', name: 'Series window', desc: 'The pop-out window that lists the studies and their series.', sections: [
@@ -2764,10 +2792,10 @@
       { t: 'Pane map and sizes', ids: ['swPaneDrag', 'swShowSelected', 'swMapH', 'swAsideW'] },
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
-      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionPrefetch', 'impressionSr', 'impressionW', 'impressionKey'] },
-      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'historyW', 'L:Copy the history check'] },
+      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionBullets', 'impressionPrefetch', 'impressionSr', 'popFont', 'impressionW', 'impressionKey'] },
+      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'popFont', 'historyW', 'L:Copy the history check'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
-      { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportLinked', 'reportLink'] },
+      { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportCompareUsed', 'reportLinked', 'reportLink'] },
     ] },
     { id: 'pet', icon: '☢', name: 'PET', desc: 'Volume SUVmax. Test studies only until it is validated.', sections: [
       { t: 'Volume SUVmax', ids: ['suvVolume', 'suvShowSphere', 'suvLabelLine', 'L:Copy the SUV check (send it if the number looks wrong)', 'L:Copy the last SUV details'] },
@@ -4370,7 +4398,7 @@
     if (cs.length !== 4) return null;
     const roots = cs.map((c) => tileRoot(c, cs));
     if (new Set(roots).size !== 4) return null;
-    const rects = roots.map((r) => r.getBoundingClientRect());
+    const rects = roots.map(outerRect);
     const xs = [...new Set(rects.map((r) => Math.round(r.left / 8)))], ys = [...new Set(rects.map((r) => Math.round(r.top / 8)))];
     if (xs.length !== 2 || ys.length !== 2) return null;                 // not a 2x2 grid
     const order = roots.map((el, i) => ({ el, r: rects[i] })).sort((a, b) => (Math.round(a.r.left / 8) - Math.round(b.r.left / 8)) || (a.r.top - b.r.top));
@@ -4511,7 +4539,7 @@
     if (!box || box === document.body) return false;
     const br = box.getBoundingClientRect();
     MON.box = box; MON.tiles = tiles; MON.n = panes.length; MON.key = monWinKey();
-    MON.nat = tiles.map((t) => { const r = t.getBoundingClientRect(); return { l: r.left - br.left - box.clientLeft, t: r.top - br.top - box.clientTop, w: r.width, h: r.height }; });
+    MON.nat = tiles.map((t) => { const r = outerRect(t); return { l: r.left - br.left - box.clientLeft, t: r.top - br.top - box.clientTop, w: r.width, h: r.height }; });
     MON.boxSize = { w: br.width, h: br.height };
     box.setAttribute('data-prv-mbox', '');
     if (getComputedStyle(box).position === 'static') box.setAttribute('data-prv-mrel', '');
@@ -4813,7 +4841,7 @@
   // ---------------------------------------------------------------------------
   const SW_NAME = 'onepacs-series-window';
   const SW_TOKEN = Math.random().toString(36).slice(2);
-  let swWin = null, swObs = null, swRoot = null, swClosedNative = false;
+  let swWin = null, swObs = null, swObsRoot = null, swRoot = null, swClosedNative = false;
   let swRenderTimer = null, swTick = null, swBadge = null, swBusy = false, swRenderFirst = 0;
   const swStudiesMemo = { t: 0, v: null };
 
@@ -4881,7 +4909,7 @@
   // the order they were enabled, which changes when panes are reloaded (e.g. the panes
   // put back after a layout grows), and then the selected pane's index pointed at the
   // wrong pane (v3.62.3 fix: clicking pane 2 highlighted pane 4 and back).
-  const bigPanes = () => enabledEls().filter((el) => { const r = el.getBoundingClientRect(); return r.height >= 180 && r.width >= 160 && r.width * r.height >= innerWidth * innerHeight * 0.03 && visible(el); })
+  const bigPanes = () => enabledEls().filter((el) => { const r = outerRect(el); return r.height >= 180 && r.width >= 160 && r.width * r.height >= innerWidth * innerHeight * 0.03 && visible(el); })
     .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   // Panes in OHIF's order (document order = viewport index).
   // v3.49.3: EMPTY panes count too ("Please drag a stack here"). OnePacs doesn't
@@ -5254,10 +5282,11 @@
   // boxes the radiologist waited on, Dec 18). The viewer already holds every opened study's series
   // records (OHIF display sets), so the pop-out lists them right away: name, image count, and
   // click, drag and Page Up/Down work (they load through OHIF, like a Study History prior). The
-  // picture is drawn only from an image OnePacs has already downloaded or is downloading (nothing
-  // extra is asked from the server); OnePacs's own thumbnails replace these tiles when they arrive.
+  // picture is drawn from an image OnePacs has already downloaded or is downloading; only if there is
+  // none after 3 s is one image per series asked for (v4.23.1). OnePacs's own thumbnails replace these tiles when they arrive.
   const SW_EARLY = new Map();   // study key -> { uid, list }
-  const SWE = { clicks: [], shown: 0, painted: 0 };
+  const SWE = { clicks: [], shown: 0, painted: 0, moved: 0, late: 0, asked: 0, err: '' };
+  const SW_EARLY_ASK_MS = 3000;   // v4.23.1: OnePacs drew nothing by then: ask for the picture ourselves
   function swEarlyStudy(s, all) {
     const want = Date.parse(s.dateText); if (isNaN(want)) return null;
     const words = (t) => new Set(String(t || '').toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length > 1));
@@ -5307,18 +5336,32 @@
       try { const O = pkg('OHIF'); const id = O.viewerbase.getImageId(im); if (id) return id; } catch (e) {}
       return im && im.imageId;
     };
-    for (const i of [...new Set([Math.floor((imgs.length - 1) / 2), 0, imgs.length - 1])]) {
+    const draw = (p) => {
+      x.painted = 'waiting';
+      p.then((image) => {
+        if (typeof C.renderToCanvas === 'function') C.renderToCanvas(x.thumb, image);
+        else if (typeof image.getCanvas === 'function') { const c = image.getCanvas(); x.thumb.width = c.width; x.thumb.height = c.height; x.thumb.getContext('2d').drawImage(c, 0, 0); }
+        else throw new Error('no way to draw');
+        x.painted = true; SWE.painted++;
+      }).catch((e) => { x.painted = false; if (x.asked) x.noPic = true; SWE.err = String(e && e.message || (e && e.error && e.error.message) || 'image did not load').slice(0, 80); })
+        .then(() => { try { swThumbs(); } catch (e) {} });
+    };
+    const mid = Math.floor((imgs.length - 1) / 2);
+    for (const i of [...new Set([mid, 0, imgs.length - 1])]) {
       const id = idOf(imgs[i]); if (!id) continue;
       let lo = null; try { lo = ic.getImageLoadObject(id); } catch (e) {}
-      if (!lo || !lo.promise) continue;
-      x.painted = 'waiting';
-      lo.promise.then((image) => {
-        try { if (typeof C.renderToCanvas === 'function') C.renderToCanvas(x.thumb, image); else if (typeof image.getCanvas === 'function') { const c = image.getCanvas(); x.thumb.width = c.width; x.thumb.height = c.height; x.thumb.getContext('2d').drawImage(c, 0, 0); } else throw new Error('no way to draw'); x.painted = true; SWE.painted++; }
-        catch (e) { x.painted = false; }
-        try { swThumbs(); } catch (e) {}
-      }, () => { x.painted = false; });
-      return;
+      if (lo && lo.promise) { draw(lo.promise); return; }
     }
+    // v4.23.1: OnePacs neither drew nor started this picture: ask for ONE image of the series (only
+    // for a study he picked, through the load guard). Never a clip or tomo: that is one huge file.
+    if (!x.since) x.since = Date.now();
+    if (x.asked || x.noPic || Date.now() - x.since < SW_EARLY_ASK_MS) return;
+    const id = idOf(imgs[mid]);
+    if (!id || typeof C.loadAndCacheImage !== 'function' || (imgs.length === 1 && Number(x.entry.__apDs.numImageFrames) > 1)) { x.noPic = true; return; }
+    let p = null; try { p = lgLoad(id, 'prior thumbnail', 'bg', (y) => C.loadAndCacheImage(y)); } catch (e) { x.noPic = true; return; }
+    if (!p) return;   // the guard says not now: try again at the next look
+    x.asked = true; SWE.asked++;
+    draw(Promise.resolve(p));
   }
   function apLoadInto(ds, idx) {
     const O = pkg('OHIF'); const lm = O && O.viewerbase && O.viewerbase.layoutManager;
@@ -5673,7 +5716,7 @@
     // today's chest CT) count as current: blue in the panes and the map, LINKED in the list.
     let lk = new Set(); try { lk = swLinkedSet(studies, cur); } catch (e) {}
     for (const s of studies) s.linked = !s.current && lk.has(s.key);
-    for (const s of studies) { const t = Date.parse(s.dateText); s.recent = !s.current && !s.linked && isRecentPrior(t, curT); }
+    for (const s of studies) { const t = Date.parse(s.dateText); s.recent = !s.current && isRecentPrior(t, curT); }   // linked studies too: without it their year was colored like an earlier year's
     for (const s of studies) {
       s.showTime = perDay.get(s.dateText) > 1;
       if (s.showTime && !s.timeText) s.timeText = swOhifTime(s);
@@ -6305,14 +6348,34 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       // Still showing "not found" (the list wasn't ready, or OnePacs swapped it out): look again.
       const d = swDoc();
       if (!swRoot || !swRoot.isConnected || (d && d.querySelector('#list .empty'))) { swRoot = null; swWatch(); swRender(); }
+      else { swCatchUp(); swResort(); }
       swThumbs();
     }
     swMapRender();
   }
 
+  // v4.23.1: a picked prior's tiles stayed gray until ANOTHER prior was opened. The list watcher
+  // (swObs) sat on a list OnePacs had since rebuilt: any reader of the list moves swRoot to the new
+  // one, so the "is it still in the page" check passed and nothing watched the new list. Now the
+  // watcher moves too, and while a card still waits for pictures the list is simply read again.
+  function swCatchUp() {
+    const doc = swDoc(); if (!doc) return;
+    const root = swFindRoot(), moved = !!root && root !== swObsRoot;
+    if (moved) { SWE.moved++; swWatch(); }
+    const waiting = [...doc.querySelectorAll('#strips .strip')].filter((n) => n.querySelector('.wait') || [...n.querySelectorAll('.th')].some((t) => t._series && t._series.early)).map((n) => n.dataset.key);
+    if (!moved && !waiting.length) return;
+    swStudiesMemo.t = 0;
+    const ready = (swStudies() || []).some((s) => waiting.includes(s.key) && s.series.length && !s.early);
+    if (ready && !moved && !swRenderFirst) SWE.late++;   // no redraw was on its way
+    if (moved || ready) swRender(); else swThumbs();
+  }
+  // After a pick: a few looks on the pop-out's own clock (the viewer's timers stop while its window is covered).
+  function swCatchUpSoon() {
+    for (const ms of [1000, 2000, 3300, 5000, 8000, 13000]) try { swWin.setTimeout(() => { try { swCatchUp(); } catch (e) {} }, ms); } catch (e) {}
+  }
   function swWatch() {
     if (swObs) swObs.disconnect();
-    const root = swFindRoot();
+    const root = swObsRoot = swFindRoot();
     if (!root) return;
     swObs = new MutationObserver(() => {
       swStudiesMemo.t = 0;   // the list changed: re-read it next time
@@ -6347,9 +6410,32 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   function swRender() {
     try { swRenderInner(); } catch (e) { log('series window render failed: ' + e.message); }
   }
+  // v4.22.1 (the radiologist's MR brain, Dec 22): the cards were sorted by series NAME before the images'
+  // tags had loaded (ADC maps after the coronals), and nothing sorted them again. Page Up/Down sorted
+  // afresh, by then with the tags (ADC maps with the axials), so it jumped around the window.
+  // Now the order on screen is remembered and is the order the keys follow, and the window
+  // sorts itself again when the tags change the order.
+  const swShown = new Map();   // study key -> series keys, as the window shows them now
+  function swStepList(s) {
+    const keys = swDoc() ? swShown.get(s.key) : null;
+    if (keys && keys.length === s.series.length) {
+      const by = new Map(s.series.map((x) => [x.key, x]));
+      const list = keys.map((k) => by.get(k));
+      if (list.every(Boolean)) return list;
+    }
+    return swOrdered(s);
+  }
+  function swResort() {
+    if (!swShown.size) return;
+    for (const s of swStudies() || []) {
+      const keys = swShown.get(s.key);
+      if (keys && keys.length === s.series.length && swOrdered(s).some((x, i) => x.key !== keys[i])) { swFlip(() => swRender()); return; }
+    }
+  }
   function swRenderInner() {
     const doc = swDoc();
     if (!doc || !doc.getElementById('list')) return;
+    swShown.clear();
     const studies = swStudies();
     const list = doc.getElementById('list'), strips = doc.getElementById('strips');
     if (!studies || !studies.length) {
@@ -6389,7 +6475,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     reconcile(list, shown, (s) => s.key, (s) => {
       const n = el(doc, 'div', 'study', '<div class="check"></div><div class="mod"></div><div class="meta"><div class="n"></div><div class="d"></div></div><span class="lkb" title="Reading this study too? Link it with the current one">🔗</span>');
       n.addEventListener('click', () => swToggleStudy(n.dataset.key));
-      { const m = n.querySelector('.mod'); m.addEventListener('mouseenter', () => { swImpEnter(n); swHistEnter(n); }); m.addEventListener('mouseleave', () => { swImpLeave(); swHistLeave(); }); }   // v3.95.0, v4.9.0 history on the current study
+      { const m = n.querySelector('.mod'); m.addEventListener('mouseenter', () => { swImpEnter(n); swHistEnter(n); }); m.addEventListener('mouseleave', () => { swImpLeave(); swHistLeave(); });
+        // v4.21.0: a click (ticking the study) closes the hover box, so it can't sit over that study's thumbnails with its Add Prior button under the next click. Hovering again brings it back.
+        m.addEventListener('click', () => { swImpHide(); swHistHide(); }); }   // v3.95.0, v4.9.0 history on the current study
       n.querySelector('.lkb').addEventListener('click', (e) => { e.stopPropagation(); if (cfg.reportLink === false) swToggleLinked(n.dataset.key); else swLinkOpen(n); });
       return n;
     }, (n, s) => {
@@ -6455,13 +6543,15 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         } else if (!row.querySelector('.wait')) row.innerHTML = '<div class="wait"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>';
         return;
       }
-      reconcile(row, swOrdered(s), (x) => x.key, (x) => {
+      const shownList = swOrdered(s);
+      swShown.set(s.key, shownList.map((x) => x.key));   // v4.22.1: Page Up/Down steps in exactly this order
+      reconcile(row, shownList, (x) => x.key, (x) => {
         const t = el(doc, 'div', 'th', '<div class="im"></div><div class="l"></div>');
         t.addEventListener('pointerdown', (e) => swThumbDown(e, t));
         return t;
       }, (t, x) => {
         t._series = x;
-        t.classList.toggle('early', !!x.early && x.painted !== true);   // v4.4.0: listed before its picture came
+        t.classList.toggle('early', !!x.early && x.painted !== true && !x.noPic);   // v4.4.0: listed before its picture came
         const im = t.querySelector('.im');
         const isImg = x.thumb && x.thumb.tagName === 'IMG';
         let pic = im.querySelector(isImg ? 'img' : 'canvas');
@@ -6514,8 +6604,12 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   // an inner part of the row, so try the parts (date, name, modality box, whole row)
   // until the list reacts, and remember which one works.
   let swQueue = Promise.resolve();
-  function swClickRow(s) {
+  function swClickRow(s, toOpen) {
     swQueue = swQueue.then(async () => {
+      // v4.23.1: OnePacs may have rebuilt its list since this row was read: click the row that is there now.
+      swStudiesMemo.t = 0;
+      const now = (swStudies() || []).find((x) => x.key === s.key && !x.virtual);
+      if (now) { if (toOpen && now.series.length && !now.early) return true; s = now; }   // already open: a click would close it
       const cands = [['date', s.dEl], ['name', s.descEl], ['modality', s.modEl], ['row', s.header]].filter(([, e]) => e && e.isConnected);
       cands.sort((a, b) => (b[0] === cfg.swExpandHow) - (a[0] === cfg.swExpandHow));
       const ck = SWE.clicks.find((c) => c.key === s.key && c.react == null), t0 = Date.now();
@@ -6550,7 +6644,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (s.virtual) { apFetchOne(s.uid); return; }   // v3.96.0: the only time the server is asked for it
     if (s.series.length && !s.early) return;
     swExpandedByUs.add(s.key);
-    swClickRow(s).then((ok) => { if (!ok) swToast('Couldn\u2019t open ' + (s.desc || 'that study') + ' in the viewer list.'); });
+    swClickRow(s, true).then((ok) => { if (!ok) swToast('Couldn\u2019t open ' + (s.desc || 'that study') + ' in the viewer list.'); });
   }
   function swToggleStudy(key) {
     const s = swModel.find((x) => x.key === key);
@@ -6571,7 +6665,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       swSel.add(key);
       SWE.clicks.push({ key, t: Date.now(), had: s.series.length > 0 }); if (SWE.clicks.length > 12) SWE.clicks.shift();   // v4.4.0: timing for the performance check
       swStudiesMemo.t = 0;   // re-read now, so a picked study's series show at once
+      for (const x of (SW_EARLY.get(key) || { list: [] }).list) if (x.painted !== true) { x.since = 0; x.asked = x.noPic = false; }   // picked again: a fresh try
       swEnsureOpen(s);
+      swCatchUpSoon();
     }
     swRender();
   }
@@ -6594,7 +6690,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (!doc || doc.visibilityState === 'hidden') return;
     for (const t of doc.querySelectorAll('.th')) {
       const x = t._series, c = t.querySelector('.im canvas');
-      if (x && x.early && x.painted !== true) { swEarlyPaint(x); continue; }   // v4.4.0: no picture yet: keep the shimmer
+      if (x && x.early && x.painted !== true) { swEarlyPaint(x); t.classList.toggle('early', !x.noPic); continue; }   // v4.4.0: no picture yet: keep the shimmer (v4.23.1: unless none will come)
       t.classList.remove('early');
       if (x && c && x.thumb && x.thumb.tagName === 'CANVAS') drawInto(c, x.thumb, false);
     }
@@ -6689,7 +6785,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (!map) return;
     const panes = swPanes();
     const act = swActiveIndex(panes);
-    const rs = panes.map((p) => p.getBoundingClientRect());
+    const rs = panes.map(outerRect);
     // While OnePacs swaps a series into a pane, that pane drops out for a moment.
     // Keep the map as it is unless the change lasts (a real layout change).
     const shapeKey = rs.map((r) => [r.left, r.top, r.width, r.height].map(Math.round).join(',')).join(';');
@@ -6886,7 +6982,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const studies = swStudies();
     if (!studies) { stepWhy = 'study list not found'; return null; }
     for (const s of studies) {
-      const list = swOrdered(s);
+      const list = swStepList(s);
       const i = list.findIndex((x) => entryIds(x).some((v) => ids.series.includes(v)));
       if (i < 0) continue;
       if (s.current) {
@@ -7045,7 +7141,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (run !== followRun || !moved) { if (!moved) console.log('[Pan-revert] priors follow: current pane did not change'); return; }
     const studies = swStudies();
     if (!studies) { console.log('[Pan-revert] priors follow: study list not found'); return; }
-    const findSeries = (ids) => { for (const s of studies) { const list = swOrdered(s); const i = list.findIndex((x) => entryIds(x).some((v) => ids.includes(v))); if (i >= 0) return { s, list, i }; } return null; };
+    const findSeries = (ids) => { for (const s of studies) { const list = swStepList(s); const i = list.findIndex((x) => entryIds(x).some((v) => ids.includes(v))); if (i >= 0) return { s, list, i }; } return null; };
     const panes = swPanes();
     const cur = findSeries(paneIds(panes[curIdx], curIdx).series);
     if (!cur || !cur.s.current) { console.log('[Pan-revert] priors follow: pane ' + (curIdx + 1) + ' is not on the current study now (' + (cur ? 'found in a prior' : 'not found') + ')'); return; }
@@ -7212,7 +7308,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const modDown = mod === 'shift' ? e.shiftKey : mod === 'alt' ? e.altKey : false;
     if (!modDown && cfg.wheelSeries === false) return;
     if (isTyping(e.target)) return;
-    const pane = paneOf(e.target);
+    const pane = paneOf(e.target) || navPaneOf(e.target);   // v4.23.0: also with the pointer on a series arrow
     if (!pane) return;
     if (!modDown) {
       if (e.shiftKey || e.altKey) return;
@@ -7341,7 +7437,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       t.src = 'displaySet' + (set.images ? '' : ' (no images)');
       t.mod = String(set.modality || '');
       let inst = null;
-      try { inst = set.images && (set.images[0] || (typeof set.images.getImage === 'function' && set.images.getImage(0))); } catch (e) {}
+      // v4.22.1: the MIDDLE image, not the first. The first image of a CT reformat can be a reference
+      // picture in another plane (a sagittal with the coronal cut lines), which made COR sort as SAG and SAG as COR.
+      try { const im = set.images; inst = im && (im[Math.floor((im.length || 0) / 2)] || im[0] || (typeof im.getImage === 'function' && im.getImage(0))); } catch (e) {}
       // OHIF v1 keeps instance metadata under camelCase names (imageOrientationPatient…);
       // other builds use the tag or the DICOM keyword. Try all three.
       const NAMES = { x00080008: ['ImageType', 'imageType'], x00200037: ['ImageOrientationPatient', 'imageOrientationPatient'],
@@ -7559,7 +7657,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (!pt) return -1;
     const panes = swPanes();
     for (let i = 0; i < panes.length; i++) {
-      const r = panes[i].getBoundingClientRect();
+      const r = outerRect(panes[i]);
       if (pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom) return i;
     }
     return -1;
@@ -7577,7 +7675,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       vwHi.appendChild(chip);
       document.body.appendChild(vwHi);
     }
-    const r = pane.getBoundingClientRect();
+    const r = outerRect(pane);
     Object.assign(vwHi.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', opacity: '1', borderColor: '#4aa3ff' });
     vwHi.firstChild.textContent = label;
     vwHi.dataset.i = idx;
@@ -7834,6 +7932,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (swBusy || from === to) return false;
     const doc = swDoc();
     const cells = [to, mode === 'swap' ? from : -1].map((i) => doc && doc.querySelector('#map .cell[data-i="' + i + '"]')).filter(Boolean);
+    try { cmpUsePane(from); } catch (e) {}   // v4.19.2: this pane was picked up by hand
     const snap = layoutSnapshot();
     const plan = [];
     let how = '';
@@ -7933,7 +8032,274 @@ header .i.busy::after{content:' \\2022 loading';color:#ff9f0a}
 #bar{position:relative;background:#111;cursor:pointer}
 #bar i{position:absolute;left:2px;right:2px;border-radius:4px;background:#0a84ff;min-height:6px}
 footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-top:.5px solid rgba(255,255,255,.08)}
-#msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#98989d;font-size:14px;pointer-events:none}`;
+#msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#98989d;font-size:14px;pointer-events:none}
+#wlm{position:absolute;width:0;height:0;z-index:5}
+#wlm button{position:absolute;cursor:pointer;color:#eee;padding:0;box-shadow:0 2px 8px rgba(0,0,0,.6);font:600 11px/1.1 system-ui,sans-serif}
+#wlm .tl{width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;padding:2px;overflow:visible;background:rgba(25,25,25,.92);border:1px solid #4aa3df}
+#wlm .tl .t{display:block;font-size:9.5px}
+#wlm .tl.r{border:2px solid #f0a030}#wlm .tl.l{background:#4aa3df;color:#000}#wlm .tl:not(.l):hover{background:#2f5f80}
+#wlm .no,#wlm .no:hover{opacity:.38;cursor:not-allowed;background:rgba(25,25,25,.92)}
+#wlm .bg{position:absolute;top:-4px;width:18px;height:18px;border-radius:50%;color:#000;font:700 11px/18px system-ui,sans-serif;text-align:center}
+#wlm .bg.L{left:-4px;background:#bfe3ff}#wlm .bg.R{right:-4px;background:#f0a030}
+#wlm .x{width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(60,60,60,.85);border:1px solid #4aa3df;font:15px/1 system-ui}
+#wlm .ch{height:24px;margin-top:-12px;border-radius:12px;background:rgba(40,40,40,.92);border:1px solid #777;font:600 11px/1 system-ui,sans-serif}
+#wlm .rg{position:absolute;border-radius:50%;border:1px dashed rgba(240,160,48,.45);background:rgba(0,0,0,.25);pointer-events:none}
+#wlm .c{position:absolute;width:40px;margin:-7px 0 0 -20px;text-align:center;font:600 10px system-ui,sans-serif;color:#f0a030}
+#wlm .p{width:66px;height:40px;margin:-20px 0 0 -33px;border-radius:20px;background:rgba(40,28,8,.95);border:1px solid #f0a030;color:#ffd9a0}
+#wlm .p:hover{background:#6b4510}#wlm .p small{display:block;font:500 9px system-ui,sans-serif;color:#c9a46a}
+#wlm .ml{position:absolute;width:124px;background:rgba(22,22,22,.97);border:1px solid #4aa3df;border-radius:8px;padding:4px 0;z-index:2}
+#wlm .ml button{position:static;display:block;width:100%;text-align:left;padding:5px 12px;border:0;background:none;box-shadow:none;font:12px system-ui,sans-serif}
+#wlm .mm{position:absolute;width:290px;margin-left:-145px;background:rgba(22,22,22,.97);border:1px solid #4aa3df;border-radius:10px;padding:10px 12px;box-shadow:0 4px 18px rgba(0,0,0,.8);font:12px system-ui,sans-serif}
+#wlm .mm>div{display:grid;grid-template-columns:1fr 52px 52px;align-items:center;height:28px}
+#wlm .mm span{text-align:center;color:#888}#wlm .mm b{font-weight:600}
+#wlm .mm button{position:static;justify-self:center;width:18px;height:18px;border-radius:50%;background:none;border:1.5px solid #4aa3df;box-shadow:none}
+#wlm .mm button.R{border-color:#f0a030}#wlm .mm button.on{background:#4aa3df;box-shadow:inset 0 0 0 3px #161616}#wlm .mm button.R.on{background:#f0a030}`;
+
+  // --- v4.20.0: the radiologist's own mouse buttons and W/L presets in the floating viewer ---
+  // Mouse: the left and right buttons do what the viewer's toolbar says they do at that moment
+  // (a measuring tool on the left counts as the usual tool it goes back to), the two-button drags
+  // are the ones set in ⚙, and Reverse zoom / Flip scroll apply here too. Speeds follow the
+  // viewer's own tools (cornerstoneTools).
+  const fvTool = (t) => { t = String(t || ''); return /stack|scroll/i.test(t) ? 'stack' : /^zoom/i.test(t) ? 'zoom' : /^mag/i.test(t) ? 'mag' : /w\/l|level|window/i.test(t) ? 'wl' : /^pan/i.test(t) ? 'pan' : null; };
+  const FV_TOOL_NAME = { rot: 'Free rotate', stack: 'Stack', zoom: 'Zoom', mag: 'Mag', wl: 'W/L', pan: 'Pan' };
+  function fvButtonTool(button) {
+    if (button === 1) return 'pan';
+    if (button === 2) return fvTool(readTool(1)) || 'zoom';
+    if (FV.st && FV.st.rotOn) return 'rot';
+    return fvTool(readTool(0)) || (cfg.returnTool && cfg.returnTool !== 'auto' && fvTool(cfg.returnTool)) || fvTool(cfg.lastLeftTool) || 'pan';
+  }
+  function fvFooter(note) {
+    const doc = fvDoc(); if (!doc) return;
+    const s = FV.st, f = doc.querySelector('footer');
+    clearTimeout(s.noteT);
+    if (note) { f.textContent = note; f.style.color = '#ffd9a0'; s.noteT = setTimeout(() => fvFooter(), 2500); return; }
+    f.style.color = '';
+    const ch = cfg.chords || {}, L = ['Left: ' + FV_TOOL_NAME[fvButtonTool(0)], 'Right: ' + FV_TOOL_NAME[fvButtonTool(2)]];
+    if (ch['middle+right']) L.push('Wheel+Right: ' + ch['middle+right']);
+    if (ch['left+right']) L.push('Left+Right: ' + ch['left+right']);
+    L.push('Right-click: menu', 'Dbl-click: ' + (s.rotOn && cfg.rotateDblReset ? '0\u00b0' : 'fit'), 'Esc: close');
+    f.textContent = L.join(' \u00b7 ');
+    f.title = 'The mouse buttons follow the viewer\u2019s toolbar. Wheel, arrow keys, Page Up/Down: images. Middle drag or Shift + left drag: pan. Your OnePacs W/L preset keys work here. R: reset. I: invert.';
+  }
+  function fvFlipKey(s) {
+    if (!s.img) return '';
+    let study = s.studyUid;
+    try { if (!study) { const g = cs().metaData.get('generalStudyModule', s.img.imageId); study = g && g.studyInstanceUID; } } catch (e) {}
+    try { return study ? flipKeyOfImage(s.img, study) : ''; } catch (e) { return ''; }
+  }
+  const fvFlipped = (s) => { const k = fvFlipKey(s); return !!(k && cfg.flipSeries && cfg.flipSeries[k]); };
+  // One step of a drag with a tool. g = the drag in progress.
+  function fvDrag(s, g, mode, dx, dy, ev) {
+    if (mode === 'wl') {
+      const w0 = fvWl(s); s.wl = { ww: Math.max(1, w0.ww + dx * w0.k), wc: w0.wc + dy * w0.k }; fvRebase();
+    } else if (mode === 'zoom') {
+      const z0 = s.zoom; s.zoom = Math.min(20, Math.max(0.1, z0 * Math.pow(1.7, (cfg.invertZoom ? -dy : dy) / 100)));
+      s.panX *= s.zoom / z0; s.panY *= s.zoom / z0;     // the middle of the window stays put
+    } else if (mode === 'pan') { s.panX += dx; s.panY += dy; }
+    else if (mode === 'rot') {        // around the image's own middle, with the viewer's snapping
+      const r = ev.currentTarget.getBoundingClientRect(), px = r.left + r.width / 2 + s.panX, py = r.top + r.height / 2 + s.panY;
+      if (!g.rot) g.rot = { a0: Math.atan2(g.y0 - py, g.x0 - px), r0: s.rot || 0 };
+      const deg = rotSnap(g.rot.r0 + (Math.atan2(ev.clientY - py, ev.clientX - px) - g.rot.a0) * 180 / Math.PI, ev.shiftKey);
+      s.rot = normDeg(deg); g.turned = true; fvFooter('\u27f3 ' + degTxt(deg));
+    } else if (mode === 'stack') {
+      const per = Math.max(2, ev.currentTarget.clientHeight / Math.max(s.ids.length, 8));
+      g.acc = (g.acc || 0) + (g.flip ? -dy : dy);
+      const n = Math.trunc(g.acc / per);
+      if (n) { g.acc -= n * per; fvShow(s.i + n); }
+      return;
+    } else if (mode === 'mag') s.mag = { x: ev.offsetX, y: ev.offsetY };
+    fvDraw();
+  }
+  function fvSetWl(ww, wc, name) {
+    const s = FV.st; if (!s || !s.img) return;
+    if (s.img.color) { fvFooter('W/L presets do not apply to color images.'); return; }
+    s.wl = ww == null ? null : { ww: +ww, wc: +wc };
+    fvRebase(); fvDraw(); fvFooter('W/L ' + name + (ww == null ? '' : '  ' + Math.round(ww) + ' / ' + Math.round(wc)));
+  }
+  // The same presets the right-click ring shows for this kind of image.
+  function fvPresets(s) {
+    if (!s.img || s.img.color) return [];
+    const own = { n: 'Original', sub: 'from image', run: () => fvSetWl(null, null, 'Original') };
+    if (cfg.plainFilmRing !== false && pfIsPlain({ modality: s.modality })) return [{ n: 'Auto', sub: 'histogram', run: () => {
+      const w = pfAutoWindow(s.img, !!s.invert !== fvImgInv(s.img)); if (w) fvSetWl(w.ww, w.wc, 'Auto'); else fvFooter('Auto W/L: this image is flat (one value).'); } }, own];
+    const mods = String(cfg.wlPresetModalities || 'CT').toUpperCase();
+    const on = cfg.wlPresetsOn !== false && Array.isArray(cfg.wlPresets) && (mods === '*' || mods.split(/[^A-Z]+/).includes(s.modality));
+    return on ? cfg.wlPresets.filter((p) => p && p.n && +p.ww > 0).slice(0, 8) : [];
+  }
+  function fvMenuClose() { const d = fvDoc(), m = d && d.getElementById('wlm'); if (m) m.remove(); return !!m; }
+  function fvRotate(on) {
+    const s = FV.st; s.rotOn = !!on && cfg.freeRotate !== false;
+    if (s.rotOn) s.rotLabel = readTool(0) || '';
+    fvFooter(s.rotOn ? '\u27f3 Free rotate: drag to turn the image, Shift = ' + (+cfg.rotateSnapDeg || 15) + '\u00b0 steps' + (cfg.rotateDblReset ? ', double-click = 0\u00b0' : '') + '. Esc or any tool stops it.' : '');
+  }
+  // A tool from the menu or a shortcut key: the same button assignment as in the viewer.
+  function fvPick(tool, side) {
+    if (side === 0) {
+      if (tool === ROT_TOOL) { fvRotate(!FV.st.rotOn); return; }
+      if (FV.st.rotOn) fvRotate(false);
+      setRotateMode(false); setCobbMode(false); oneShot = null; noteLeftTool(tool);
+    }
+    selectTool(tool, side, true).then((ok) => fvFooter(ok ? '' : tool + ' could not be set from here. Pick it in the viewer\u2019s toolbar.'));
+  }
+  // v4.24.0 (owner: match the main viewer's menu more closely): the viewer's ring, same tools in the
+  // same places. Measuring tools stay visible but gray: this window cannot measure.
+  function fvMenu(x, y) {
+    fvMenuClose();
+    const s = FV.st, doc = fvDoc(), cv = doc.getElementById('cv');
+    const has = (t) => (t !== ROT_TOOL || cfg.freeRotate !== false) && (t !== COBB_TOOL || cfg.cobbTool !== false);
+    const tools = cfg.radialTools.filter(has), more = (cfg.radialMore || []).filter((t) => !tools.includes(t) && has(t));
+    const arc = more.length ? tools.concat([MORE]) : tools, presets = fvPresets(s), n = arc.length;
+    const works = (t) => t === ROT_TOOL || !!fvTool(t);
+    // Sizes as in openRadial.
+    const R = Math.max(95, Math.round((Math.max(n, 2) - 1) * 66 / Math.PI)), PY = 142, PRX = 88, PRY = 55;
+    const top = R + 40, bottom = presets.length ? PY + PRY + 34 : 72, half = Math.max(R + 40, PRX + 50);
+    const cw = cv.clientWidth, chh = cv.clientHeight, k = Math.min(1, cw / (2 * half), chh / (top + bottom));   // small window: smaller ring
+    const ox = Math.min(Math.max(x, half * k), cw - half * k), oy = Math.min(Math.max(y, top * k), chh - bottom * k);
+    const m = doc.createElement('div'); m.id = 'wlm';
+    m.style.left = ox + 'px'; m.style.top = oy + 'px'; if (k < 1) m.style.transform = 'scale(' + k + ')';
+    for (const t of ['pointerdown', 'pointerup', 'dblclick']) m.addEventListener(t, (e) => e.stopPropagation());
+    cv.appendChild(m);
+    const curL = s.rotOn ? ROT_TOOL.toLowerCase() : (readTool(0) || '').toLowerCase(), curR = (readTool(1) || '').toLowerCase();
+    const put = (cls, px, py, title, fn, parent) => {
+      const b = doc.createElement('button'); b.type = 'button'; b.className = cls; b.title = title || '';
+      if (px != null) { b.style.left = px + 'px'; b.style.top = py + 'px'; }
+      b.addEventListener('pointerup', (e) => { e.stopPropagation(); if (e.button === 0 || e.button === 2) fn(); });
+      (parent || m).appendChild(b); return b;
+    };
+    const NO = 'Measuring works in the main viewer, not in this window.';
+    const pick = (t) => { if (!works(t)) { fvFooter(NO); return; } fvMenuClose(); fvPick(t, 0); };
+    let ml = null;
+    const openMore = (px, py) => {
+      if (ml) { ml.remove(); ml = null; return; }
+      ml = doc.createElement('div'); ml.className = 'ml';
+      ml.style.left = (ox + (px + 160) * k <= cw ? px + 36 : px - 160) + 'px'; ml.style.top = py - 20 + 'px';
+      for (const t of more) { const it = put(works(t) ? '' : 'no', null, null, works(t) ? '' : NO, () => pick(t), ml); it.dataset.tool = t; it.textContent = t; }
+      m.appendChild(ml);
+    };
+    arc.forEach((t, i) => {
+      const a = Math.PI + (n > 1 ? (Math.PI * i) / (n - 1) : Math.PI / 2), px = R * Math.cos(a), py = R * Math.sin(a);
+      if (t === MORE) { const b = put('tl', px, py, more.join(', '), () => openMore(px, py)); b.dataset.more = '1'; b.innerHTML = '<span style="display:block;font-size:16px;line-height:12px">\u22ef</span><span class="t">' + MORE + '</span>'; return; }
+      const l = works(t) && t.toLowerCase() === curL, r = t.toLowerCase() === curR;
+      const b = put('tl' + (l ? ' l' : '') + (r ? ' r' : '') + (works(t) ? '' : ' no'), px, py, works(t) ? (t === ROT_TOOL ? 'Free rotate: left drag turns the image' : 'Left button: ' + t) : NO, () => pick(t));
+      b.dataset.tool = t;
+      const ic = cfg.radialIcons ? (t === ROT_TOOL ? rotIcon() : t === COBB_TOOL ? cobbIcon() : renderIcon((cfg.icons || {})[t])) : null;
+      if (ic) { if (!l && cfg.iconTint) ic.style.color = cfg.iconTint; b.appendChild(ic); }
+      const nm = doc.createElement('span'); nm.textContent = t; if (ic) nm.className = 't'; b.appendChild(nm);
+      for (const [on, c] of [[l, 'L'], [r, 'R']]) if (on) { const g = doc.createElement('span'); g.className = 'bg ' + c; g.textContent = c; b.appendChild(g); }
+    });
+    put('x', 0, 0, 'Close', fvMenuClose).textContent = '\u2715';
+    const chip = (txt, title, px, w, fn) => { const b = put('ch', px - w / 2, 46, title, fn); b.style.width = w + 'px'; b.textContent = txt; return b; };
+    chip('\u2699', 'Settings (opens in the main viewer)', -92, 34, () => { fvMenuClose(); if (!panelEl) togglePanel(); try { PAGE.focus(); } catch (e) {} }).dataset.chip = 'gear';
+    chip('\ud83d\uddb1', 'Mouse buttons: choose the left and right button tools', 92, 34, () => fvMouseMenu(m, k, oy, chh)).dataset.chip = 'mouse';
+    const fk = fvFlipKey(s);
+    if (fk) {
+      const on = !!(cfg.flipSeries || {})[fk];
+      const b = chip('\u21c5 ' + (on ? 'Scroll reversed' : 'Flip scroll'), 'Reverse wheel and Stack scrolling for this study\u2019s series in this plane, here and in the viewer', 0, 112, () => { fvMenuClose(); fvFooter(toggleFlipKey(fk)); });
+      b.dataset.chip = 'flip'; b.style.borderColor = '#9b4dca'; if (on) b.style.background = '#9b4dca';
+    }
+    if (presets.length) {
+      const rg = doc.createElement('div'); rg.className = 'rg';
+      rg.style.cssText = `left:${-PRX - 35}px;top:${PY - PRY - 26}px;width:${2 * PRX + 70}px;height:${2 * PRY + 52}px`; m.appendChild(rg);
+      const c = doc.createElement('div'); c.className = 'c'; c.textContent = 'W/L'; c.style.cssText = `left:0;top:${PY}px`; m.appendChild(c);
+      presets.forEach((p, i) => {
+        const a = -Math.PI / 2 + (2 * Math.PI * i) / presets.length;
+        const b = put('p', PRX * Math.cos(a), PY + PRY * Math.sin(a), '', () => { fvMenuClose(); if (p.run) p.run(); else fvSetWl(p.ww, p.wc, p.n); });
+        b.dataset.preset = p.n; b.innerHTML = esc(p.n) + '<small>' + esc(p.sub || (p.ww + ' / ' + p.wc)) + '</small>';
+      });
+    }
+  }
+  // 🖱 The viewer's mouse-button list: a dot sets that button, here and in the viewer.
+  function fvMouseMenu(m, k, oy, chh) {
+    const doc = m.ownerDocument;
+    const tools = (cfg.mouseMenuTools || DEFAULTS.mouseMenuTools).filter((t) => t !== ROT_TOOL || cfg.freeRotate !== false);
+    const cur = [FV.st.rotOn ? ROT_TOOL : readTool(0) || '', readTool(1) || ''].map((t) => t.toLowerCase());
+    const h = 50 + tools.length * 28, d = doc.createElement('div'); d.className = 'mm';
+    d.style.left = '0'; d.style.top = Math.min(Math.max(-h / 2, 4 - oy / k), (chh - oy) / k - h - 4) + 'px';
+    d.innerHTML = '<div><b>\ud83d\uddb1 Mouse buttons</b><span>Left</span><span>Right</span></div>';
+    for (const t of tools) {
+      const row = doc.createElement('div'); row.dataset.row = t; row.innerHTML = '<div>' + esc(t === ROT_TOOL ? 'Free rotate' : t) + '</div>';
+      [0, 1].forEach((side) => {
+        if (side === 1 && (t === ROT_TOOL || !cfg.rightTools.some((r) => r.toLowerCase() === t.toLowerCase()))) { const no = doc.createElement('span'); no.textContent = '\u2014'; row.appendChild(no); return; }
+        const b = doc.createElement('button'); b.type = 'button'; b.className = (side ? 'R' : 'L') + (cur[side] === t.toLowerCase() ? ' on' : ''); b.title = (side ? 'Right' : 'Left') + ' button: ' + t;
+        b.addEventListener('pointerup', (e) => { e.stopPropagation(); fvMenuClose(); if (!side && t === ROT_TOOL) fvRotate(true); else fvPick(t, side); });
+        row.appendChild(b);
+      });
+      d.appendChild(row);
+    }
+    m.textContent = ''; m.appendChild(d);
+  }
+  // OnePacs's own numbered W/L presets (its shortcut keys). Their values live inside OnePacs, so its
+  // own command is asked: it runs on the viewer's selected pane, the W/L it set is noted, and the pane
+  // is put back in the same step, before the browser paints (or within 0.3 s if OnePacs is late).
+  // v4.24.0: nothing in cornerstone is replaced for this. The real library is read-only, so the old
+  // way (holding back its setViewport) failed there without a word.
+  let fvAsking = false;
+  const fvAsked = new Map();             // command id -> the values it gave last time
+  async function fvAskPreset(id) {
+    const L = opLive(), cmd = L && L.cmds[id], C = cs();
+    if (!C || fvAsking) return null;
+    if (!cmd || typeof cmd.action !== 'function') { FV.presetNote = id + ': no such OnePacs command'; return fvAsked.get(id) || null; }
+    const snap = (el) => { try { const v = C.getViewport(el); return v && v.voi ? Object.assign({}, v, { voi: Object.assign({}, v.voi) }) : null; } catch (e) { return null; } };
+    const before = enabledEls().map((el) => [el, snap(el), imageIdOf(el)]).filter((x) => x[1]);
+    let got = null, err = '';
+    const undo = () => {
+      for (const [el, v, img] of before) {
+        const n = snap(el);
+        if (!n || imageIdOf(el) !== img || (+n.voi.windowWidth === +v.voi.windowWidth && +n.voi.windowCenter === +v.voi.windowCenter)) continue;
+        got = got || { ww: +n.voi.windowWidth, wc: +n.voi.windowCenter };
+        try { C.setViewport(el, Object.assign({}, v, { voi: Object.assign({}, v.voi) })); } catch (e) { err = e.message; }
+      }
+    };
+    // A pane that already has this preset would show no change: nudge its W/L first (undone below).
+    const nudge = () => { for (const [el, v] of before) { try { C.setViewport(el, Object.assign({}, v, { voi: Object.assign({}, v.voi, { windowWidth: +v.voi.windowWidth + 0.015625 }) })); } catch (e) {} } };
+    const nudged = (g) => before.some(([, v]) => g.ww === +v.voi.windowWidth + 0.015625 && g.wc === +v.voi.windowCenter);
+    fvAsking = true;
+    lastInput = { els: [], t: 0 };       // nothing here may spread to linked panes
+    try {
+      try { cmd.action(cmd.params); } catch (e) { err = e.message; }
+      undo();
+      for (let k = 0; k < 10 && !got; k++) { await sleep(30); undo(); }
+      if (!got && !err) {
+        nudge();
+        try { cmd.action(cmd.params); } catch (e) { err = e.message; }
+        for (const [el] of before) { const n = snap(el), g = n && { ww: +n.voi.windowWidth, wc: +n.voi.windowCenter }; if (g && !nudged(g)) got = got || g; }
+        const keep = got; undo(); got = keep;
+      }
+    } finally { fvAsking = false; }
+    if (got && (!isFinite(got.wc) || !(got.ww > 0))) got = null;
+    FV.presetNote = id + ': ' + (got ? got.ww + ' / ' + got.wc : 'no W/L change seen in ' + before.length + ' pane(s)') + (err ? ' (' + err + ')' : '');
+    log('floating viewer: preset ' + FV.presetNote);
+    if (got) fvAsked.set(id, got);
+    return got || fvAsked.get(id) || null;
+  }
+  async function fvPresetKey(x) {
+    const s = FV.st, gen = s.gen;
+    if (/default/i.test(x.id) || /default/i.test(x.name)) { fvSetWl(null, null, 'Original'); return; }
+    let v = null; try { v = await fvAskPreset(x.id); } catch (e) { FV.presetNote = x.id + ': ' + e.message; }
+    if (FV.st !== s || s.gen !== gen) return;
+    if (v) fvSetWl(v.ww, v.wc, String(x.name).replace(/^W\/L Preset:?\s*/i, '') || 'preset');
+    else fvFooter('OnePacs did not give the values of ' + x.name + '. Right-click for the presets.');
+  }
+  // The user's OnePacs shortcuts that make sense here. True = handled.
+  function fvUserKey(e) {
+    if (e.key === 'Escape') return false;
+    const hits = opTaken({ key: e.key, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey, metaKey: e.metaKey });
+    const pre = hits.find((x) => /^WLPreset/i.test(x.id) || /w\/l preset/i.test(x.name));
+    if (pre) { fvPresetKey(pre); return true; }
+    const tl = hits.find((x) => fvTool(x.tool));       // Pan, Zoom, W/L, Stack, Mag: the left button, here and in the viewer
+    if (tl) { fvPick(tl.tool, 0); return true; }
+    if (hits.some((x) => x.id === 'invert')) { const s = FV.st; s.invert = !s.invert; fvRebase(); fvDraw(); return true; }
+    return false;
+  }
+  // Wheel on a one-image series (plain films) steps to the next series of that study, as in the viewer.
+  function fvStepSeries(dir) {
+    const s = FV.st, S = s.study && fvStudyOf(s.study.key);
+    if (!S || Date.now() - (s.stepAt || 0) < 200) return;
+    s.stepAt = Date.now();
+    const list = swStepList(S).filter((x) => { try { return fvImageIds(swDisplaySetOf(x)).length; } catch (e) { return false; } });
+    const i = list.findIndex((x) => x.key === s.seriesKey), nx = i < 0 ? null : list[i + dir];
+    if (nx) fvOpen(nx, S.key);
+  }
   function fvStudyOf(key) {
     try { return (swStudies() || []).find((s) => s.key === key) || null; } catch (e) { return null; }
   }
@@ -7955,10 +8321,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     const s = fvStudyOf(studyKey);
     const st = FV.st;
-    Object.assign(st, { ids, desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
+    Object.assign(st, { ids, seriesKey: series.key, modality: String((set && set.modality) || (s && s.mod) || '').toUpperCase().split(/[^A-Z]/)[0], studyUid: String((set && set.studyInstanceUid) || ''), desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, rot: 0, rotOn: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
     if (ids.length > 1 && /^(CR|DX|MG|XA|RF|US|OT)$/i.test(String((set && set.modality) || ''))) st.i = 0;
     FV.opens++;
-    fvHeader(); fvShow(st.i);
+    fvMenuClose(); fvHeader(); fvFooter(); fvShow(st.i);
     try { w.focus(); } catch (e) {}
     log('floating viewer: ' + st.desc + ' (' + ids.length + ' images)');
     return true;
@@ -7978,35 +8344,55 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     } catch (e) {}
     doc.body.innerHTML = '<div id="app"><header><span class="d" id="fd"></span><span class="n" id="fn"></span><span class="i" id="fi"></span></header>' +
       '<div id="mid"><div id="cv"><canvas></canvas><div id="msg"></div></div><div id="bar" title="Drag to move through the images"><i></i></div></div>' +
-      '<footer title="Wheel, arrow keys or Page Up/Down: images. Left drag: W/L. Right drag: zoom. Middle drag or Shift + left drag: pan. Double-click: fit. R: reset. I: invert. Esc: close.">Wheel: images \u00b7 Drag: W/L \u00b7 Right-drag: zoom \u00b7 Middle-drag: pan \u00b7 Dbl-click: fit \u00b7 R reset \u00b7 I invert \u00b7 Esc close</footer></div>';
+      '<footer></footer></div>';
     FV.st = { gen: 0, ids: [], i: 0, imgs: new Map(), wl: null, zoom: 1, panX: 0, panY: 0, invert: false, wheel: 0 };
     const cv = doc.getElementById('cv'), bar = doc.getElementById('bar');
     const st = () => FV.st;
     cv.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      const s = st(); s.wheel += e.deltaY;
-      const step = Math.abs(e.deltaY) >= 50 ? 1 : 0;
-      if (step || Math.abs(s.wheel) >= 50) { const d = Math.sign(s.wheel); s.wheel = 0; fvShow(s.i + d); }
+      e.preventDefault(); fvMenuClose();
+      const s = st(), mod = cfg.wheelSeriesMod || 'shift';
+      const modDown = mod === 'shift' ? e.shiftKey : mod === 'alt' ? e.altKey : false;
+      const d0 = e.deltaY || (e.shiftKey ? e.deltaX : 0);   // Chrome on Windows turns Shift+wheel into deltaX
+      s.wheel += d0;
+      if (Math.abs(d0) < 50 && Math.abs(s.wheel) < 50) return;
+      const d = Math.sign(s.wheel); s.wheel = 0;
+      if (!d) return;
+      if (modDown || (s.ids.length === 1 && cfg.wheelSeries !== false)) fvStepSeries(d);
+      else fvShow(s.i + (fvFlipped(s) ? -d : d));
     }, { passive: false });
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
-    cv.addEventListener('dblclick', () => { const s = st(); s.zoom = 1; s.panX = 0; s.panY = 0; fvDraw(); });
+    cv.addEventListener('dblclick', () => { const s = st(); if (s.rotOn && cfg.rotateDblReset) { s.rot = 0; fvDraw(); fvFooter('\u27f3 0\u00b0'); return; } s.zoom = 1; s.panX = 0; s.panY = 0; fvDraw(); });
     cv.addEventListener('pointerdown', (e) => {
-      const s = st(); if (!s.img) return;
-      e.preventDefault();
-      const mode = e.button === 2 ? 'zoom' : (e.button === 1 || e.shiftKey) ? 'pan' : e.button === 0 ? 'wl' : null;
-      if (!mode) return;
+      const s = st(); if (!s.img || e.button > 2) return;
+      e.preventDefault(); try { w.focus(); } catch (er) {}
+      const closed = fvMenuClose();
       try { cv.setPointerCapture(e.pointerId); } catch (er) {}
-      let x = e.clientX, y = e.clientY;
+      const t0 = fvButtonTool(e.button), own = e.button === 0 && e.shiftKey && t0 !== 'rot' ? 'pan' : t0, bit = MASK[e.button];
+      const g = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: Date.now(), chord: null, far: false, flip: fvFlipped(s), acc: 0 };
+      if (own === 'mag') { s.mag = { x: e.offsetX, y: e.offsetY }; fvDraw(); }
       const mv = (ev) => {
-        const dx = ev.clientX - x, dy = ev.clientY - y; x = ev.clientX; y = ev.clientY;
-        if (mode === 'wl') { const w0 = fvWl(s); s.wl = { ww: Math.max(1, w0.ww + dx * w0.k), wc: w0.wc + dy * w0.k }; fvRebase(); }
-        else if (mode === 'zoom') { s.zoom = Math.min(20, Math.max(0.1, s.zoom * Math.exp(-dy / 150))); }
-        else { s.panX += dx; s.panY += dy; }
-        fvDraw();
+        const dx = ev.clientX - g.x, dy = ev.clientY - g.y; g.x = ev.clientX; g.y = ev.clientY;
+        if (Math.hypot(g.x - g.x0, g.y - g.y0) > cfg.radialMaxMovePx) g.far = true;
+        // Two buttons held: the drag set for that pair in ⚙. After it, nothing until all are up.
+        const ch = chordFor(ev.buttons);
+        if (ch && ch !== g.chord) { g.chord = ch; g.acc = 0; if (s.mag) { s.mag = null; fvDraw(); } }
+        const mode = ch ? fvTool(cfg.chords[ch]) : !g.chord && (ev.buttons & bit) ? own : null;
+        if (mode && (dx || dy)) fvDrag(s, g, mode, dx, dy, ev);
+        else if (!mode && s.mag) { s.mag = null; fvDraw(); }
       };
-      const upf = () => { cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', upf); cv.removeEventListener('pointercancel', upf); };
+      const upf = (ev) => {
+        cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', upf); cv.removeEventListener('pointercancel', upf);
+        if (s.mag) { s.mag = null; fvDraw(); }
+        if (g.turned && cfg.allToolsReturn === true) fvRotate(false);
+        const m = cfg.radialModifier;
+        if (ev.type === 'pointerup' && e.button === 2 && !closed && !g.far && !g.chord && cfg.radialMenu !== false && Date.now() - g.t0 <= cfg.radialMaxClickMs && (!m || ev[m + 'Key'])) {
+          const r = cv.getBoundingClientRect(); fvMenu(ev.clientX - r.left, ev.clientY - r.top);
+        }
+      };
       cv.addEventListener('pointermove', mv); cv.addEventListener('pointerup', upf); cv.addEventListener('pointercancel', upf);
     });
+    // The toolbar may have changed while the radiologist was in the viewer.
+    w.addEventListener('focus', () => fvFooter()); cv.addEventListener('pointerenter', () => fvFooter());
     const barAt = (e) => { const s = st(); const r = bar.getBoundingClientRect(); fvShow(Math.round(Math.min(1, Math.max(0, (e.clientY - r.top) / Math.max(1, r.height))) * (s.ids.length - 1))); };
     bar.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
@@ -8018,11 +8404,17 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     });
     doc.addEventListener('keydown', (e) => {
       const s = st(); const k = e.key;
+      if (/^(Control|Shift|Alt|Meta)$/.test(k)) return;
+      if (k === 'Escape' && fvMenuClose()) { e.preventDefault(); return; }
+      if (cfg.freeRotate !== false && keyIs(e, cfg.rotateKey)) { if (!e.repeat) fvRotate(!s.rotOn); e.preventDefault(); return; }
+      if (k === 'Escape' && s.rotOn) { fvRotate(false); e.preventDefault(); return; }
+      if (!e.repeat && fvUserKey(e)) { e.preventDefault(); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (k === 'ArrowUp' || k === 'PageUp' || k === 'ArrowLeft') fvShow(s.i - 1);
       else if (k === 'ArrowDown' || k === 'PageDown' || k === 'ArrowRight') fvShow(s.i + 1);
       else if (k === 'Home') fvShow(0);
       else if (k === 'End') fvShow(s.ids.length - 1);
-      else if (k === 'r' || k === 'R') { s.zoom = 1; s.panX = 0; s.panY = 0; s.wl = null; s.invert = false; fvRebase(); fvDraw(); }
+      else if (k === 'r' || k === 'R') { s.zoom = 1; s.panX = 0; s.panY = 0; s.wl = null; s.invert = false; s.rot = 0; fvRebase(); fvDraw(); }
       else if (k === 'i' || k === 'I') { s.invert = !s.invert; fvRebase(); fvDraw(); }
       else if (k === 'Escape') { fvSavePos(); try { w.close(); } catch (er) {} }
       else return;
@@ -8104,12 +8496,13 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const im = s.img;
     const lo = Number(im.minPixelValue), hi = Number(im.maxPixelValue), sl = Number(im.slope) || 1, ic = Number(im.intercept) || 0;
     const range = isFinite(hi - lo) && hi > lo ? (hi - lo) * Math.abs(sl) : 1000;
-    const k = Math.max(0.5, range / 600);   // drag sensitivity follows the image's value range
+    const k = Math.max(0.1, range / 1024);   // W/L per pixel dragged: the viewer's own W/L tool uses the same rule
     if (s.wl) return { ...s.wl, k };
     let ww = fvFirst(im.windowWidth), wc = fvFirst(im.windowCenter);
     if (!(ww > 0) || !isFinite(wc)) { ww = range || 1; wc = (isFinite(lo) ? lo * sl + ic : 0) + ww / 2; }
     return { ww, wc, k };
   }
+  const fvImgInv = (im) => !!(im.invert || /MONOCHROME1/i.test(String(im.photometricInterpretation || '')));
   // Paint the image at its own size into an off-screen canvas, with the current W/L.
   function fvRebase() {
     const s = FV.st; const im = s && s.img; const doc = fvDoc(); if (!im || !doc) return;
@@ -8126,7 +8519,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       s.base = c; s.baseKey = key; return;
     }
     const out = ctx.createImageData(W, H), o = out.data, n = W * H;
-    const inv = !!s.invert !== !!(im.invert || /MONOCHROME1/i.test(String(im.photometricInterpretation || '')));
+    const inv = !!s.invert !== fvImgInv(im);
     if (im.color) {
       const step = pd.length >= n * 4 ? 4 : 3;
       for (let p = 0, q = 0; p < n; p++, q += step) { const r = pd[q], g = pd[q + 1], b = pd[q + 2]; const j = p * 4; o[j] = inv ? 255 - r : r; o[j + 1] = inv ? 255 - g : g; o[j + 2] = inv ? 255 - b : b; o[j + 3] = 255; }
@@ -8158,8 +8551,16 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const fit = Math.min(cw / W, ch / (H * ay));
     const z = fit * s.zoom;
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    ctx.setTransform(z, 0, 0, z * ay, cw / 2 + s.panX * dpr - (W * z) / 2, ch / 2 + s.panY * dpr - (H * z * ay) / 2);
+    ctx.setTransform(1, 0, 0, 1, cw / 2 + s.panX * dpr, ch / 2 + s.panY * dpr);
+    if (s.rot) ctx.rotate(s.rot * Math.PI / 180);
+    ctx.transform(z, 0, 0, z * ay, -(W * z) / 2, -(H * z * ay) / 2);
     ctx.drawImage(s.base, 0, 0);
+    if (s.mag) {   // Mag tool: a square at twice the size under the pointer, while the button is held
+      const mx = s.mag.x * dpr, my = s.mag.y * dpr, h = 100 * dpr, m = ctx.getTransform();
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.beginPath(); ctx.rect(mx - h, my - h, 2 * h, 2 * h); ctx.fillStyle = '#000'; ctx.fill(); ctx.clip();
+      ctx.setTransform(2 * m.a, 2 * m.b, 2 * m.c, 2 * m.d, 2 * m.e - mx, 2 * m.f - my); ctx.drawImage(s.base, 0, 0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.strokeStyle = '#8a8a8e'; ctx.lineWidth = 2 * dpr; ctx.strokeRect(mx - h, my - h, 2 * h, 2 * h); ctx.restore();
+    }
     fvInfo();
   }
   try { PAGE.__panRevertFloat = (desc) => { const all = swStudies() || []; for (const s of all) for (const x of s.series || []) if (!desc || String(x.desc).toLowerCase().includes(String(desc).toLowerCase())) return fvOpen(x, s.key); return false; }; } catch (e) {}
@@ -8174,6 +8575,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const cell = doc && doc.querySelector('#map .cell[data-i="' + idx + '"]');
     swBusy = true;
     if (cell) cell.classList.add('loading');
+    try { const ds = series.entry.__apDs; cmpPick(idx, ds ? [ds.displaySetInstanceUid, ds.seriesInstanceUid].filter(Boolean).map(String) : entryIds(series)); } catch (e) {}   // v4.19.2: loaded by hand
     let how = null;
     try { how = await swLoad(series.entry, idx); } catch (e) { log('series window load failed: ' + e.message); } finally { swBusy = false; }   // v3.86.0: never left "busy" by an error
     if (cell) {
@@ -8358,7 +8760,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     g.addEventListener('click', (e) => { const x = e.target.closest('[data-r]'); if (!x) return; lp.remove(); swSetLayout(+x.dataset.r, +x.dataset.c, false); });
     // v3.92: the Split (stacked left · split right) choice left this picker: it has its own button right of the map (key Q).
     // Show the current layout.
-    const rs = swPanes().map((p) => p.getBoundingClientRect());
+    const rs = swPanes().map(outerRect);
     const rows = new Set(rs.map((r) => Math.round(r.top / 8))).size, cols = new Set(rs.map((r) => Math.round(r.left / 8))).size;
     if (cfg.customLayout && panes === 4) mark(2, 2);
     else if (rs.length && rows * cols === rs.length) mark(rows, cols);
@@ -8563,26 +8965,29 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     try {
       const ids = paneIds(pane);
       const img = cs().getEnabledElement(pane).image;
-      const md = cs().metaData;
-      const ds = img.data && img.data.string ? img.data : null;
       if (!ids.study) return ids.series[0] || '';
-      let o = null;
-      for (const t of ['imagePlaneModule', 'imagePlane']) {
-        let pl = null; try { pl = md && md.get ? md.get(t, img.imageId) : null; } catch (e) {}
-        if (pl && pl.rowCosines && pl.columnCosines) { o = [...pl.rowCosines, ...pl.columnCosines]; break; }
-        if (pl && pl.imageOrientationPatient) { o = pl.imageOrientationPatient; break; }
-      }
-      if (!o) { const om = ohifMeta(img.imageId); if (om && om.iop) o = om.iop; }
-      if (!o && ds && ds.string('x00200037')) o = ds.string('x00200037').split('\\').map(Number);
-      if (typeof o === 'string') o = o.split('\\').map(Number);
-      let plane = '*';
-      if (o && o.length === 6 && [...o].every((v) => !isNaN(v))) {
-        const [a, b, c, d, e2, f2] = [...o].map(Number);
-        const n = [Math.abs(b * f2 - c * e2), Math.abs(c * d - a * f2), Math.abs(a * e2 - b * d)];   // normal = row x col
-        plane = n[2] >= n[0] && n[2] >= n[1] ? 'ax' : n[0] >= n[1] ? 'sag' : 'cor';
-      }
-      return ids.study + '|' + plane;
+      return flipKeyOfImage(img, ids.study);
     } catch (e) { return seriesKeyOf(pane); }
+  }
+  function flipKeyOfImage(img, study) {   // v4.20.0: also used by the floating viewer
+    const md = cs().metaData;
+    const ds = img.data && img.data.string ? img.data : null;
+    let o = null;
+    for (const t of ['imagePlaneModule', 'imagePlane']) {
+      let pl = null; try { pl = md && md.get ? md.get(t, img.imageId) : null; } catch (e) {}
+      if (pl && pl.rowCosines && pl.columnCosines) { o = [...pl.rowCosines, ...pl.columnCosines]; break; }
+      if (pl && pl.imageOrientationPatient) { o = pl.imageOrientationPatient; break; }
+    }
+    if (!o) { const om = ohifMeta(img.imageId); if (om && om.iop) o = om.iop; }
+    if (!o && ds && ds.string('x00200037')) o = ds.string('x00200037').split('\\').map(Number);
+    if (typeof o === 'string') o = o.split('\\').map(Number);
+    let plane = '*';
+    if (o && o.length === 6 && [...o].every((v) => !isNaN(v))) {
+      const [a, b, c, d, e2, f2] = [...o].map(Number);
+      const n = [Math.abs(b * f2 - c * e2), Math.abs(c * d - a * f2), Math.abs(a * e2 - b * d)];   // normal = row x col
+      plane = n[2] >= n[0] && n[2] >= n[1] ? 'ax' : n[0] >= n[1] ? 'sag' : 'cor';
+    }
+    return study + '|' + plane;
   }
   function isFlipped(pane) {
     if (!pane || !cfg.flipSeries) return false;
@@ -8592,14 +8997,17 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function toggleFlip(pane) {
     const k = pane && flipKeyOf(pane);
     if (!k) { toast('Can’t tell which series this pane shows.', 2000); return; }
+    toast(toggleFlipKey(k), 1800);
+  }
+  function toggleFlipKey(k) {   // v4.24.0: also the floating viewer's ring. Returns what to tell the user.
     const m = Object.assign({}, cfg.flipSeries || {});
     if (m[k]) delete m[k]; else m[k] = Date.now();
     const keys = Object.keys(m);
     if (keys.length > 300) keys.sort((a, b) => m[a] - m[b]).slice(0, keys.length - 300).forEach((x) => delete m[x]);
     cfg.flipSeries = m; save();
     const what = /\|ax$/.test(k) ? 'axial series of this study' : /\|sag$/.test(k) ? 'sagittal series of this study' : /\|cor$/.test(k) ? 'coronal series of this study' : 'series of this study';
-    toast(m[k] ? '⇅ Scrolling reversed for all ' + what : 'Scrolling back to normal for all ' + what, 1800);
     flipBadges();
+    return m[k] ? '⇅ Scrolling reversed for all ' + what : 'Scrolling back to normal for all ' + what;
   }
   const stackIndex = (pane) => { try { return PAGE.cornerstoneTools.getToolState(pane, 'stack').data[0].currentImageIdIndex; } catch (e) { return null; } };
   let flipReplaying = false;
@@ -8632,14 +9040,15 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         tag = document.createElement('div');
         tag.textContent = '⇅ scroll reversed';
         tag.title = 'This series scrolls backwards (set from the right-click menu)';
-        tag.style.cssText = UI_BASE + 'position:fixed;z-index:2147483640;padding:1px 7px;border:0;border-radius:9px;background:rgba(155,77,202,.85);color:#fff;font:600 10.5px/16px system-ui,sans-serif;pointer-events:none;';
+        tag.style.cssText = UI_BASE + 'position:fixed;z-index:' + PANE_Z + ';padding:1px 7px;border:0;border-radius:9px;background:rgba(155,77,202,.85);color:#fff;font:600 10.5px/16px system-ui,sans-serif;pointer-events:none;';
         flipTags.set(p, tag);
       }
-      const r = p.getBoundingClientRect();
+      const r = outerRect(p);
       tag.style.left = Math.round(r.left + r.width / 2 - 52) + 'px';
       tag.style.top = Math.round(r.top + 4) + 'px';
-      mountUi(tag);
+      mountPane(tag);
     }
+    if (flipTags.size) coverCheck();
   }
   function activateFlip() {
     window.addEventListener('wheel', flipWheel, { capture: true, passive: false });
@@ -9426,7 +9835,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
 
   // ---------------------------------------------------------------------------
   // Comparison toggle in the REPORTING window (v3.13).
-  //   When a prior is shown in a viewer pane, the viewer tells the reporting
+  //   When a prior is used in a viewer pane (v4.19.2), the viewer tells the reporting
   //   window (same site) which study it is. There, and only there, the script
   //   finds that study's row in Study History and switches on its "Toggle to
   //   indicate if you are comparing the current study with this examination".
@@ -9493,6 +9902,76 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     return null;
   }
+  // v4.19.2: a chest film ended up ticked in Study History though the radiologist never touched it.
+  // OnePacs hangs a prior with the same description beside the current study when the viewer opens,
+  // and every prior on screen was announced. Now a prior is announced only once it was USED: loaded
+  // into a pane by hand, scrolled (also along with the current study by Link), dragged on (W/L, zoom,
+  // pan, measure) or double-clicked. A plain click only selects the pane (often just before another
+  // series is loaded over it), so it does not count, and neither does hovering anything.
+  const CMPU = { used: new Set(), picks: new Map(), seen: new Map(), actAt: 0, down: null, last: { el: null, t: 0 } };
+  const cmpUseKey = (info) => (info.uid ? String(info.uid) : info.desc + '|' + JSON.stringify(info.stamp));
+  const cmpSeriesOf = (ids) => ids.series.filter(swNotImg).join();
+  function cmpPaneAt(target) {
+    if (!target || !target.closest || target.closest('[data-pan-revert-ui], [data-imp-box]')) return -1;
+    return swPanes().findIndex((p) => (p.closest('.viewportContainer') || p).contains(target));
+  }
+  function cmpUsePane(i) {   // the prior shown in pane i now
+    if (i < 0) return;
+    let info = null; try { const p = swPanes()[i]; info = p && studyInfoOfPane(p, i, swStudies() || []); } catch (e) {}
+    if (!info || info.current === true) return;
+    const k = cmpUseKey(info);
+    if (CMPU.used.has(k)) return;
+    CMPU.used.add(k); capMap(CMPU.used, 500);
+    cmpSoon();
+  }
+  // A series is on its way into pane i by the radiologist's hand. It counts once it is there: `want` =
+  // its ids when known, else whatever series replaces the one showing now.
+  function cmpPick(i, want) {
+    const p = swPanes()[i], known = !!(want && want.length); if (!p && !known) return;
+    CMPU.picks.set(i, { want: known ? want : null, was: p ? cmpSeriesOf(paneIds(p, i)) : '', until: Date.now() + 20000 });
+    cmpSoon();
+  }
+  function cmpUseCheck(panes) {
+    panes.forEach((p, i) => {
+      const ids = paneIds(p, i), ser = cmpSeriesOf(ids), img = imageIdOf(p);
+      const k = CMPU.picks.get(i);
+      if (k) {
+        if (Date.now() > k.until) CMPU.picks.delete(i);
+        else if (k.want ? k.want.some((v) => ids.series.includes(v)) : ser && ser !== k.was) { CMPU.picks.delete(i); cmpUsePane(i); }
+      }
+      // Same series, another slice, right after a wheel, drag or scroll key: it was scrolled (Link included).
+      const s = CMPU.seen.get(i);
+      if (s && s.ser === ser && s.img && img && s.img !== img && Date.now() - CMPU.actAt < 6000) cmpUsePane(i);
+      CMPU.seen.set(i, { ser, img });
+    });
+  }
+  function cmpUseWatch() {
+    const on = (t, fn) => window.addEventListener(t, (e) => { if (!e.isTrusted || !cfg.enabled || cfg.reportCompare === false) return; try { fn(e); } catch (er) {} }, { capture: true, passive: true });
+    on('wheel', (e) => {
+      CMPU.actAt = Date.now();
+      if (CMPU.last.el === e.target && Date.now() - CMPU.last.t < 1000) return;   // one look a second is enough
+      CMPU.last = { el: e.target, t: Date.now() };
+      cmpUsePane(cmpPaneAt(e.target));
+    });
+    on('pointerdown', (e) => { CMPU.down = { i: cmpPaneAt(e.target), x: e.clientX, y: e.clientY, thumb: !!(e.target.closest && e.target.closest('.thumbnailEntry')) }; });
+    on('pointerup', (e) => {
+      const d = CMPU.down; CMPU.down = null;
+      if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
+      if (d.i >= 0) { CMPU.actAt = Date.now(); cmpUsePane(d.i); }
+      else if (d.thumb) { const i = cmpPaneAt(document.elementFromPoint(e.clientX, e.clientY)); if (i >= 0) cmpPick(i); }   // OnePacs's side list, dragged onto a pane
+    });
+    on('drop', (e) => { const i = cmpPaneAt(e.target); if (i >= 0) cmpPick(i); });
+    on('dblclick', (e) => {
+      const i = cmpPaneAt(e.target);
+      if (i >= 0) cmpUsePane(i);
+      else if (e.target.closest && e.target.closest('.thumbnailEntry')) cmpPick(swActiveIndex(swPanes()));
+    });
+    on('keydown', (e) => {
+      if (!/^(Arrow|Page|Home|End)/.test(e.key) || isTyping(e.target)) return;
+      CMPU.actAt = Date.now();
+      if (/^Page/.test(e.key)) cmpPick(swActiveIndex(swPanes()));
+    });
+  }
   function cmpAnnounceTick() {
     if (cfg.reportCompare === false || !cfg.enabled) return;
     let studies = null; try { studies = swStudies(); } catch (e) {}
@@ -9502,7 +9981,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     // v3.82.2: "CR, SR XR ANKLE…" with no modality: split the modality list off the description.
     const split = (desc, mod) => { const m = !mod && modList().exec(String(desc || '')); return m ? { desc: String(desc).slice(m[0].length), mod: m[1] } : { desc, mod }; };
     const curInfo = Object.assign({ stamp: stampOf(cur.key) }, split(cur.desc, cur.mod));
-    const infos = swPanes().map((p, i) => studyInfoOfPane(p, i, studies));   // v3.86.0: once per pane (was twice)
+    const panesNow = swPanes();
+    try { cmpUseCheck(panesNow); } catch (e) {}   // v4.19.2
+    const infos = panesNow.map((p, i) => studyInfoOfPane(p, i, studies));   // v3.86.0: once per pane (was twice)
     let curUid = '';
     for (const x of infos) if (x && x.current === true && x.uid) curUid = x.uid;
     infos.forEach((info) => {
@@ -9510,6 +9991,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (info.current === true) return;
       if (info.current === null && !(info.uid && curUid && info.uid !== curUid)) return;   // from OnePacs's records: must be another study
       if (!info.stamp) return;
+      if (cfg.reportCompareUsed !== false && !CMPU.used.has(cmpUseKey(info))) return;   // v4.19.2: on screen, but not used
       const key = curInfo.desc + '|' + JSON.stringify(curInfo.stamp) + '>' + info.desc + '|' + JSON.stringify(info.stamp) + '|' + (info.uid || '') + '|' + (curUid || '');   // v3.88.0: + study ids
       if (cmpSent.has(key)) return;
       cmpSent.add(key); capMap(cmpSent, 500);
@@ -9745,6 +10227,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   // The study date in an impression box's top bar: colored like the other dates, and never cut off
   // (a long study name is shortened instead).
+  // v4.21.0: one text size for both pop-ups; the smaller lines (title bar, signature) follow it.
+  const popFs = () => Math.max(13, Math.min(24, Math.round(+cfg.popFont) || 17));
+  const popFont = () => popFs() + 'px/' + Math.round(popFs() * 1.35) + 'px system-ui,sans-serif';
+  const popSmall = () => (popFs() - 3.5) + 'px';
   function impHeadDate(doc, text, color) {
     const d = doc.createElement('span'); d.setAttribute('data-imp-date', '1');
     d.style.cssText = 'flex:none;font-weight:700;font-variant-numeric:tabular-nums;color:' + color + ';';
@@ -9754,7 +10240,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function impBox(pane, inf, opts) {
     opts = opts || {};
     impClose();
-    const r = pane.getBoundingClientRect();
+    const r = outerRect(pane);
     const W = Math.max(300, Math.min(+cfg.impressionW || 430, innerWidth - 20));
     const box = document.createElement('div');
     box.setAttribute('data-imp-box', '1');
@@ -9768,10 +10254,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       pos = 'left:' + Math.max(4, Math.min(left, innerWidth - W - 4)) + 'px;' + (top != null ? 'top:' + Math.max(4, Math.min(top, innerHeight - 60)) + 'px;' : 'bottom:' + Math.max(4, innerHeight - r.bottom + 22) + 'px;');
     }
     box.style.cssText = UI_BASE + 'position:fixed;z-index:2147483646;width:' + W + 'px;max-height:' + Math.round(innerHeight * 0.6) + 'px;display:flex;flex-direction:column;' + pos +
-      'background:rgba(22,22,26,.95);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.75) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:14px/19px system-ui,sans-serif;padding:0;';
+      'background:rgba(22,22,26,.95);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.75) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:' + popFont() + ';padding:0;';
     for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click', 'contextmenu', 'wheel', 'dblclick']) box.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'contextmenu') e.preventDefault(); });
     const hd = document.createElement('div');
-    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);cursor:move;font-size:12.5px;color:#bbb;user-select:none;white-space:nowrap;';
+    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);cursor:move;font-size:' + popSmall() + ';color:#bbb;user-select:none;white-space:nowrap;';
     const grip = document.createElement('span'); grip.textContent = '⋮⋮'; grip.style.cssText = 'color:#777;letter-spacing:-2px;';
     const ttl = document.createElement('b'); ttl.setAttribute('data-imp-title', '1'); ttl.textContent = 'IMPRESSION'; ttl.style.cssText = 'color:#fff;letter-spacing:.06em;font-size:12px;';
     const sub = document.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
@@ -9785,7 +10271,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const bd = document.createElement('div'); bd.setAttribute('data-imp-body', '1');
     bd.style.cssText = 'padding:9px 12px 8px;white-space:pre-wrap;overflow:auto;flex:1 1 auto;min-height:20px;';
     const ft = document.createElement('div'); ft.setAttribute('data-imp-foot', '1');
-    ft.style.cssText = 'padding:7px 12px 9px;font-size:12.5px;color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
+    ft.style.cssText = 'padding:7px 12px 9px;font-size:' + popSmall() + ';color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
     box.append(hd, bd, ft);
     box._cmpBtn = cmpBtn(document, inf); box._cmpNote = cmpNoteEl(document);   // v4.8.0; v4.11.0: in the bottom row
     // Drag by the top bar; the spot is remembered until the viewer page closes.
@@ -9819,7 +10305,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       row.style.cssText = 'flex:1 0 100%;display:flex;align-items:center;justify-content:center;position:relative;min-height:26px;margin-top:3px;';
       if (E._cmpBtn) row.appendChild(E._cmpBtn);
       if (url) {
-        const a = D.createElement('a'); a.textContent = 'Full report ↗'; a.href = '#'; a.title = 'Opens the report page (read only) in a new window';
+        const a = D.createElement('a'); a.textContent = 'Full report ↗'; a.href = '#'; a.setAttribute('data-imp-full', '1'); a.title = r.urlKind === 'sr' ? 'Opens the whole SR report (read only) in a new window' : 'Opens the report page (read only) in a new window';
         a.style.cssText = (E._cmpBtn ? 'position:absolute;right:0;' : 'margin-left:auto;') + 'color:#64d2ff;text-decoration:none;cursor:pointer;';
         a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); try { window.open(url, '_blank', 'popup,width=900,height=1000'); } catch (er) {} });
         row.appendChild(a);
@@ -9882,9 +10368,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const box = doc.createElement('div');
     box.setAttribute('data-imp-box', 'list');
     box.style.cssText = 'position:fixed;z-index:99999;left:' + Math.max(4, Math.min(left, win.innerWidth - W - 4)) + 'px;top:' + Math.max(6, Math.round(m.top)) + 'px;width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
-      'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.75) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:14px/19px system-ui,sans-serif;text-align:left;cursor:default;';
+      'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.75) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:' + popFont() + ';text-align:left;cursor:default;';
     const hd = doc.createElement('div');
-    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:12.5px;color:#bbb;white-space:nowrap;';
+    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:' + popSmall() + ';color:#bbb;white-space:nowrap;';
     const ttl = doc.createElement('b'); ttl.setAttribute('data-imp-title', '1'); ttl.textContent = 'IMPRESSION'; ttl.style.cssText = 'color:#fff;letter-spacing:.06em;font-size:12px;';
     const sub = doc.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
     sub.textContent = s.desc || 'Prior';
@@ -9892,7 +10378,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const bd = doc.createElement('div'); bd.setAttribute('data-imp-body', '1');
     bd.style.cssText = 'padding:9px 12px 8px;white-space:pre-wrap;overflow:auto;flex:1 1 auto;min-height:20px;';
     const ft = doc.createElement('div'); ft.setAttribute('data-imp-foot', '1');
-    ft.style.cssText = 'padding:7px 12px 9px;font-size:12.5px;color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
+    ft.style.cssText = 'padding:7px 12px 9px;font-size:' + popSmall() + ';color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
     box.append(hd, bd, ft);
     box._cmpBtn = cmpBtn(doc, inf); box._cmpNote = cmpNoteEl(doc);   // v4.8.0; v4.11.0: in the bottom row
     for (const t of ['click', 'mousedown', 'dblclick']) box.addEventListener(t, (e) => e.stopPropagation());
@@ -9935,7 +10421,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     });
   }
   function cmpWhy(w) {
-    const m = { 'prior not in Study History': 'This prior is not in the report\u2019s Study History.', 'more than one row matches, left alone': 'Two Study History rows match this prior, so neither was switched on. Use the toggle in Study History.', 'that row is linked to this report, not a comparison': 'This exam is linked to the report (read together), so it is not a comparison.', 'that row is the current study': 'That row is the study being read.', 'toggle not found in the row': 'The comparison toggle was not found in that Study History row.' };
+    const m = { 'prior not in Study History': 'This prior is not in the report\u2019s Study History.', 'more than one row matches, left alone': 'Two Study History rows match this prior, so neither was switched on. Use the toggle in Study History.', 'that row is linked to this report, not a comparison': 'This exam is linked to the report (read together), so it is not a comparison.', 'that prior\u2019s row is not showing': 'This prior\u2019s row is not showing in Study History (scrolled away or filtered out). Show it there, then try again.', 'that row is the current study': 'That row is the study being read.', 'toggle not found in the row': 'The comparison toggle was not found in that Study History row.' };
     return m[w] || String(w || 'Not added.');
   }
   function cmpNoteEl(doc) {
@@ -10089,9 +10575,11 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // outline at the pane's left edge, centered at mid-height. It slides up or down (then shrinks) to
   // stay off anything already written there: the left/right side letter, corner text, the
   // Impression button.
-  const HIST_TALL = { w: 26, h: 120, gap: 4 };
-  function histTallSpot(pane, r) {
-    const x0 = r.left, x1 = r.left + HIST_TALL.gap + HIST_TALL.w + 2, busy = [];
+  const HIST_TALL = { w: 34, h: 140, gap: 4 };   // v4.21.0: as large as the Impression pill (easier to hit)
+  function histTallSpot(pane, r) { return sideSpot(pane, r, r.left, r.left + HIST_TALL.gap + HIST_TALL.w + 2, [HIST_TALL.h, 105, 76]); }
+  // The free place nearest to mid-height in the strip x0..x1 of a pane, for the first height that fits.
+  function sideSpot(pane, r, x0, x1, heights) {
+    const busy = [];
     const add = (q) => { if (q.width > 0 && q.height > 0 && q.left < x1 && q.right > x0 && q.bottom > r.top && q.top < r.bottom) busy.push([q.top - 4, q.bottom + 4]); };
     let root = pane; for (let k = 0; k < 5 && root.parentElement && !root.querySelector('.imageViewerViewportOverlay'); k++) root = root.parentElement;
     for (const x of root.querySelectorAll('*')) {
@@ -10100,14 +10588,15 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     for (const x of document.querySelectorAll('[data-imp-btn]')) if (x.style.display !== 'none') add(x.getBoundingClientRect());
     const mid = r.top + r.height / 2;
-    for (const h of [HIST_TALL.h, 90, 64]) {
+    for (const h of heights) {
       const lo = r.top + 4, hi = r.bottom - 4 - h, want = mid - h / 2;
       const ok = [want, ...busy.map((b) => b[0] - h), ...busy.map((b) => b[1])]
         .filter((t) => t >= lo && t <= hi && !busy.some((b) => t < b[1] && t + h > b[0]))
         .sort((a, b) => Math.abs(a - want) - Math.abs(b - want));
       if (ok.length) return { top: ok[0], h };
     }
-    return { top: mid - 32, h: 64 };
+    const h = heights[heights.length - 1];
+    return { top: mid - h / 2, h };
   }
   function histPaneTick() {
     const on = histOn() && cfg.historyPaneBtn !== false;
@@ -10117,7 +10606,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const panes = swPanes();
       panes.forEach((pane, i) => {
         if (!pane.isConnected || !paneOf(pane)) return;
-        const r = pane.getBoundingClientRect();
+        const r = outerRect(pane);
         if (r.width < 140 || r.height < 100) return;
         let uid = ''; try { uid = String(paneIds(pane, i).study || ''); } catch (e) {}
         if (!uid) return;
@@ -10131,10 +10620,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           b.dataset.shape = shape; b.dataset.st = st; b.dataset.cur = String(tg.isCur);
           // aria-label, not title: the browser's white tooltip covered the History box.
           b.setAttribute('aria-label', (tg.isCur ? 'Current study' : 'Prior') + ': ' + (st === 'none' ? 'no history found' : 'clinical history'));
-          const base = UI_BASE + 'position:fixed;z-index:2147483645;cursor:pointer;white-space:nowrap;';
+          const base = UI_BASE + 'position:fixed;z-index:' + PANE_Z + ';cursor:pointer;white-space:nowrap;';
           if (tall) {
             b.textContent = 'History';
-            b.style.cssText = base + 'display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:' + HIST_TALL.w + 'px;padding:0;border-radius:999px;background:transparent;writing-mode:vertical-rl;transform:rotate(180deg);font:600 13px/1 system-ui,sans-serif;letter-spacing:.04em;text-shadow:0 0 3px #000,0 0 3px #000;' +
+            b.style.cssText = base + 'display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:' + HIST_TALL.w + 'px;padding:0;border-radius:999px;background:transparent;writing-mode:vertical-rl;transform:rotate(180deg);font:700 15px/1 system-ui,sans-serif;letter-spacing:.04em;text-shadow:0 0 3px #000,0 0 3px #000;' +
               'border:2px solid ' + (st === 'ok' ? col : 'rgba(150,150,150,.45)') + ';color:' + (st === 'ok' ? col : 'rgba(170,170,170,.6)') + ';';
           } else {
             b.textContent = '\ud83d\udccb History';
@@ -10153,13 +10642,210 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           b.style.top = Math.round(Math.max(r.top + 2, Math.min(sp.top, r.bottom - 30))) + 'px';
         }
         b.style.right = 'auto'; b.style.bottom = 'auto';
-        mountUi(b);
+        mountPane(b);
         keep.add(pane);
       });
     }
     for (const [p, b] of HIST.btns) if (!keep.has(p)) { if (HIST.anchor === b) histClose(); b.remove(); HIST.btns.delete(p); }
+    coverCheck();
     // A box opened from a pane closes when that pane shows another study now.
     if (HIST.el && HIST.from === 'pane' && HIST.anchor && (!HIST.anchor.isConnected || HIST.anchor.dataset.uid !== HIST.elUid)) histClose();
+  }
+  // ---------------------------------------------------------------------------
+  // Series arrows (v4.23.0, the radiologist's sketch): most people have no left-hand device and no
+  //   extra mouse buttons, and dragging a series over for every change is slow. Two see-through
+  //   outline arrows inside the right edge of every pane: up = previous series, down = next, the
+  //   same steps as Page Up/Down (swStep: series window order, priors follow by Link). They act on
+  //   their own pane and select it. Like the History button they are the script's own fixed
+  //   elements (OnePacs's DOM untouched) and stay off the side letters and corner text.
+  //   They never get in the way of the image under them: a drag that starts elsewhere passes
+  //   through, and the wheel scrolls the pane.
+  // ---------------------------------------------------------------------------
+  const SNV = { els: new Map(), css: false };   // pane number -> element (OHIF may swap a pane's element on a load)
+  const SNAV = { w: 48, inset: 28, h: 132 };    // inset: OnePacs's slice slider sits at the pane's right edge
+  function navPaneOf(t) {   // the pane an arrow belongs to, by where the arrow is now
+    const n = t && t.closest && t.closest('[data-series-nav]'); if (!n) return null;
+    const q = n.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2;
+    return swPanes().find((p) => { const r = outerRect(p); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }) || null;
+  }
+  function navCss() {
+    if (SNV.css) return; SNV.css = true;
+    const st = document.createElement('style');
+    st.textContent = '[data-series-nav]{position:fixed;z-index:' + PANE_Z + ';width:' + SNAV.w + 'px;padding:0;border:0;background:transparent;pointer-events:none;color:var(--nav)}' +
+      '[data-series-nav] button{all:unset;position:absolute;left:0;width:36px;height:calc(50% - 4px);cursor:pointer;pointer-events:auto;opacity:.85;transition:opacity .12s}' +
+      '[data-series-nav] button[data-dir="-1"]{top:0}[data-series-nav] button[data-dir="1"]{bottom:0}' +
+      '[data-series-nav] button:hover{opacity:1}[data-series-nav] svg{display:block;width:100%;height:100%;pointer-events:none;overflow:visible}' +
+      '[data-series-nav] path{fill:transparent;stroke:currentColor;stroke-width:2;stroke-linejoin:round;filter:drop-shadow(0 0 1.5px #000)}' +
+      '[data-series-nav] button:active path{fill:currentColor;fill-opacity:.45}' +
+      '[data-series-nav] span{position:absolute;right:0;top:0;height:100%;width:12px;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;white-space:nowrap;font:600 11px/12px system-ui,sans-serif;letter-spacing:.03em;opacity:.85;text-shadow:0 0 3px #000,0 0 3px #000}' +
+      'html[data-nav-thru] [data-series-nav] button{pointer-events:none}';
+    document.head.appendChild(st);
+    // A press that starts anywhere else (a W/L or Pan drag, a thumbnail on its way to a pane) passes
+    // through the arrows until the button is up. pointercancel is not the end: it also comes when a
+    // browser drag begins.
+    const thru = (on) => { const h = document.documentElement; if (on) h.setAttribute('data-nav-thru', '1'); else if (h.hasAttribute('data-nav-thru')) h.removeAttribute('data-nav-thru'); };
+    window.addEventListener('pointerdown', (e) => { if (!(e.target.closest && e.target.closest('[data-series-nav]'))) thru(true); }, true);
+    window.addEventListener('pointerup', (e) => { if (!e.buttons) thru(false); }, true);
+    window.addEventListener('pointermove', (e) => { if (!e.buttons) thru(false); }, { capture: true, passive: true });
+    for (const t of ['dragend', 'drop']) window.addEventListener(t, () => thru(false), true);
+  }
+  function navStep(el, dir) {
+    const pane = navPaneOf(el), i = pane ? swPanes().indexOf(pane) : -1;
+    if (i < 0 || !cfg.enabled) return;
+    if (swActiveIndex(swPanes()) !== i) swSelectPane(i);
+    console.log('[Pan-revert] series arrow ' + (dir > 0 ? 'down' : 'up') + ' on pane ' + (i + 1));
+    if (swBusy) return;                      // the last step is still loading (same as the keys)
+    try { cmpPick(i); } catch (e) {}         // a prior stepped by hand counts as used, as with Page Up/Down
+    swStep(dir, i);
+  }
+  function navWheel(e) {   // the pane under the arrow scrolls as if the arrow were not there
+    const pane = navPaneOf(e.target); if (!pane || e.ctrlKey) return;
+    e.preventDefault(); e.stopPropagation();
+    const f = isFlipped(pane) ? -1 : 1, i0 = stackIndex(pane);
+    const ev = new WheelEvent('wheel', { bubbles: true, cancelable: true, composed: true, clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY, deltaX: e.deltaX, deltaY: e.deltaY * f, deltaMode: e.deltaMode, shiftKey: e.shiftKey, altKey: e.altKey });
+    for (const [k, v] of [['wheelDelta', e.wheelDelta * f], ['wheelDeltaY', e.wheelDeltaY * f]]) { try { Object.defineProperty(ev, k, { value: v }); } catch (er) {} }
+    (pane.querySelector('canvas') || pane).dispatchEvent(ev);
+    const ct = PAGE.cornerstoneTools;
+    if (e.deltaY && i0 != null && stackIndex(pane) === i0 && ct && typeof ct.scroll === 'function') { try { ct.scroll(pane, e.deltaY * f > 0 ? 1 : -1); } catch (er) {} }
+    try { CMPU.actAt = Date.now(); cmpUsePane(swPanes().indexOf(pane)); } catch (er) {}
+  }
+  function navFor(i) {
+    let n = SNV.els.get(i);
+    if (n) return n;
+    navCss();
+    n = document.createElement('div'); n.setAttribute('data-pan-revert-ui', '1'); n.setAttribute('data-series-nav', '1');
+    n.style.cssText = UI_BASE;
+    for (const dir of [-1, 1]) {
+      const b = document.createElement('button'); b.type = 'button'; b.tabIndex = -1; b.dataset.dir = String(dir);
+      b.setAttribute('aria-label', dir < 0 ? 'Previous series' : 'Next series');
+      b.innerHTML = '<svg viewBox="0 0 36 62" preserveAspectRatio="xMidYMid meet"><path d="M18 2 L34 22 H25 V60 H11 V22 H2 Z"' + (dir > 0 ? ' transform="rotate(180 18 31)"' : '') + '/></svg>';
+      b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });   // the keyboard stays with the viewer
+      b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
+      for (const t of ['pointerdown', 'dblclick']) b.addEventListener(t, (e) => e.stopPropagation());
+      b.addEventListener('wheel', navWheel, { passive: false });
+      b.addEventListener('click', (e) => { e.stopPropagation(); navStep(n, dir); });
+      n.appendChild(b);
+    }
+    const t = document.createElement('span'); t.textContent = 'Series Nav'; n.appendChild(t);
+    SNV.els.set(i, n);
+    return n;
+  }
+  function navTick() {
+    const keep = new Set();
+    if (cfg.enabled && cfg.seriesArrows !== false) {
+      const cur = histCurUid();
+      swPanes().forEach((pane, i) => {
+        if (!pane.isConnected || !paneOf(pane)) return;   // empty slot
+        const r = outerRect(pane);
+        if (r.width < 200 || r.height < 160) return;
+        let uid = ''; try { uid = String(paneIds(pane, i).study || ''); } catch (e) {}
+        if (!uid) return;
+        const n = navFor(i); keep.add(i);
+        const isCur = uid === cur || !!(swCurMemo.uids && swCurMemo.uids.has(uid));
+        n.style.setProperty('--nav', isCur ? cfg.paneColorCur || '#0a84ff' : cfg.paneColorPrior || '#bf5af2');
+        // While the pointer is on an arrow it stays put, so repeated clicks land (the next series may
+        // have a side letter in another place), unless the pane itself moved.
+        const box = [r.left, r.top, r.right, r.bottom].map(Math.round).join();
+        if (!(n.dataset.box === box && n.isConnected && n.querySelector('button:hover'))) {
+          const x1 = r.right - SNAV.inset, sp = sideSpot(pane, r, x1 - SNAV.w - 2, x1 + 2, [SNAV.h, 104, 80]);
+          n.dataset.box = box;
+          n.style.height = sp.h + 'px'; n.style.left = Math.round(x1 - SNAV.w) + 'px'; n.style.top = Math.round(sp.top) + 'px';
+          n.style.right = 'auto'; n.style.bottom = 'auto';
+        }
+        mountPane(n);
+      });
+    }
+    for (const [i, n] of SNV.els) if (!keep.has(i)) { n.remove(); SNV.els.delete(i); }
+    coverCheck();
+  }
+  // ---------------------------------------------------------------------------
+  // Documents, dialogs and menus come in front of our buttons (the owner). The buttons on the panes
+  //   used to sit in the browser's top layer, on top of the text of whatever OnePacs opened over the
+  //   images. They are ordinary page elements now (mountPane, PANE_Z), so OnePacs's menus and dialogs
+  //   simply cover them. This check is for what the page order can't settle: a window of OnePacs's
+  //   that sits lower than PANE_Z, and our chips in the toolbar row (still in the top layer). Those
+  //   are hidden while it lies over their spot. It looks at what is painted there, not at names.
+  // ---------------------------------------------------------------------------
+  const COV = { css: false, timers: [], obs: null };
+  function coverPaints(x) {
+    if (/^(IFRAME|EMBED|OBJECT|IMG|VIDEO|CANVAS)$/.test(x.tagName)) return true;
+    const c = getComputedStyle(x);
+    if (parseFloat(c.opacity) === 0) return false;
+    if (c.backgroundImage !== 'none') return true;
+    const m = /^rgba?\(([^)]+)\)/.exec(c.backgroundColor), a = m ? m[1].split(/[,/]/).map(parseFloat) : [];
+    return a.length < 4 ? a.length === 3 : a[3] > 0.05;   // a dimmed backdrop counts, a clear layer doesn't
+  }
+  // Where a window stands in the page's order: the z-index of its outermost layer.
+  function coverZ(el) {
+    let z = 0;
+    for (let n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      try { if (n.matches(':modal, :popover-open')) return Infinity; } catch (e) {}
+      const c = getComputedStyle(n), v = parseInt(c.zIndex, 10);
+      if (!isNaN(v) && c.position !== 'static') z = v; else if (c.transform !== 'none' || parseFloat(c.opacity) < 1) z = 0;
+    }
+    return z;
+  }
+  // Does something lie over this pane at x, y? any = false: only what our buttons would be in front of.
+  function coverAt(pane, pr, x, y, any) {
+    const box = pane.closest('.viewportContainer') || pane.closest('.removable') || pane;
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (el.closest('[data-pan-revert-ui]')) continue;
+      if (el.contains(pane)) return false;            // down at the pane: nothing was over it
+      if (box.contains(el)) {                         // the pane's own parts (canvas, corner text, slider), unless one fills the pane
+        if (el.tagName === 'CANVAS') return false;
+        const q = el.getBoundingClientRect();
+        if (q.width * q.height < 0.6 * pr.width * pr.height || !coverPaints(el)) continue;
+        if (any || coverZ(el) <= PANE_Z) return true;
+        continue;
+      }
+      if (coverPaints(el) && (any || coverZ(el) <= PANE_Z)) return true;
+    }
+    return false;
+  }
+  function coverOver(pane, n, any) {   // n = one of our elements on that pane; none = the middle of the pane
+    if (!pane || !pane.isConnected) return false;
+    const pr = outerRect(pane); if (!pr.width || !pr.height) return true;
+    const q = n ? n.getBoundingClientRect() : pr, cx = q.left + q.width / 2, cy = q.top + q.height / 2;
+    if (!q.width || !q.height) return false;
+    const pts = n ? [[cx, cy], [q.left + 2, q.top + 2], [q.right - 2, q.top + 2], [q.left + 2, q.bottom - 2], [q.right - 2, q.bottom - 2]] : [[cx, cy]];
+    return pts.some(([x, y]) => coverAt(pane, pr, x, y, any));
+  }
+  function coverToolbar() {   // does something lie over OnePacs's toolbar (its Link button)? Our chips sit in that row.
+    const link = document.getElementById('linkStackScroll'), q = link && link.getBoundingClientRect();
+    if (!q || !q.width || !q.height) return false;
+    for (const el of document.elementsFromPoint(q.left + q.width / 2, q.top + q.height / 2)) {
+      if (el.closest('[data-pan-revert-ui]')) continue;
+      if (el.contains(link) || link.contains(el)) return false;
+      if (coverPaints(el)) return true;
+    }
+    return false;
+  }
+  function coverCheck() {
+    try {
+      const all = [...HIST.btns, ...IMP.btns, ...flipTags, ...ownPills];
+      if (SNV.els.size) { const panes = swPanes(); for (const [i, n] of SNV.els) all.push([panes[i], n]); }
+      if (all.length) coverWatch();
+      const now = all.map(([p, n]) => [n, n.isConnected && coverOver(p, n)]);   // read everything first, then write
+      const chips = [CAD.chip, HIST.chip, suvChip].filter(Boolean);
+      if (chips.length) { coverWatch(); const c = coverToolbar(); for (const n of chips) now.push([n, c]); }
+      for (const [n, c] of now) if (n.hasAttribute('data-prv-covered') !== c) { if (c) n.setAttribute('data-prv-covered', '1'); else n.removeAttribute('data-prv-covered'); }
+      // An open box closes (not just hides), so Esc goes to OnePacs's window and not to the box.
+      if (IMP.el && IMP.pane && coverOver(IMP.pane, null, true)) impClose();
+      if (HIST.el && HIST.from === 'pane' && HIST.anchor && coverOver(HIST.pane, HIST.anchor, true)) histClose();
+    } catch (e) {}
+  }
+  function coverSoon() {   // a click or key may open or close something: look now and as it fades in
+    COV.timers.forEach(clearTimeout);
+    COV.timers = [30, 200, 600].map((ms) => setTimeout(coverCheck, ms));
+  }
+  function coverWatch() {
+    if (COV.css) return; COV.css = true;
+    const st = document.createElement('style');
+    st.textContent = '[data-prv-covered]{visibility:hidden !important}';
+    document.head.appendChild(st);
+    for (const t of ['click', 'keyup']) window.addEventListener(t, coverSoon, { capture: true, passive: true });
+    COV.obs = new MutationObserver(coverSoon);   // windows added to or taken off the page itself (not its insides)
+    COV.obs.observe(document.body, { childList: true });
   }
   function histTick() {
     try { histHideBlue(); } catch (e) {}
@@ -10304,10 +10990,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const W = Math.max(300, Math.min(+cfg.historyW || 480, win.innerWidth - 12));
     const box = doc.createElement('div');
     box.setAttribute('data-hist-box', opts.list ? 'list' : '1');
-    box.style.cssText = (opts.list ? '' : UI_BASE) + 'position:fixed;z-index:' + (opts.list ? 99999 : 2147483646) + ';left:' + Math.round(Math.max(4, Math.min(at.left, win.innerWidth - W - 4))) + 'px;top:' + Math.round(Math.max(4, at.top)) + 'px;width:max-content;min-width:200px;max-width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
-      'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(opts.prior ? cfg.paneColorPrior || '#bf5af2' : cfg.paneColorCur || '#0a84ff', 0.8) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:15px/21px system-ui,sans-serif;text-align:left;cursor:default;padding:0;';
+    box.style.cssText = (opts.list ? '' : UI_BASE) + 'position:fixed;z-index:' + (opts.list ? 99999 : 2147483646) + ';left:' + Math.round(Math.max(4, Math.min(at.left, win.innerWidth - W - 4))) + 'px;top:' + Math.round(Math.max(4, at.top)) + 'px;width:max-content;min-width:' + Math.min(W, Math.max(300, +cfg.impressionW || 430)) + 'px;max-width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
+      'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(opts.prior ? cfg.paneColorPrior || '#bf5af2' : cfg.paneColorCur || '#0a84ff', 0.8) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:' + popFont() + ';text-align:left;cursor:default;padding:0;';
     const hd = doc.createElement('div');
-    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:12.5px;color:#bbb;white-space:nowrap;';
+    hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:' + popSmall() + ';color:#bbb;white-space:nowrap;';
     const ttl = doc.createElement('b'); ttl.textContent = 'HISTORY'; ttl.style.cssText = 'color:#fff;letter-spacing:.06em;font-size:12px;';
     const sub = doc.createElement('span'); sub.style.cssText = 'overflow:hidden;text-overflow:ellipsis;'; sub.textContent = opts.sub || '';
     hd.append(ttl, sub);
@@ -10336,7 +11022,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     // v4.18.0 (owner): the detailed version, with sources and field names, one click away in the same box.
     if (oItems.length || dItems.length) {
       const a = doc.createElement('a'); a.href = '#'; a.setAttribute('data-hist-more', '1'); a.textContent = box._histFull ? 'Show less' : 'View full history';
-      a.style.cssText = 'display:block;width:max-content;margin:6px 0 0 auto;color:#64b5ff;font-size:12px;line-height:16px;text-decoration:none;cursor:pointer;';
+      a.style.cssText = 'display:block;width:max-content;margin:6px 0 0 auto;color:#64b5ff;font-size:' + popSmall() + ';line-height:1.4;text-decoration:none;cursor:pointer;';
       a.addEventListener('click', (e) => { e.preventDefault(); box._histFull = !box._histFull; histFill(box, dic, ord); });
       bd.appendChild(a);
     }
@@ -10353,23 +11039,23 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     for (const r of rows) {
       const p = doc.createElement('div'); p.setAttribute('data-hist-item', r.src.join('+')); p.style.cssText = 'display:flex;align-items:flex-start;gap:9px;margin:4px 0;';
       const d = doc.createElement('span'); d.setAttribute('role', 'img'); d.setAttribute('aria-label', r.src.map((x) => (x === 'order' ? 'From the order' : 'From the images')).join(' and '));
-      d.style.cssText = 'flex:none;width:9px;height:9px;margin-top:6px;border-radius:50%;background:' + (r.src.length > 1 ? 'linear-gradient(90deg,' + col.order + ' 50%,' + col.dicom + ' 50%)' : col[r.src[0]]) + ';';
+      d.style.cssText = 'flex:none;width:9px;height:9px;margin-top:' + Math.round((popFs() * 1.35 - 9) / 2) + 'px;border-radius:50%;background:' + (r.src.length > 1 ? 'linear-gradient(90deg,' + col.order + ' 50%,' + col.dicom + ' 50%)' : col[r.src[0]]) + ';';
       const t = doc.createElement('div'); t.textContent = r.text; t.style.cssText = 'color:#fff;white-space:pre-wrap;min-width:0;overflow-wrap:anywhere;';
       p.append(d, t); bd.appendChild(p);
     }
     // Never let an unread order look like "no history".
     const note = !ord ? 'Checking the order\u2026' : !ord.answered ? 'Order not read: open this case\u2019s report to include it.' : rows.length ? '' : 'No history found.';
-    if (note) { const p = doc.createElement('div'); p.setAttribute('data-hist-note', '1'); p.textContent = note; p.style.cssText = 'margin:4px 0 0;color:#8a8a92;font-size:12.5px;line-height:17px;'; bd.appendChild(p); }
+    if (note) { const p = doc.createElement('div'); p.setAttribute('data-hist-note', '1'); p.textContent = note; p.style.cssText = 'margin:4px 0 0;color:#8a8a92;font-size:' + popSmall() + ';line-height:1.35;'; bd.appendChild(p); }
   }
   function histFillFull(bd, oItems, dItems, ord) {
     const doc = bd.ownerDocument;
     const sec = (name, color, items, empty) => {
       const h = doc.createElement('div'); h.textContent = name; h.style.cssText = 'margin:8px 0 3px;font:700 11px/14px system-ui,sans-serif;letter-spacing:.07em;color:' + color + ';';
       bd.appendChild(h);
-      if (!items.length) { const p = doc.createElement('div'); p.textContent = empty; p.style.cssText = 'color:#8a8a92;font-size:13px;line-height:18px;'; bd.appendChild(p); return; }
+      if (!items.length) { const p = doc.createElement('div'); p.textContent = empty; p.style.cssText = 'color:#8a8a92;font-size:' + popSmall() + ';line-height:1.35;'; bd.appendChild(p); return; }
       for (const it of items) {
         const p = doc.createElement('div'); p.setAttribute('data-hist-item', it.from); p.style.cssText = 'margin:2px 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;';
-        if (items.length > 1 || !/history/i.test(it.label)) { const l = doc.createElement('div'); l.textContent = it.label; l.style.cssText = 'font-size:11.5px;line-height:15px;color:#9a9aa6;'; p.appendChild(l); }
+        if (items.length > 1 || !/history/i.test(it.label)) { const l = doc.createElement('div'); l.textContent = it.label; l.style.cssText = 'font-size:' + (popFs() - 4) + 'px;line-height:1.3;color:#9a9aa6;'; p.appendChild(l); }
         const t = doc.createElement('div'); t.textContent = it.text; t.style.cssText = 'color:#fff;'; p.appendChild(t);
         bd.appendChild(p);
       }
@@ -10525,7 +11211,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     b.setAttribute('data-imp-btn', '1');
     b.innerHTML = '<span style="pointer-events:none">\u{1F4C4} Impression</span>';
     b.title = 'Hover: this prior\u2019s IMPRESSION and who signed it. Click: keep it open.';
-    b.style.cssText = UI_BASE + 'position:fixed;z-index:2147483645;cursor:pointer;' + impBtnSizeCss() +
+    b.style.cssText = UI_BASE + 'position:fixed;z-index:' + PANE_Z + ';cursor:pointer;' + impBtnSizeCss() +
       'color:#e8d6ff;background:rgba(20,16,26,.78);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.85) + ';white-space:nowrap;';
     for (const t of ['pointerdown', 'mousedown', 'mouseup', 'contextmenu', 'dblclick', 'wheel']) b.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'contextmenu') e.preventDefault(); });
     b.addEventListener('mouseenter', () => {
@@ -10584,7 +11270,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (on) {
       for (const pane of swPanes()) {
         if (!pane.isConnected || !paneOf(pane)) continue;   // empty slot
-        const r = pane.getBoundingClientRect();
+        const r = outerRect(pane);
         if (r.width < 160 || r.height < 120) continue;
         let inf = null; try { inf = impPaneInfo(pane); } catch (e) {}
         if (!inf || inf.isCurrent || (!inf.prior.stamp && !inf.prior.uid)) continue;
@@ -10600,11 +11286,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         b.style.bottom = bottom + 'px'; b.style.top = 'auto';
         if (onLeft) { b.style.left = Math.round(useBr ? bb.left : r.left + 20) + 'px'; b.style.right = 'auto'; }
         else { b.style.right = Math.round(innerWidth - (useBr ? bb.right : r.right - 20)) + 'px'; b.style.left = 'auto'; }
-        mountUi(b);
+        mountPane(b);
         keep.add(pane);
       }
     }
     for (const [p, b] of IMP.btns) if (!keep.has(p)) { b.remove(); IMP.btns.delete(p); }
+    coverCheck();
   }
   function activatePriorImpression() {
     window.addEventListener('keydown', impKeyDown, true);
@@ -10655,10 +11342,38 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     return out.join('\n');
   }
+  // v4.22.2 (owner: "carriage returns were used in the original report but no numbers; turn returns into
+  // dots"): split an un-numbered impression into its lines. A line break is a new item when the next
+  // line starts with a capital or a digit and the line before ends a sentence or stops well short of
+  // the report's line width. A break mid-sentence (the report's own wrapping: the next line starts in
+  // lower case, or the line before runs to the full width without a full stop) joins the lines.
+  // Numbered or bulleted impressions are left as they are.
+  function bulletReportText(t) {
+    const src = String(t || '').split('\n').map((l) => l.trim());
+    const item = /^(\(?\d{1,2}[.:)]|[-\u2022*\u25cf]|[A-Z][.)])\s/;
+    if (src.some((l) => item.test(l))) return null;
+    const full = src.filter(Boolean);
+    if (full.length < 2) return null;
+    const W = Math.max(...full.map((l) => l.length));
+    const out = []; let blank = false;
+    for (const l of src) {
+      if (!l) { blank = out.length > 0; continue; }
+      const prev = out[out.length - 1];
+      const ends = prev != null && /[.!?]["')\]]?$/.test(prev.split('\u0001').pop());
+      const lastPiece = prev == null ? '' : prev.split('\u0001').pop();
+      if (prev == null || blank || (/^["'(]?[A-Z0-9]/.test(l) && (ends || lastPiece.length < 0.7 * W))) out.push(l);
+      else out[out.length - 1] = prev + (/-$/.test(prev) && !/\s-$/.test(prev) ? '' : ' ') + '\u0001' + l;
+      blank = false;
+    }
+    if (out.length < 2) return null;
+    return out.map((x) => '\u2022 ' + x.replace(/\u0001/g, '')).join('\n');
+  }
   function parseReport(html) {
     html = String(html || '').replace(/This page was generated from a DICOM Structured Report\.?/gi, '');   // v3.79.2: SR page footer, not report text
     const HEAD_RE = RPT_HEAD_RE_(), SIG_RE = RPT_SIG_RE_();
-    const lines = reportLines(html);
+    // v4.23.x (owner: a prior showed only "OnePacs version 17.7.44.779"): the page's software-version
+    // footer is not report text.
+    const lines = reportLines(html).map((l) => (/^(?:one\s*pacs|ophv|powered\s+by\b.*?)\s*(?:version|v)\s*:?\s*\d+(?:\.\d+){1,}\s*$|^(?:software\s+)?version\s*:?\s*\d+(?:\.\d+){2,}\s*$/i.test(l) ? '' : l));
     const out = { impression: '', section: '', signer: '', signedAt: '', status: '', addendum: false };
     // v3.58.0 (owner): no IMPRESSION -> FINDINGS -> the last section before the signature.
     const si = lines.findIndex((l) => /electronically\s+signed/i.test(l)) >= 0 ? lines.findIndex((l) => /electronically\s+signed/i.test(l)) : lines.findIndex((l) => SIG_RE.test(l));
@@ -10756,7 +11471,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     out.addendum = lines.some((l) => /^ADDENDUM\b/i.test(l));
     const stl = lines.map((l) => /^(?:report\s+)?(?:status\s*:?\s*)?(preliminary|final|amended|corrected|wet read)(?:\s+report)?$/i.exec(l.replace(/^\*+\s*|\s*\*+$/g, ''))).find(Boolean);   // also "***** FINAL *****"
     out.status = stl ? stl[1].toLowerCase() : (sig ? 'final' : '');
-    out.impression = tidyReportText(out.impression);   // v3.62.5
+    { const bl = /^(IMPRESSION|CONCLUSION)$/.test(out.section || '') && (typeof cfg === 'undefined' || cfg.impressionBullets !== false) ? bulletReportText(out.impression) : null;
+      out.impression = bl || tidyReportText(out.impression); }   // v3.62.5 tidy; v4.22.2 bullets for un-numbered lines
     out.found = out.impression ? (out.section || 'IMPRESSION').toLowerCase() + ' at line ' + i + ' of ' + lines.length : 'no section found in ' + lines.length + ' lines';
     return out;
   }
@@ -10774,6 +11490,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   const srOnlyStudy = (st) => { const l = st.seriesList || []; return l.length > 0 && l.every((se) => srIsSeries(se) || /^(KO|PR|DOC)$/i.test(String(se.modality || ''))) && l.some(srIsSeries); };
   // v3.79.2 (the owner: wrong SR picked): text report SRs (Basic/Enhanced/Comprehensive) first;
   // dose, CAD and other machine SRs are never used as the report.
+  function srLooksLikeDose(t) {
+    const terms = [/\bkVp?\b/i, /\bCTDI\s*vol\b/i, /\bDLP\b|dose\s+length\s+product/i, /\bmAs\b|\bmA\b/i, /rotation\s+time/i, /x-?ray\s+source/i, /tube\s+type/i, /collimation/i, /tin\s+filter|filter\s+material/i, /exposure\s+time/i, /scan\s+number/i, /pitch\s+factor/i, /irradiation\s+event/i, /\bmGy\b/i];
+    return terms.filter((re) => re.test(String(t || ''))).length >= 3;
+  }
   const SR_NOT_REPORT = /^1\.2\.840\.10008\.5\.1\.4\.1\.1\.88\.(50|65|67|68|69|70|71|72|73|74|75|76)$/;
   const srSop = (se) => String(((se && se.instances) || [])[0] && (se.instances[0].sopClassUid || se.instances[0].sopClassUID) || '');
   const srIsReport = (se) => srIsSeries(se) && !SR_NOT_REPORT.test(srSop(se)) && !/\b(dose|radiation|cad|measurement|key\s*images?)\b/i.test(String(se.seriesDescription || ''));
@@ -10920,6 +11640,16 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     if (p && p.signer && !rptOkName(p.signer)) p = Object.assign({}, p, { signer: '' });
     p = p || { impression: '', lines: 0 };
+    // v4.23.x (owner: an unread CT showed "KVP (no impression) 120 kV, Rotation Time …"): an SR that
+    // holds CT dose / acquisition details is not a report, whatever its SOP class or series name says.
+    if (p.impression && !/^(IMPRESSION|CONCLUSION|FINDINGS)$/.test(p.section || '') && srLooksLikeDose(p.impression + '\n' + (p.section || ''))) {
+      const r0 = { ok: false, dose: true, why: 'its SR holds CT dose details, not a report (not reported yet?)' };
+      if (key) { SR_CACHE.set(key, r0); capMap(SR_CACHE, 150); }
+      return r0;
+    }
+    // v4.23.x (owner: "Why is there no view full report button?"): an SR's Full report opens the
+    // viewer's own HTML page of that SR (the WADO-URI address the text was read from), read only.
+    if (p.impression && !p.url) { try { const u = srUrlOf(inst); if (u && /^(https?:\/\/|\/)/.test(u)) p = Object.assign({}, p, { url: new URL(u, location.href).href, urlKind: 'sr' }); } catch (e) {} }
     const r = p.impression ? Object.assign({ ok: true, source: 'sr', how: m.how + (f.ds ? '' : ', HTML page') }, p) : { ok: false, why: 'the SR has no report text' + (f.html ? ' (HTML page, ' + f.html.length + ' chars)' : '') };
     if (key) { SR_CACHE.set(key, r); capMap(SR_CACHE, 150); }
     return r;
@@ -11275,6 +12005,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       // v3.88.0: OnePacs's own study id first: where the grid's records can be read and one row
       // carries the prior's UID, that row is the one. Otherwise date, time and description, as before.
       const byUid = rowOfUid(rs, msg.prior.uid);
+      // v4.19.2: Study History holds that exact study, but its row is not drawn now (scrolled away or
+      // filtered). Another study can have the same time and name, so wait rather than match by those.
+      if (!byUid && msg.prior.uid) { const P = priorsRecords(); if (P && P.recs && P.recs.some((x) => { try { return String(x.get('studyInstanceUID') || '') === String(msg.prior.uid); } catch (e) { return false; } })) return 'that prior\u2019s row is not showing'; }
       const hits = byUid ? [{ r: byUid, score: 99 }] : rs.filter((r) => sameStamp(r.stamp, msg.prior.stamp) && !sameStamp(r.stamp, msg.current.stamp) || (sameStamp(r.stamp, msg.prior.stamp) && normDesc(r.text).includes(want)))
         .map((r) => ({ r, score: rowScore(want, mod, r.text) }))
         .sort((a, b) => b.score - a.score);
@@ -11758,8 +12491,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   const dateIsText = () => (cfg.dateStyle || 'text') !== 'pill';   // v3.51.0
   // v3.51.1: dates use exactly the red age's size and weight (the radiologist liked that size).
   // Measured from the age on screen; 1.15em until an age has been found.
-  // v3.53: age and date share ONE fixed size (cfg.cueFontPx), never measured (the age can be missing or wrong).
+  // v3.53: fixed sizes, never measured (the age can be missing or wrong). The age has its own size (cfg.ageFontPx).
   const cuePx = () => Math.max(10, Math.min(24, Math.round(+cfg.cueFontPx || 16))) + 'px';
+  const agePx = () => Math.max(10, Math.min(28, Math.round(+cfg.ageFontPx || 18))) + 'px';
   const dateTextCss = () => 'background:none!important;box-shadow:none!important;color:' + (cfg.colorDateText || '#ff9f0a') + '!important;font-weight:800!important;font-size:' + cuePx() + '!important;padding:0!important;border-radius:0!important;';
   const pillCss = () => dateIsText() ? dateTextCss() : 'background:' + pillFill() + '!important;box-shadow:inset 0 0 0 2.5px ' + (cfg.colorPillLine || '#ff9f0a') + '!important;color:' + (cfg.colorPillText || '#fff') + '!important;' + PILL_REST;
   const PILL_REST = 'font-weight:700!important;border-radius:5px!important;padding:0 6px!important;display:inline-block!important;text-shadow:none!important;';
@@ -11823,8 +12557,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // current study, purple = a prior. Drawn as an outline over OnePacs's border (no
   // layout change). The selected pane gets a thicker line. ⚙ "Pane borders: …".
   // v3.21.0: NEVER draw over image pixels. Only OnePacs's own pane border line
-  // (the 1 px line around each pane, outside the image canvas) is recolored:
-  // blue = current study, purple = prior; the selected pane gets a lighter shade.
+  // (the 1 px line around each pane, outside the image canvas) is recolored (black since v4.22.0).
   const paneBorderEls = new Map();   // element -> original inline border-color
   function paneBorderHost(pane, panes) {
     // The nearest wrapper of this pane (and of no other pane) that has a visible border.
@@ -11864,9 +12597,24 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const L = (dir, pos, size) => 'linear-gradient(' + dir + ', ' + edge + ') ' + pos + ' / ' + size + ' no-repeat border-box border-box';
     return [L('to right', 'left top', n + 'px 100%'), L('to left', 'right top', n + 'px 100%'), L('to bottom', 'left top', '100% ' + n + 'px'), L('to top', 'left bottom', '100% ' + n + 'px'), 'linear-gradient(#000, #000) border-box border-box'].join(', ');
   }
+  // v4.21.1: cornerstone turns the mouse position into an image point by measuring from the pane's
+  // getBoundingClientRect(), i.e. from OUTSIDE the frame, while the image starts inside it. Every
+  // measurement was drawn, and every right click looked up, one frame width too far right and down
+  // (3 px with the plain line, 15 px since the fade). A framed pane therefore reports the rectangle
+  // of its image area, which is what it reports without a frame.
+  function imageAreaRect() {
+    const r = outerRect(this), s = getComputedStyle(this), px = (v) => parseFloat(v) || 0;
+    const kx = this.offsetWidth ? r.width / this.offsetWidth : 1, ky = this.offsetHeight ? r.height / this.offsetHeight : 1;   // a scaled page
+    const l = px(s.borderLeftWidth) * kx, t = px(s.borderTopWidth) * ky;
+    return new DOMRect(r.left + l, r.top + t, Math.max(0, r.width - l - px(s.borderRightWidth) * kx), Math.max(0, r.height - t - px(s.borderBottomWidth) * ky));
+  }
+  const frameAim = (pane, on) => {
+    if (on) { if (pane.getBoundingClientRect !== imageAreaRect) pane.getBoundingClientRect = imageAreaRect; }
+    else if (pane.getBoundingClientRect === imageAreaRect) delete pane.getBoundingClientRect;
+  };
   function paneBorderTick() {
     const restore = (h) => { h.style.borderColor = paneBorderEls.get(h) || ''; if (hostRadius.has(h)) { h.style.borderRadius = hostRadius.get(h); hostRadius.delete(h); } delete h.dataset.prvBorder; paneBorderEls.delete(h); };
-    const unframe = (p) => { const f = paneFrames.get(p); if (!f) return; p.style.border = f.b; p.style.boxSizing = f.bs; p.style.borderRadius = f.br; p.style.overflow = f.ov; p.style.background = f.bg; p.style.backgroundBlendMode = f.bb; delete p.dataset.prvFrame; paneFrames.delete(p); csResize(p); };
+    const unframe = (p) => { const f = paneFrames.get(p); if (!f) return; p.style.border = f.b; p.style.boxSizing = f.bs; p.style.borderRadius = f.br; p.style.overflow = f.ov; p.style.background = f.bg; p.style.backgroundBlendMode = f.bb; delete p.dataset.prvFrame; paneFrames.delete(p); frameAim(p, false); csResize(p); };
     if (cfg.paneBorders === false || !cfg.enabled) { for (const [h] of [...paneBorderEls]) restore(h); for (const [p] of [...paneFrames]) unframe(p); return; }
     const panes = bigPanes();
     const act = panes.length > 1 ? swActiveIndex(panes) : -1;
@@ -11874,18 +12622,20 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     panes.forEach((pane, i) => {
       const prior = paneIsPrior(pane, paneStudyDate(pane));
       const col = prior ? (i === act ? cfg.paneColorPriorSel || '#e2b3ff' : cfg.paneColorPrior || '#bf5af2') : (i === act ? cfg.paneColorCurSel || '#7cc0ff' : cfg.paneColorCur || '#0a84ff');
-      // OnePacs's own 1 px line (outside the image) in the same color.
+      // OnePacs's own 1 px line round the pane is black, so two neighboring frames never touch
+      // (v4.22.0, the radiologist, Dec 22: "one pixel of black between these"; it had the frame's color).
       const h = paneBorderHost(pane, panes);
       if (h) {
         seen.add(h);
         if (!paneBorderEls.has(h)) paneBorderEls.set(h, h.style.borderColor);
-        if (h.dataset.prvBorder !== col) { h.dataset.prvBorder = col; h.style.setProperty('border-color', col, 'important'); }
+        if (h.dataset.prvBorder !== '1') { h.dataset.prvBorder = '1'; h.style.setProperty('border-color', '#000', 'important'); }
         const hr = frameRadius() ? (frameRadius() + 1) + 'px' : '';
         if (!hostRadius.has(h)) hostRadius.set(h, h.style.borderRadius);
         if (h.style.borderRadius !== (hr || hostRadius.get(h))) h.style.borderRadius = hr || hostRadius.get(h);
       }
       // The 4 px frame.
       if (!paneFrames.has(pane)) paneFrames.set(pane, { b: pane.style.border, bs: pane.style.boxSizing, br: pane.style.borderRadius, ov: pane.style.overflow, bg: pane.style.background, bb: pane.style.backgroundBlendMode });
+      frameAim(pane, true);
       const fade = frameFade(), line = framePx(), fpx = line + fade;
       const want = fpx + 'px solid ' + (fade ? 'transparent' : col);
       const key = want + '|' + col + '|' + line;
@@ -11906,6 +12656,72 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     });
     for (const [h] of [...paneBorderEls]) if (!seen.has(h) || !h.isConnected) restore(h);
     for (const [p] of [...paneFrames]) if (!panes.includes(p) || !p.isConnected) { if (p.isConnected) unframe(p); else paneFrames.delete(p); }
+  }
+  // ---------------------------------------------------------------------------
+  // v4.25.1 Smooth series changes (owner's screen capture, Dec 22). OnePacs builds a NEW pane element for
+  // every series change. Its frame, age, date and hidden history line only came back on the next timed
+  // check (0.7 to 1.5 s apart, each on its own clock), and the late frame made the image shrink in
+  // front of the reader. Now one watcher on the pane grid does that work as OnePacs redraws the pane,
+  // before the browser paints it. No timer and no image loads: while nothing is missing (scrolling
+  // slices rewrites the overlay text too) a change costs a look at a handful of marks.
+  // The timed checks stay as the safety net.
+  // ---------------------------------------------------------------------------
+  const SETTLE = { obs: null, root: null, until: 0, again: 0 };
+  const SETTLE_SEL = '.imageViewerViewportOverlay, .imageViewerViewport, canvas';
+  const SETTLE_MS = 5000;   // how long a rebuilt pane is followed when its text is slow to arrive
+  function settleWatch() {   // called by the 1 s frame check: (re)attaches when the grid is another element
+    const on = cfg.enabled && cfg.smoothSwitch !== false;
+    let root = null;
+    if (on) {
+      const ps = bigPanes();
+      if (!ps.length) return;   // mid-change: keep the watcher
+      root = ps[0].parentElement;
+      while (root && root !== document.body && !ps.every((p) => root.contains(p))) root = root.parentElement;
+      for (let k = 0; k < 3 && root && root !== document.body; k++) root = root.parentElement;   // a new layout may replace the grid itself
+    }
+    if (root === SETTLE.root && (!root || root.isConnected)) return;
+    if (SETTLE.obs) SETTLE.obs.disconnect();
+    SETTLE.obs = null; SETTLE.root = root; SETTLE.until = 0;
+    if (!root) return;
+    SETTLE.obs = new MutationObserver(settleSeen);
+    SETTLE.obs.observe(root, { childList: true, subtree: true });
+  }
+  // Something the script had put on a pane is gone.
+  function settleLost() {
+    for (const p of paneFrames.keys()) if (!p.isConnected || !p.style.borderTopWidth) return true;
+    for (const m of dateMarks) if (!m.span.isConnected || !m.orig.isConnected || m.orig.nodeValue !== m.origVal) return true;
+    for (const m of ageMarks) if (m.el ? !m.el.isConnected : !m.span.isConnected || !m.orig.isConnected || m.orig.nodeValue !== m.origVal) return true;
+    return false;
+  }
+  // Every pane has its frame, and its text has been drawn and marked.
+  function settleDone() {
+    const ovs = ageOverlays();
+    if (cfg.paneBorders !== false && [...paneFrames.keys()].filter((p) => p.isConnected).length < ovs.length) return false;
+    if (cfg.paneDatePill === false && cfg.ageHighlight === false) return true;
+    return ovs.every((ov) => ov.querySelector('.prv-date, .prv-age'));
+  }
+  function settleSeen(recs) {
+    if (!cfg.enabled || cfg.smoothSwitch === false || document.hidden) return;
+    const t0 = performance.now();
+    const rebuilt = recs.some((r) => [...r.addedNodes].some((n) => n.nodeType === 1 && !n.closest('[data-pan-revert-ui]') && (n.matches(SETTLE_SEL) || n.querySelector(SETTLE_SEL))));
+    if (rebuilt || settleLost()) {
+      SETTLE.until = t0 + SETTLE_MS;
+      // One more look once OnePacs has finished: colors by study, and the pane's buttons.
+      clearTimeout(SETTLE.again);
+      SETTLE.again = setTimeout(settleAgain, 250);
+    }
+    if (t0 > SETTLE.until) return;
+    for (const f of [paneBorderTick, paneDateTick, ageTick, histHideBlue]) { try { f(); } catch (e) {} }
+    if (settleDone()) SETTLE.until = 0;
+    if (SETTLE.obs) SETTLE.obs.takeRecords();   // the script's own changes
+    perfAdd('series change', performance.now() - t0);
+  }
+  function settleAgain() {
+    if (!cfg.enabled || document.hidden) return;
+    const t0 = performance.now();
+    for (const f of [paneBorderTick, paneDateTick, histTick, navTick]) { try { f(); } catch (e) {} }
+    if (SETTLE.obs) SETTLE.obs.takeRecords();
+    perfAdd('series change, second look', performance.now() - t0);
   }
   function yearHtml(text, older) {
     const e = String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -12057,7 +12873,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         if (dateIsText()) { own.style.background = 'none'; own.style.boxShadow = 'none'; own.style.color = cfg.colorDateText || '#ff9f0a'; own.style.fontWeight = '800'; own.style.fontSize = cuePx(); own.style.lineHeight = '1.3'; own.style.textShadow = '0 0 3px #000, 0 0 2px #000'; own.style.padding = '0 2px'; }
         else { own.style.fontSize = '13.8px'; own.style.lineHeight = '20.7px'; own.style.background = pillFill(); own.style.boxShadow = 'inset 0 0 0 2.5px ' + (cfg.colorPillLine || '#ff9f0a'); own.style.color = cfg.colorPillText || '#fff'; own.style.fontWeight = '700'; own.style.textShadow = 'none'; own.style.padding = '0 8px'; }
       }
-      const r = pane.getBoundingClientRect();
+      const r = outerRect(pane);
       // v3.81.3: an ordinary page element (not the top layer, which floated over OnePacs's
       // dialogs; v3.81.2's spot inside the pane overlay wasn't shown on the real viewer).
       // z-index 900: above the panes, below OnePacs's menus (1000) and dialogs (1050).
@@ -12164,7 +12980,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   const ageMarks = new Set();
   function ageCss() {
     let st = document.getElementById('prv-age-css');
-    const css = '.prv-age{color:' + (cfg.colorAge || '#ff453a') + '!important;font-weight:800!important;font-size:' + cuePx() + '!important}';
+    const css = '.prv-age{color:' + (cfg.colorAge || '#ff453a') + '!important;font-weight:800!important;font-size:' + agePx() + '!important}';
     if (!st) { st = document.createElement('style'); st.id = 'prv-age-css'; (document.head || document.documentElement).appendChild(st); }
     if (st.textContent !== css) st.textContent = css;
   }
@@ -12237,7 +13053,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     try { L.push(linkedDiag()); } catch (e) { L.push('linked diag err ' + e.message); }
     for (const [blk, pn] of shifted) L.push('  shifted ' + nm(blk) + ' pane#' + panes.indexOf(pn) + ' shift=' + blk.dataset.prvShift + ' inlineTranslate=' + blk.style.translate + ' inlineTransform=' + blk.style.transform + ' rect=' + R(blk.getBoundingClientRect()));
     panes.slice(0, 2).forEach((pane, i) => {
-      const r = pane.getBoundingClientRect(); const own = ownPills.get(pane);
+      const r = outerRect(pane); const own = ownPills.get(pane);
       const pr = own ? own.getBoundingClientRect() : { left: r.right - 120, top: r.top + 6, right: r.right - 8, bottom: r.top + 27 };
       L.push('PANE ' + i + ' ' + nm(pane) + ' rect=' + R(r) + ' pill=' + (own ? R(pr) : 'none'));
       try { const d0 = paneStudyDate(pane); const k = d0 ? paneKind(pane, d0) : 'no date'; L.push('  pill kind: ' + k + ' (decided by ' + (paneKindWhy.get(pane) || '?') + '), pane study ' + (paneIds(pane, i).study ? 'found' : 'MISSING') + ', current study ' + (priorMemo.curUid ? 'found' : 'MISSING') + ', current year ' + (priorMemo.curDate ? new Date(Date.parse(priorMemo.curDate)).getFullYear() : '?')); } catch (e) { L.push('  pill kind err ' + e.message); }

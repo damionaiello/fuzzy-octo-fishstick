@@ -13,7 +13,7 @@ const { open, check, summary } = require('./harness');
   });
   await page.waitForTimeout(3500);
   const geo = (id) => page.evaluate((id) => {
-    const el = document.getElementById(id), a = el.getBoundingClientRect(), c = el.querySelector('canvas').getBoundingClientRect(), s = getComputedStyle(el);
+    const el = document.getElementById(id), a = Element.prototype.getBoundingClientRect.call(el), c = el.querySelector('canvas').getBoundingClientRect(), s = getComputedStyle(el);
     return { x: a.left, y: a.top, w: a.width, h: a.height, gaps: [c.left - a.left, c.top - a.top, a.right - c.right, a.bottom - c.bottom].map(Math.round), border: s.borderTopWidth };
   }, id);
   const row = async (id, side = 'left', len = 16) => {   // the colors from the outer edge inward, halfway along a side
