@@ -5200,7 +5200,7 @@
   function apShownOk(x) {
     if (!x || typeof x !== 'object') return null;
     const n = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
-    const o = { mo: n(x.mo), d: n(x.d), h: n(x.h), mi: n(x.mi), y: n(x.y) };
+    const o = { mo: n(x.mo), d: n(x.d), h: n(x.h), mi: n(x.mi), y: n(x.y), s: n(x.s), z: /^[A-Z]{2,5}$/.test(x.z || '') ? x.z : '' };
     return o.mo && o.d && o.h != null && o.mi != null ? o : null;
   }
   function apHistDate(r) {
@@ -12052,7 +12052,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     // v4.7.1: the date and time exactly as Study History SHOWS them (e.g. "12/19 18:36 CST").
     // OnePacs draws that column in its own time zone, which can differ from the raw studyDateTime
     // value read in this browser (a chest film showed 13:36 in the pop-out but 18:36 CST here).
-    // Uses the column's own renderer, else the drawn cell's text. Returns {mo, d, y?, h, mi} or null.
+    // Uses the column's own renderer, else the drawn cell's text. Returns {mo, d, y?, h, mi, s?, z?} or null.
     function histTimeCol(P) {
       try {
         const g = P && P.g; if (!g) return null;
@@ -12061,10 +12061,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       } catch (e) { return null; }
     }
     function histParseShown(txt) {
-      const m = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?/i.exec(String(txt || '').replace(/<[^>]*>/g, ' '));
+      const m = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M\b)?\s*([A-Z]{2,5}\b)?/i.exec(String(txt || '').replace(/<[^>]*>/g, ' '));
       if (!m) return null;
-      let h = +m[4]; if (m[6]) { if (/pm/i.test(m[6]) && h < 12) h += 12; if (/am/i.test(m[6]) && h === 12) h = 0; }
+      let h = +m[4]; if (m[7]) { if (/pm/i.test(m[7]) && h < 12) h += 12; if (/am/i.test(m[7]) && h === 12) h = 0; }
       const out = { mo: +m[1], d: +m[2], h, mi: +m[5] };
+      if (m[6]) out.s = +m[6];
+      if (m[8]) out.z = m[8].toUpperCase();   // v4.25.2: the time zone it is shown in ("CST")
       if (m[3]) out.y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
       return out.mo >= 1 && out.mo <= 12 && out.d >= 1 && out.d <= 31 && h < 24 && out.mi < 60 ? out : null;
     }
@@ -13153,29 +13155,40 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const d = row && apHistDate(row);
     if (!d || isNaN(d)) return null;
     const x = { y: d.getFullYear(), mo: d.getMonth() + 1, d: d.getDate(), h: d.getHours(), mi: d.getMinutes() };
-    return { date: dayText(x), time: hmText(x) };
+    // As OnePacs writes it: "19:49:03 CST". Study History shows no seconds, so they come from its raw
+    // value (a time zone never changes them); the zone is the one Study History shows.
+    const sh = row.shown, raw = row.t != null ? new Date(row.t) : null;
+    const sec = sh && sh.s != null ? sh.s : raw && !isNaN(raw) && raw.getMinutes() % 15 === x.mi % 15 ? raw.getSeconds() : null;
+    return { date: dayText(x), time: hmText(x), mi: x.mi, sec, zone: (sh && sh.z) || '' };
   }
+  const secOf = (time) => { const m = /^\d{4}([0-5]\d)/.exec(String(time || '')); return m ? +m[1] : null; };   // of a DICOM time
+  // Seconds nobody recorded read :00 (owner, Dec 23).
+  const timeLine = (hm, sec, zone) => hm && hm + ':' + String(sec || 0).padStart(2, '0') + (zone ? ' ' + zone : '');
   function paneStudyWhen(pane) {
     try {
       const ids = paneIds(pane);
       let uid = ids.study;
       if (!uid) for (const [k, list] of AP_SER) if (list.some((x) => x._ids.some((v) => ids.series.includes(v)))) { uid = k.replace(/^sh\|/, ''); break; }
       const row = histRowWhen(uid);
+      let img = null; try { img = cs().getEnabledElement(pane).image; } catch (e) {}
+      const h = img && img.data && typeof img.data.string === 'function' ? img.data : null;
+      const rowTime = (tm) => {   // tm = the study's DICOM time, if known: fills in seconds a minute-only row lacks
+        const s2 = secOf(tm), same = s2 != null && +String(tm).slice(2, 4) % 15 === row.mi % 15;
+        return timeLine(row.time, !row.sec && same ? s2 : row.sec, row.zone);
+      };
       // Study History's time wins over the header's, as in the pop-out (v4.7.1), when the day is the same.
-      const when = (x) => { const date = dayText(x); return { date, time: row && row.date === date ? row.time : hmText(x) }; };
+      const when = (x, tm) => { const date = dayText(x); return { date, time: row && row.date === date ? rowTime(tm) : timeLine(hmText(x), secOf(tm), '') }; };
       for (const st of ohifStudies()) {
         if (!uid || String(st.studyInstanceUid || '') !== uid) continue;   // only the pane's own study
         const x = stampOfDicom(st.studyDate, st.studyTime);
-        if (x) return when(x);
+        if (x) return when(x, st.studyTime);
       }
-      let img = null; try { img = cs().getEnabledElement(pane).image; } catch (e) {}
       const g = img && cs().metaData.get('generalStudyModule', img.imageId);
       const x2 = g && stampOfDicom(g.studyDate, g.studyTime);
-      if (x2) return when(x2);
-      if (row) return row;
-      const h = img && img.data && typeof img.data.string === 'function' ? img.data : null;
+      if (x2) return when(x2, g.studyTime);
+      if (row) return { date: row.date, time: rowTime(h && h.string('x00080030')) };
       const x3 = h && stampOfDicom(h.string('x00080020'), h.string('x00080030'));
-      if (x3) return when(x3);
+      if (x3) return when(x3, h.string('x00080030'));
     } catch (e) {}
     return { date: '', time: '' };
   }

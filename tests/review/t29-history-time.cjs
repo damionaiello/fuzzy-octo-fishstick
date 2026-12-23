@@ -66,6 +66,8 @@ const prelude = (opened) => `
     const t = await fresh([U(1), U(2)], [U(1), U(2), U(4), U(5)]);
     const L = await popList(t.pop);
     R.check('T29a chest portable (Study History only) shows 18:36, as Study History does', row(L, 'CHEST PORTABLE AP').virt && row(L, 'CHEST PORTABLE AP').time === '18:36', L);
+    const got = await t.vp.evaluate((u) => { const r = window.__T.AP.hist.find((x) => x.uid === u); return [r.shown.z, window.__T.histRowWhen(u)]; }, U(4));
+    R.check('T29a v4.25.2: the time zone Study History shows comes along for the pane', got[0] === 'CST' && got[1].time === '18:36' && got[1].zone === 'CST', got);
     R.check('T29a its date stays 12/19/2026', row(L, 'CHEST PORTABLE AP').date === '12/19/2026', row(L, 'CHEST PORTABLE AP'));
     R.check('T29a a study opened with the viewer shows Study History\'s time too (14:10, header said 09:10)', row(L, 'XR CHEST PA').time === '14:10', row(L, 'XR CHEST PA'));
     R.check('T29a current CT head keeps 18:27', row(L, 'CT HEAD WO').time === '18:27', L);
