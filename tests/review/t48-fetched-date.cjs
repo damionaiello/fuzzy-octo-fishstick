@@ -1,4 +1,4 @@
-// v4.25.2: a prior fetched from Study History comes from OnePacs without a study date, so the pane's
+// v4.25.4: a prior fetched from Study History comes from OnePacs without a study date, so the pane's
 // own date line stays empty. The script shows the date and time of its Study History row instead,
 // under the study description, where OnePacs writes it for the other studies. Fake data only.
 const fs = require('fs');
