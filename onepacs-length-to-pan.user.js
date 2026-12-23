@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.23.0
+// @version      4.24.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.23.0';
+  const SCRIPT_VERSION = '4.24.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -8092,7 +8092,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     selectTool(tool, side, true).then((ok) => fvFooter(ok ? '' : tool + ' could not be set from here. Pick it in the viewer\u2019s toolbar.'));
   }
-  // v4.23.0 (owner: match the main viewer's menu more closely): the viewer's ring, same tools in the
+  // v4.24.0 (owner: match the main viewer's menu more closely): the viewer's ring, same tools in the
   // same places. Measuring tools stay visible but gray: this window cannot measure.
   function fvMenu(x, y) {
     fvMenuClose();
@@ -8182,7 +8182,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // OnePacs's own numbered W/L presets (its shortcut keys). Their values live inside OnePacs, so its
   // own command is asked: it runs on the viewer's selected pane, the W/L it set is noted, and the pane
   // is put back in the same step, before the browser paints (or within 0.3 s if OnePacs is late).
-  // v4.22.2: nothing in cornerstone is replaced for this. The real library is read-only, so the old
+  // v4.24.0: nothing in cornerstone is replaced for this. The real library is read-only, so the old
   // way (holding back its setViewport) failed there without a word.
   let fvAsking = false;
   const fvAsked = new Map();             // command id -> the values it gave last time
@@ -8950,7 +8950,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (!k) { toast('Can’t tell which series this pane shows.', 2000); return; }
     toast(toggleFlipKey(k), 1800);
   }
-  function toggleFlipKey(k) {   // v4.23.0: also the floating viewer's ring. Returns what to tell the user.
+  function toggleFlipKey(k) {   // v4.24.0: also the floating viewer's ring. Returns what to tell the user.
     const m = Object.assign({}, cfg.flipSeries || {});
     if (m[k]) delete m[k]; else m[k] = Date.now();
     const keys = Object.keys(m);

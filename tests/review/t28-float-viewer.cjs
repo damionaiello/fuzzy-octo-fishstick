@@ -224,7 +224,7 @@ const prelude = (opt) => `
     R.check('T28.38 the Pan key picks Pan for the left button, here and in the viewer', /Left: Pan/.test(await foot()) && (await vp.evaluate(() => document.getElementById('toolbar').children[0].textContent)) === 'Pan', await foot());
     await fv.keyboard.press('m'); await sleep(300);
     R.check('T28.39 a measuring key does nothing here', (await vp.evaluate(() => document.getElementById('toolbar').children[0].textContent)) === 'Pan');
-    // v4.23.0: the viewer's own ring
+    // v4.24.0: the viewer's own ring
     const ring = async () => { await fv.mouse.click(300, 300, { button: 'right' }); await sleep(120); };
     const click = async (sel) => { await fv.click(sel); await sleep(350); };
     await ring();
