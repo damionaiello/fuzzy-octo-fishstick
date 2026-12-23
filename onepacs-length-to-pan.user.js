@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.26.1
+// @version      4.26.2
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.26.1';
+  const SCRIPT_VERSION = '4.26.2';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -4527,7 +4527,7 @@
   function monClear(why) {
     for (const a of ['data-prv-mon', 'data-prv-mbox', 'data-prv-mrel', 'data-prv-mmid']) document.querySelectorAll('[' + a + ']').forEach((x) => x.removeAttribute(a));
     const st = document.getElementById(MON_STYLE_ID); if (st) st.remove();
-    // v4.26.1: ask whether panes were pinned, not whether one is still enlarged. A double-click takes its
+    // v4.26.2: ask whether panes were pinned, not whether one is still enlarged. A double-click takes its
     // pane off MON.on first, so OnePacs was never told to size the image back down: it stayed as tall as
     // the enlarged pane, shifted down and running under the pane below.
     const had = !!MON.box;
@@ -5205,7 +5205,7 @@
   function apShownOk(x) {
     if (!x || typeof x !== 'object') return null;
     const n = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
-    const o = { mo: n(x.mo), d: n(x.d), h: n(x.h), mi: n(x.mi), y: n(x.y) };
+    const o = { mo: n(x.mo), d: n(x.d), h: n(x.h), mi: n(x.mi), y: n(x.y), s: n(x.s), z: /^[A-Z]{2,5}$/.test(x.z || '') ? x.z : '' };
     return o.mo && o.d && o.h != null && o.mi != null ? o : null;
   }
   function apHistDate(r) {
@@ -10597,7 +10597,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     let sub = '';
     if (isCur) sub = histSubText();
     else {
-      try { const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === uid); if (st) { const d = stampOfDicom(st.studyDate, st.studyTime); sub = 'PRIOR \u00b7 ' + (st.studyDescription || '') + (d ? ' \u00b7 ' + MONTHS3[d.mo - 1] + ' ' + d.d + (d.y ? ', ' + d.y : '') : ''); } } catch (e) {}
+      try { const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === uid); if (st) { const d = stampOfDicom(st.studyDate, st.studyTime); sub = 'PRIOR \u00b7 ' + (st.studyDescription || '') + (d ? ' \u00b7 ' + dayText(d) : (histRowWhen(uid) ? ' \u00b7 ' + histRowWhen(uid).date : '')); } } catch (e) {}
       if (!sub) sub = 'PRIOR';
     }
     return { uid, isCur, sub };
@@ -10608,7 +10608,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     let sub = '';
     if (isCur && uid === cur) sub = histSubText();
     else {
-      try { const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === uid); if (st) { const d = stampOfDicom(st.studyDate, st.studyTime); sub = (isCur ? '' : 'PRIOR \u00b7 ') + (st.studyDescription || '') + (d ? ' \u00b7 ' + MONTHS3[d.mo - 1] + ' ' + d.d + (d.y ? ', ' + d.y : '') : ''); } } catch (e) {}
+      try { const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === uid); if (st) { const d = stampOfDicom(st.studyDate, st.studyTime); sub = (isCur ? '' : 'PRIOR \u00b7 ') + (st.studyDescription || '') + (d ? ' \u00b7 ' + dayText(d) : (histRowWhen(uid) ? ' \u00b7 ' + histRowWhen(uid).date : '')); } } catch (e) {}
       if (!sub) sub = isCur ? 'Current study' : 'PRIOR';
     }
     return { uid, isCur, sub, pane };
@@ -12136,7 +12136,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     // v4.7.1: the date and time exactly as Study History SHOWS them (e.g. "12/19 18:36 CST").
     // OnePacs draws that column in its own time zone, which can differ from the raw studyDateTime
     // value read in this browser (a chest film showed 13:36 in the pop-out but 18:36 CST here).
-    // Uses the column's own renderer, else the drawn cell's text. Returns {mo, d, y?, h, mi} or null.
+    // Uses the column's own renderer, else the drawn cell's text. Returns {mo, d, y?, h, mi, s?, z?} or null.
     function histTimeCol(P) {
       try {
         const g = P && P.g; if (!g) return null;
@@ -12145,10 +12145,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       } catch (e) { return null; }
     }
     function histParseShown(txt) {
-      const m = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?/i.exec(String(txt || '').replace(/<[^>]*>/g, ' '));
+      const m = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M\b)?\s*([A-Z]{2,5}\b)?/i.exec(String(txt || '').replace(/<[^>]*>/g, ' '));
       if (!m) return null;
-      let h = +m[4]; if (m[6]) { if (/pm/i.test(m[6]) && h < 12) h += 12; if (/am/i.test(m[6]) && h === 12) h = 0; }
+      let h = +m[4]; if (m[7]) { if (/pm/i.test(m[7]) && h < 12) h += 12; if (/am/i.test(m[7]) && h === 12) h = 0; }
       const out = { mo: +m[1], d: +m[2], h, mi: +m[5] };
+      if (m[6]) out.s = +m[6];
+      if (m[8]) out.z = m[8].toUpperCase();   // v4.26.1: the time zone it is shown in ("CST")
       if (m[3]) out.y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
       return out.mo >= 1 && out.mo <= 12 && out.d >= 1 && out.d <= 31 && h < 24 && out.mi < 60 ? out : null;
     }
@@ -12857,6 +12859,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function settleLost() {
     for (const p of paneFrames.keys()) if (!p.isConnected || !p.style.borderTopWidth) return true;
     for (const m of dateMarks) if (!m.span.isConnected || !m.orig.isConnected || m.orig.nodeValue !== m.origVal) return true;
+    for (const el of dateLines.values()) if (!el.isConnected) return true;
     for (const m of ageMarks) if (m.el ? !m.el.isConnected : !m.span.isConnected || !m.orig.isConnected || m.orig.nodeValue !== m.origVal) return true;
     return false;
   }
@@ -12997,7 +13000,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   function dateDiag() {
     const shape = (t) => t.replace(/[A-Za-z]+/g, (w) => /^(Acq|Loc|AM|PM|[A-Z]{3})$/.test(w) ? w : 'a' + w.length).replace(/\d/g, '#');
-    const L = ['date line: ' + (cfg.paneDatePill === false ? 'OFF' : 'on') + ', marked ' + dateMarks.size + ', own dates ' + ownPills.size + ', fallback ' + (cfg.paneDateFallback === false ? 'OFF' : 'on')];
+    const L = ['date line: ' + (cfg.paneDatePill === false ? 'OFF' : 'on') + ', marked ' + dateMarks.size + ', own dates ' + ownPills.size + ', own date lines ' + dateLines.size + ', fallback ' + (cfg.paneDateFallback === false ? 'OFF' : 'on')];
     const pane = bigPanes()[0], ov = pane && paneOverlay(pane);
     L.push('  overlay for pane 1: ' + (ov ? 'found' : 'NOT found'));
     if (ov) for (const b of ov.querySelectorAll('.topright, [class*="topRight"]')) {
@@ -13006,9 +13009,52 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     return L.join('\n');
   }
+  // v4.26.1 (owner, Dec 23): a pane whose OnePacs text has no date gets the date and time in the same
+  // place and look as the others: under the study description, in OnePacs's own top-right text. The
+  // two lines are ours (one div, marked as the script's), and go away when OnePacs draws a date.
+  const dateLines = new Map();   // pane -> div
+  function dateLineDrop(pane) { const el = dateLines.get(pane); if (el) { el.remove(); dateLines.delete(pane); } }
+  // The top-right text's first line (the description): the outermost node holding just that line.
+  function descLineOf(block) {
+    const tw = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    let t = tw.nextNode();
+    while (t && (!t.nodeValue.trim() || (t.parentElement && t.parentElement.closest('[data-pan-revert-ui]')))) t = tw.nextNode();
+    if (!t) return null;
+    const txt = (n) => { let v = ''; const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT); for (let x = w.nextNode(); x; x = w.nextNode()) if (!x.parentElement.closest('[data-pan-revert-ui]')) v += x.nodeValue; return v.trim(); };
+    let line = t; const own = t.nodeValue.trim();
+    while (line.parentNode !== block && txt(line.parentNode) === own) line = line.parentNode;
+    return { line, text: own };
+  }
+  function dateLineShow(pane, d, tm) {
+    const ov = paneOverlay(pane), block = ov && ov.querySelector('.topright, [class*="topRight"]');
+    const at = block && descLineOf(block);
+    if (!at) { dateLineDrop(pane); return false; }
+    let el = dateLines.get(pane);
+    if (el && !block.contains(el)) { dateLineDrop(pane); el = null; }
+    if (!el) {
+      el = document.createElement('div'); el.className = 'prv-own-date'; el.setAttribute('data-pan-revert-ui', '1');
+      el.style.cssText = 'display:block;pointer-events:none';
+      dateLines.set(pane, el);
+    }
+    const kind = paneKind(pane, d), tc = cfg.swTimeColor || '#c47f36';
+    const key = [d, tm, kind, pillCss(), cfg.colorYear || '#8fd0ff', tc].join('|');
+    if (el.dataset.k !== key) {
+      el.dataset.k = key;
+      el.innerHTML = '<span class="prv-d" style="' + pillCss() + '">' + yearHtml(d, kind === 'prior') + '</span>' +
+        (tm ? '<span class="prv-t" style="display:block;color:' + tc + '!important;font-weight:600!important;font-variant-numeric:tabular-nums">' + tm + '</span>' : '');
+    }
+    // No description: the date goes above the first line (Acq, Loc).
+    if (/^(Acq|Loc|Img|Ser)\b/i.test(at.text)) { if (el.nextSibling !== at.line) at.line.parentNode.insertBefore(el, at.line); }
+    else if (el.previousSibling !== at.line) at.line.parentNode.insertBefore(el, at.line.nextSibling);
+    const b = el.getBoundingClientRect(), q = outerRect(pane);
+    const seen = b.width > 0 && b.height > 0 && b.right > q.left && b.left < q.right && b.bottom > q.top && b.top < q.bottom;
+    if (!seen) dateLineDrop(pane);   // OnePacs's text is hidden or elsewhere: the separate date is used
+    return seen;
+  }
   function paneDateTick() {
     if (cfg.paneDatePill === false || !cfg.enabled) {
       for (const [, t] of ownPills) t.remove(); ownPills.clear();
+      for (const p of [...dateLines.keys()]) dateLineDrop(p);
       unshiftOverlays();
       for (const m of [...dateMarks]) { dateUnmark(m); dateMarks.delete(m); }
       for (const el of document.querySelectorAll('[data-prv-pill]')) { el.style.cssText = el.dataset.prvOrig || ''; delete el.dataset.prvPill; delete el.dataset.prvOrig; }
@@ -13019,22 +13065,31 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     for (const pane of panes) {
       const styled = dateMarkPane(pane);
       let own = ownPills.get(pane);
+      if (styled) dateLineDrop(pane);
       if (styled) { if (own) { own.remove(); ownPills.delete(pane); unshiftOverlays(pane); } continue; }
       // No date text in this pane's overlay: show our own.
-      const d = cfg.paneDateFallback === false ? '' : paneStudyDate(pane);
-      if (!d) { if (own) { own.remove(); ownPills.delete(pane); unshiftOverlays(pane); } continue; }
+      const { date: d, time: tm } = cfg.paneDateFallback === false ? { date: '', time: '' } : paneStudyWhen(pane);
+      if (!d) dateLineDrop(pane);
+      if (!d || dateLineShow(pane, d, tm)) { if (own) { own.remove(); ownPills.delete(pane); unshiftOverlays(pane); } continue; }
+      // OnePacs's text can't take it: a separate date in the pane's corner.
       if (!own) {
         own = document.createElement('div');
-        own.title = 'Study date';
+        own.title = 'Study date and time';
         own.setAttribute('data-pan-revert-ui', '1');
-        own.style.cssText = UI_BASE + 'position:fixed;z-index:900;pointer-events:none;font:700 13.8px/20.7px system-ui,sans-serif;padding:0 8px;border-radius:6px;border:0;' +
-          '';
+        own.style.cssText = UI_BASE + 'position:fixed;z-index:900;pointer-events:none;font:700 13.8px/20.7px system-ui,sans-serif;padding:0 8px;border-radius:6px;border:0;text-align:right';
         ownPills.set(pane, own);
       }
       const kd = paneKind(pane, d), bg = (cfg.dateStyle || 'text') + '|' + cuePx() + '|' + (cfg.colorDateText || '') + '|' + pillBg() + '|' + (cfg.colorPillLine || '#ff9f0a') + '|' + (cfg.colorPillText || '#fff') + '|' + (cfg.colorYear || '#8fd0ff');
       // v3.21.0: white text; on earlier-year priors only the year is blue.
-      const key = d + '|' + kd + '|' + (cfg.colorYear || '#8fd0ff');
-      if (own.dataset.key !== key) { own.dataset.key = key; own.innerHTML = yearHtml(d, kd === 'prior'); }
+      // v4.26.1: the time on its own line under the date, styled as in OnePacs's own line (dateMarkDraw).
+      const block = overlayBlocks(pane, outerRect(pane))[0];
+      const tpx = (block && getComputedStyle(block).fontSize) || '14px';
+      const key = d + '|' + tm + '|' + tpx + '|' + kd + '|' + (cfg.colorYear || '#8fd0ff') + '|' + (cfg.swTimeColor || '#c47f36');
+      if (own.dataset.key !== key) {
+        own.dataset.key = key;
+        own.innerHTML = '<span class="prv-d">' + yearHtml(d, kd === 'prior') + '</span>' +
+          (tm ? '<span class="prv-t" style="display:block;color:' + (cfg.swTimeColor || '#c47f36') + ';font-weight:600;font-size:' + tpx + ';line-height:1.3;font-variant-numeric:tabular-nums">' + tm + '</span>' : '');
+      }
       if (own.dataset.bg !== bg) {
         own.dataset.bg = bg;
         if (dateIsText()) { own.style.background = 'none'; own.style.boxShadow = 'none'; own.style.color = cfg.colorDateText || '#ff9f0a'; own.style.fontWeight = '800'; own.style.fontSize = cuePx(); own.style.lineHeight = '1.3'; own.style.textShadow = '0 0 3px #000, 0 0 2px #000'; own.style.padding = '0 2px'; }
@@ -13045,11 +13100,14 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       // dialogs; v3.81.2's spot inside the pane overlay wasn't shown on the real viewer).
       // z-index 900: above the panes, below OnePacs's menus (1000) and dialogs (1050).
       if (own.parentElement !== document.body) { try { if (own.matches(':popover-open')) own.hidePopover(); } catch (e) {} own.removeAttribute('popover'); document.body.appendChild(own); }
-      own.style.right = Math.round(innerWidth - r.right + 8) + 'px';
+      const br = block ? block.getBoundingClientRect().right : 0;   // in line with OnePacs's text below it
+      const edge = br > r.right - 60 && br <= r.right ? r.right - br - 2 : 8;
+      own.style.right = Math.round(innerWidth - r.right + edge) + 'px';
       own.style.left = 'auto';
       own.style.top = Math.round(r.top + 6) + 'px';
       shiftOverlay(pane, r, r.top + 6 + (own.offsetHeight || 21) + 3);   // v3.21.0: push the top-right text below the pill
     }
+    for (const p of [...dateLines.keys()]) if (!panes.includes(p)) dateLineDrop(p);
     for (const [p, t] of ownPills) if (!panes.includes(p)) { t.remove(); ownPills.delete(p); unshiftOverlays(p); }
   }
   // v3.21.0: OnePacs's top-right overlay text (study name, date/time, Acq…) is moved
@@ -13253,21 +13311,55 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   try { PAGE.__panRevertOverlayDiag = () => { const t = overlayDiag(); console.log(t); return t; }; } catch (e) {}
 
-  function paneStudyDate(pane) {
+  // v4.26.1 (owner, Dec 23): a prior fetched from Study History showed no date or time in its pane.
+  // OnePacs hands such a study over without a study date, so its own overlay line stays empty. The
+  // date and time then come from the prior's Study History row (what the pop-out list shows), and
+  // if there is none, from the image's own header.
+  const dayText = (x) => MONTHS3[x.mo - 1] + ' ' + x.d + ', ' + x.y;
+  const hmText = (x) => (x.h == null ? '' : String(x.h).padStart(2, '0') + ':' + String(x.mi).padStart(2, '0'));
+  function histRowWhen(uid) {   // { date, time } of a study's Study History row, or null
+    const row = uid && apOn() && AP.hist ? AP.hist.find((x) => x.uid === uid) : null;
+    const d = row && apHistDate(row);
+    if (!d || isNaN(d)) return null;
+    const x = { y: d.getFullYear(), mo: d.getMonth() + 1, d: d.getDate(), h: d.getHours(), mi: d.getMinutes() };
+    // As OnePacs writes it: "19:49:03 CST". Study History shows no seconds, so they come from its raw
+    // value (a time zone never changes them); the zone is the one Study History shows.
+    const sh = row.shown, raw = row.t != null ? new Date(row.t) : null;
+    const sec = sh && sh.s != null ? sh.s : raw && !isNaN(raw) && raw.getMinutes() % 15 === x.mi % 15 ? raw.getSeconds() : null;
+    return { date: dayText(x), time: hmText(x), mi: x.mi, sec, zone: (sh && sh.z) || '' };
+  }
+  const secOf = (time) => { const m = /^\d{4}([0-5]\d)/.exec(String(time || '')); return m ? +m[1] : null; };   // of a DICOM time
+  // Seconds nobody recorded read :00 (owner, Dec 23).
+  const timeLine = (hm, sec, zone) => hm && hm + ':' + String(sec || 0).padStart(2, '0') + (zone ? ' ' + zone : '');
+  function paneStudyWhen(pane) {
     try {
       const ids = paneIds(pane);
+      let uid = ids.study;
+      if (!uid) for (const [k, list] of AP_SER) if (list.some((x) => x._ids.some((v) => ids.series.includes(v)))) { uid = k.replace(/^sh\|/, ''); break; }
+      const row = histRowWhen(uid);
+      let img = null; try { img = cs().getEnabledElement(pane).image; } catch (e) {}
+      const h = img && img.data && typeof img.data.string === 'function' ? img.data : null;
+      const rowTime = (tm) => {   // tm = the study's DICOM time, if known: fills in seconds a minute-only row lacks
+        const s2 = secOf(tm), same = s2 != null && +String(tm).slice(2, 4) % 15 === row.mi % 15;
+        return timeLine(row.time, !row.sec && same ? s2 : row.sec, row.zone);
+      };
+      // Study History's time wins over the header's, as in the pop-out (v4.7.1), when the day is the same.
+      const when = (x, tm) => { const date = dayText(x); return { date, time: row && row.date === date ? rowTime(tm) : timeLine(hmText(x), secOf(tm), '') }; };
       for (const st of ohifStudies()) {
-        if (!ids.study || String(st.studyInstanceUid || '') !== ids.study) continue;   // only the pane's own study
-        const s = stampOfDicom(st.studyDate, st.studyTime);
-        if (s) return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][s.mo - 1] + ' ' + s.d + ', ' + s.y;
+        if (!uid || String(st.studyInstanceUid || '') !== uid) continue;   // only the pane's own study
+        const x = stampOfDicom(st.studyDate, st.studyTime);
+        if (x) return when(x, st.studyTime);
       }
-      const img = cs().getEnabledElement(pane).image;
-      const g = cs().metaData.get('generalStudyModule', img.imageId);
-      const s2 = g && stampOfDicom(g.studyDate, g.studyTime);
-      if (s2) return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][s2.mo - 1] + ' ' + s2.d + ', ' + s2.y;
+      const g = img && cs().metaData.get('generalStudyModule', img.imageId);
+      const x2 = g && stampOfDicom(g.studyDate, g.studyTime);
+      if (x2) return when(x2, g.studyTime);
+      if (row) return { date: row.date, time: rowTime(h && h.string('x00080030')) };
+      const x3 = h && stampOfDicom(h.string('x00080020'), h.string('x00080030'));
+      if (x3) return when(x3, h.string('x00080030'));
     } catch (e) {}
-    return '';
+    return { date: '', time: '' };
   }
+  const paneStudyDate = (pane) => paneStudyWhen(pane).date;
   function activatePaneDates() { every(1000, 'pane date pills', paneDateTick); }
 
   // ---------------------------------------------------------------------------
