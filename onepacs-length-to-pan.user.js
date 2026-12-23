@@ -301,7 +301,7 @@
     loadGuardTrip: 40,          //   ...this many image downloads cut off in a minute pauses the script's extra loading for 3 minutes
     netWatch: true,             // v4.14.0: count this window's image downloads and the ones cut off, for the slowdown check (read only)
     paneBorders: true,          // colored frame around each pane's image area
-    smoothSwitch: true,         // v4.25.0: dress a pane (frame, age, date) in the same moment OnePacs redraws it, not on the next timed check
+    smoothSwitch: true,         // v4.25.1: dress a pane (frame, age, date) in the same moment OnePacs redraws it, not on the next timed check
     paneFramePx: 3,             // frame width (px); the image shrinks to fit, no pixels are covered
     paneFrameFade: 12,          // v4.15.0: the frame color fades to black over this many px, between the frame line and the image (0 = plain line)
     paneFrameRadius: 6,         // v3.26: rounded OUTER corners of the frame (px); the image's own corners stay square and uncut
@@ -571,6 +571,13 @@
     if (!el.hasAttribute('popover')) el.setAttribute('popover', 'manual');
     if (!el.isConnected) document.documentElement.appendChild(el);
     try { if (el.showPopover && !el.matches(':popover-open')) el.showPopover(); } catch (e) {}
+  }
+  // The buttons that stay on the panes go in the background instead: ordinary page elements above the
+  // images but below OnePacs's menus (1000) and dialogs (1050), as the pane date has been since v3.81.3.
+  const PANE_Z = 900;
+  function mountPane(el) {
+    el.setAttribute('data-pan-revert-ui', '1');
+    if (el.parentElement !== document.body) document.body.appendChild(el);
   }
   const UI_BASE = 'margin:0;inset:auto;overflow:visible;';
   let toastEl = null, toastTimer = null;
@@ -9033,14 +9040,15 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         tag = document.createElement('div');
         tag.textContent = '⇅ scroll reversed';
         tag.title = 'This series scrolls backwards (set from the right-click menu)';
-        tag.style.cssText = UI_BASE + 'position:fixed;z-index:2147483640;padding:1px 7px;border:0;border-radius:9px;background:rgba(155,77,202,.85);color:#fff;font:600 10.5px/16px system-ui,sans-serif;pointer-events:none;';
+        tag.style.cssText = UI_BASE + 'position:fixed;z-index:' + PANE_Z + ';padding:1px 7px;border:0;border-radius:9px;background:rgba(155,77,202,.85);color:#fff;font:600 10.5px/16px system-ui,sans-serif;pointer-events:none;';
         flipTags.set(p, tag);
       }
       const r = outerRect(p);
       tag.style.left = Math.round(r.left + r.width / 2 - 52) + 'px';
       tag.style.top = Math.round(r.top + 4) + 'px';
-      mountUi(tag);
+      mountPane(tag);
     }
+    if (flipTags.size) coverCheck();
   }
   function activateFlip() {
     window.addEventListener('wheel', flipWheel, { capture: true, passive: false });
@@ -10612,7 +10620,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           b.dataset.shape = shape; b.dataset.st = st; b.dataset.cur = String(tg.isCur);
           // aria-label, not title: the browser's white tooltip covered the History box.
           b.setAttribute('aria-label', (tg.isCur ? 'Current study' : 'Prior') + ': ' + (st === 'none' ? 'no history found' : 'clinical history'));
-          const base = UI_BASE + 'position:fixed;z-index:2147483645;cursor:pointer;white-space:nowrap;';
+          const base = UI_BASE + 'position:fixed;z-index:' + PANE_Z + ';cursor:pointer;white-space:nowrap;';
           if (tall) {
             b.textContent = 'History';
             b.style.cssText = base + 'display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:' + HIST_TALL.w + 'px;padding:0;border-radius:999px;background:transparent;writing-mode:vertical-rl;transform:rotate(180deg);font:700 15px/1 system-ui,sans-serif;letter-spacing:.04em;text-shadow:0 0 3px #000,0 0 3px #000;' +
@@ -10634,11 +10642,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           b.style.top = Math.round(Math.max(r.top + 2, Math.min(sp.top, r.bottom - 30))) + 'px';
         }
         b.style.right = 'auto'; b.style.bottom = 'auto';
-        mountUi(b);
+        mountPane(b);
         keep.add(pane);
       });
     }
     for (const [p, b] of HIST.btns) if (!keep.has(p)) { if (HIST.anchor === b) histClose(); b.remove(); HIST.btns.delete(p); }
+    coverCheck();
     // A box opened from a pane closes when that pane shows another study now.
     if (HIST.el && HIST.from === 'pane' && HIST.anchor && (!HIST.anchor.isConnected || HIST.anchor.dataset.uid !== HIST.elUid)) histClose();
   }
@@ -10662,7 +10671,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function navCss() {
     if (SNV.css) return; SNV.css = true;
     const st = document.createElement('style');
-    st.textContent = '[data-series-nav]{position:fixed;z-index:2147483644;width:' + SNAV.w + 'px;padding:0;border:0;background:transparent;pointer-events:none;color:var(--nav)}' +
+    st.textContent = '[data-series-nav]{position:fixed;z-index:' + PANE_Z + ';width:' + SNAV.w + 'px;padding:0;border:0;background:transparent;pointer-events:none;color:var(--nav)}' +
       '[data-series-nav] button{all:unset;position:absolute;left:0;width:36px;height:calc(50% - 4px);cursor:pointer;pointer-events:auto;opacity:.85;transition:opacity .12s}' +
       '[data-series-nav] button[data-dir="-1"]{top:0}[data-series-nav] button[data-dir="1"]{bottom:0}' +
       '[data-series-nav] button:hover{opacity:1}[data-series-nav] svg{display:block;width:100%;height:100%;pointer-events:none;overflow:visible}' +
@@ -10743,10 +10752,100 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           n.style.height = sp.h + 'px'; n.style.left = Math.round(x1 - SNAV.w) + 'px'; n.style.top = Math.round(sp.top) + 'px';
           n.style.right = 'auto'; n.style.bottom = 'auto';
         }
-        mountUi(n);
+        mountPane(n);
       });
     }
     for (const [i, n] of SNV.els) if (!keep.has(i)) { n.remove(); SNV.els.delete(i); }
+    coverCheck();
+  }
+  // ---------------------------------------------------------------------------
+  // Documents, dialogs and menus come in front of our buttons (the owner). The buttons on the panes
+  //   used to sit in the browser's top layer, on top of the text of whatever OnePacs opened over the
+  //   images. They are ordinary page elements now (mountPane, PANE_Z), so OnePacs's menus and dialogs
+  //   simply cover them. This check is for what the page order can't settle: a window of OnePacs's
+  //   that sits lower than PANE_Z, and our chips in the toolbar row (still in the top layer). Those
+  //   are hidden while it lies over their spot. It looks at what is painted there, not at names.
+  // ---------------------------------------------------------------------------
+  const COV = { css: false, timers: [], obs: null };
+  function coverPaints(x) {
+    if (/^(IFRAME|EMBED|OBJECT|IMG|VIDEO|CANVAS)$/.test(x.tagName)) return true;
+    const c = getComputedStyle(x);
+    if (parseFloat(c.opacity) === 0) return false;
+    if (c.backgroundImage !== 'none') return true;
+    const m = /^rgba?\(([^)]+)\)/.exec(c.backgroundColor), a = m ? m[1].split(/[,/]/).map(parseFloat) : [];
+    return a.length < 4 ? a.length === 3 : a[3] > 0.05;   // a dimmed backdrop counts, a clear layer doesn't
+  }
+  // Where a window stands in the page's order: the z-index of its outermost layer.
+  function coverZ(el) {
+    let z = 0;
+    for (let n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      try { if (n.matches(':modal, :popover-open')) return Infinity; } catch (e) {}
+      const c = getComputedStyle(n), v = parseInt(c.zIndex, 10);
+      if (!isNaN(v) && c.position !== 'static') z = v; else if (c.transform !== 'none' || parseFloat(c.opacity) < 1) z = 0;
+    }
+    return z;
+  }
+  // Does something lie over this pane at x, y? any = false: only what our buttons would be in front of.
+  function coverAt(pane, pr, x, y, any) {
+    const box = pane.closest('.viewportContainer') || pane.closest('.removable') || pane;
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (el.closest('[data-pan-revert-ui]')) continue;
+      if (el.contains(pane)) return false;            // down at the pane: nothing was over it
+      if (box.contains(el)) {                         // the pane's own parts (canvas, corner text, slider), unless one fills the pane
+        if (el.tagName === 'CANVAS') return false;
+        const q = el.getBoundingClientRect();
+        if (q.width * q.height < 0.6 * pr.width * pr.height || !coverPaints(el)) continue;
+        if (any || coverZ(el) <= PANE_Z) return true;
+        continue;
+      }
+      if (coverPaints(el) && (any || coverZ(el) <= PANE_Z)) return true;
+    }
+    return false;
+  }
+  function coverOver(pane, n, any) {   // n = one of our elements on that pane; none = the middle of the pane
+    if (!pane || !pane.isConnected) return false;
+    const pr = outerRect(pane); if (!pr.width || !pr.height) return true;
+    const q = n ? n.getBoundingClientRect() : pr, cx = q.left + q.width / 2, cy = q.top + q.height / 2;
+    if (!q.width || !q.height) return false;
+    const pts = n ? [[cx, cy], [q.left + 2, q.top + 2], [q.right - 2, q.top + 2], [q.left + 2, q.bottom - 2], [q.right - 2, q.bottom - 2]] : [[cx, cy]];
+    return pts.some(([x, y]) => coverAt(pane, pr, x, y, any));
+  }
+  function coverToolbar() {   // does something lie over OnePacs's toolbar (its Link button)? Our chips sit in that row.
+    const link = document.getElementById('linkStackScroll'), q = link && link.getBoundingClientRect();
+    if (!q || !q.width || !q.height) return false;
+    for (const el of document.elementsFromPoint(q.left + q.width / 2, q.top + q.height / 2)) {
+      if (el.closest('[data-pan-revert-ui]')) continue;
+      if (el.contains(link) || link.contains(el)) return false;
+      if (coverPaints(el)) return true;
+    }
+    return false;
+  }
+  function coverCheck() {
+    try {
+      const all = [...HIST.btns, ...IMP.btns, ...flipTags, ...ownPills];
+      if (SNV.els.size) { const panes = swPanes(); for (const [i, n] of SNV.els) all.push([panes[i], n]); }
+      if (all.length) coverWatch();
+      const now = all.map(([p, n]) => [n, n.isConnected && coverOver(p, n)]);   // read everything first, then write
+      const chips = [CAD.chip, HIST.chip, suvChip].filter(Boolean);
+      if (chips.length) { coverWatch(); const c = coverToolbar(); for (const n of chips) now.push([n, c]); }
+      for (const [n, c] of now) if (n.hasAttribute('data-prv-covered') !== c) { if (c) n.setAttribute('data-prv-covered', '1'); else n.removeAttribute('data-prv-covered'); }
+      // An open box closes (not just hides), so Esc goes to OnePacs's window and not to the box.
+      if (IMP.el && IMP.pane && coverOver(IMP.pane, null, true)) impClose();
+      if (HIST.el && HIST.from === 'pane' && HIST.anchor && coverOver(HIST.pane, HIST.anchor, true)) histClose();
+    } catch (e) {}
+  }
+  function coverSoon() {   // a click or key may open or close something: look now and as it fades in
+    COV.timers.forEach(clearTimeout);
+    COV.timers = [30, 200, 600].map((ms) => setTimeout(coverCheck, ms));
+  }
+  function coverWatch() {
+    if (COV.css) return; COV.css = true;
+    const st = document.createElement('style');
+    st.textContent = '[data-prv-covered]{visibility:hidden !important}';
+    document.head.appendChild(st);
+    for (const t of ['click', 'keyup']) window.addEventListener(t, coverSoon, { capture: true, passive: true });
+    COV.obs = new MutationObserver(coverSoon);   // windows added to or taken off the page itself (not its insides)
+    COV.obs.observe(document.body, { childList: true });
   }
   function histTick() {
     try { histHideBlue(); } catch (e) {}
@@ -11112,7 +11211,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     b.setAttribute('data-imp-btn', '1');
     b.innerHTML = '<span style="pointer-events:none">\u{1F4C4} Impression</span>';
     b.title = 'Hover: this prior\u2019s IMPRESSION and who signed it. Click: keep it open.';
-    b.style.cssText = UI_BASE + 'position:fixed;z-index:2147483645;cursor:pointer;' + impBtnSizeCss() +
+    b.style.cssText = UI_BASE + 'position:fixed;z-index:' + PANE_Z + ';cursor:pointer;' + impBtnSizeCss() +
       'color:#e8d6ff;background:rgba(20,16,26,.78);border:1px solid ' + hexRgba(cfg.paneColorPrior || '#bf5af2', 0.85) + ';white-space:nowrap;';
     for (const t of ['pointerdown', 'mousedown', 'mouseup', 'contextmenu', 'dblclick', 'wheel']) b.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'contextmenu') e.preventDefault(); });
     b.addEventListener('mouseenter', () => {
@@ -11187,11 +11286,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         b.style.bottom = bottom + 'px'; b.style.top = 'auto';
         if (onLeft) { b.style.left = Math.round(useBr ? bb.left : r.left + 20) + 'px'; b.style.right = 'auto'; }
         else { b.style.right = Math.round(innerWidth - (useBr ? bb.right : r.right - 20)) + 'px'; b.style.left = 'auto'; }
-        mountUi(b);
+        mountPane(b);
         keep.add(pane);
       }
     }
     for (const [p, b] of IMP.btns) if (!keep.has(p)) { b.remove(); IMP.btns.delete(p); }
+    coverCheck();
   }
   function activatePriorImpression() {
     window.addEventListener('keydown', impKeyDown, true);
@@ -12558,7 +12658,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     for (const [p] of [...paneFrames]) if (!panes.includes(p) || !p.isConnected) { if (p.isConnected) unframe(p); else paneFrames.delete(p); }
   }
   // ---------------------------------------------------------------------------
-  // v4.25.0 Smooth series changes (owner's screen capture, Dec 22). OnePacs builds a NEW pane element for
+  // v4.25.1 Smooth series changes (owner's screen capture, Dec 22). OnePacs builds a NEW pane element for
   // every series change. Its frame, age, date and hidden history line only came back on the next timed
   // check (0.7 to 1.5 s apart, each on its own clock), and the late frame made the image shrink in
   // front of the reader. Now one watcher on the pane grid does that work as OnePacs redraws the pane,
