@@ -12690,6 +12690,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function settleLost() {
     for (const p of paneFrames.keys()) if (!p.isConnected || !p.style.borderTopWidth) return true;
     for (const m of dateMarks) if (!m.span.isConnected || !m.orig.isConnected || m.orig.nodeValue !== m.origVal) return true;
+    for (const el of dateLines.values()) if (!el.isConnected) return true;
     for (const m of ageMarks) if (m.el ? !m.el.isConnected : !m.span.isConnected || !m.orig.isConnected || m.orig.nodeValue !== m.origVal) return true;
     return false;
   }
@@ -12830,7 +12831,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   function dateDiag() {
     const shape = (t) => t.replace(/[A-Za-z]+/g, (w) => /^(Acq|Loc|AM|PM|[A-Z]{3})$/.test(w) ? w : 'a' + w.length).replace(/\d/g, '#');
-    const L = ['date line: ' + (cfg.paneDatePill === false ? 'OFF' : 'on') + ', marked ' + dateMarks.size + ', own dates ' + ownPills.size + ', fallback ' + (cfg.paneDateFallback === false ? 'OFF' : 'on')];
+    const L = ['date line: ' + (cfg.paneDatePill === false ? 'OFF' : 'on') + ', marked ' + dateMarks.size + ', own dates ' + ownPills.size + ', own date lines ' + dateLines.size + ', fallback ' + (cfg.paneDateFallback === false ? 'OFF' : 'on')];
     const pane = bigPanes()[0], ov = pane && paneOverlay(pane);
     L.push('  overlay for pane 1: ' + (ov ? 'found' : 'NOT found'));
     if (ov) for (const b of ov.querySelectorAll('.topright, [class*="topRight"]')) {
@@ -12839,9 +12840,52 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     return L.join('\n');
   }
+  // v4.25.2 (owner, Dec 23): a pane whose OnePacs text has no date gets the date and time in the same
+  // place and look as the others: under the study description, in OnePacs's own top-right text. The
+  // two lines are ours (one div, marked as the script's), and go away when OnePacs draws a date.
+  const dateLines = new Map();   // pane -> div
+  function dateLineDrop(pane) { const el = dateLines.get(pane); if (el) { el.remove(); dateLines.delete(pane); } }
+  // The top-right text's first line (the description): the outermost node holding just that line.
+  function descLineOf(block) {
+    const tw = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    let t = tw.nextNode();
+    while (t && (!t.nodeValue.trim() || (t.parentElement && t.parentElement.closest('[data-pan-revert-ui]')))) t = tw.nextNode();
+    if (!t) return null;
+    const txt = (n) => { let v = ''; const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT); for (let x = w.nextNode(); x; x = w.nextNode()) if (!x.parentElement.closest('[data-pan-revert-ui]')) v += x.nodeValue; return v.trim(); };
+    let line = t; const own = t.nodeValue.trim();
+    while (line.parentNode !== block && txt(line.parentNode) === own) line = line.parentNode;
+    return { line, text: own };
+  }
+  function dateLineShow(pane, d, tm) {
+    const ov = paneOverlay(pane), block = ov && ov.querySelector('.topright, [class*="topRight"]');
+    const at = block && descLineOf(block);
+    if (!at) { dateLineDrop(pane); return false; }
+    let el = dateLines.get(pane);
+    if (el && !block.contains(el)) { dateLineDrop(pane); el = null; }
+    if (!el) {
+      el = document.createElement('div'); el.className = 'prv-own-date'; el.setAttribute('data-pan-revert-ui', '1');
+      el.style.cssText = 'display:block;pointer-events:none';
+      dateLines.set(pane, el);
+    }
+    const kind = paneKind(pane, d), tc = cfg.swTimeColor || '#c47f36';
+    const key = [d, tm, kind, pillCss(), cfg.colorYear || '#8fd0ff', tc].join('|');
+    if (el.dataset.k !== key) {
+      el.dataset.k = key;
+      el.innerHTML = '<span class="prv-d" style="' + pillCss() + '">' + yearHtml(d, kind === 'prior') + '</span>' +
+        (tm ? '<span class="prv-t" style="display:block;color:' + tc + '!important;font-weight:600!important;font-variant-numeric:tabular-nums">' + tm + '</span>' : '');
+    }
+    // No description: the date goes above the first line (Acq, Loc).
+    if (/^(Acq|Loc|Img|Ser)\b/i.test(at.text)) { if (el.nextSibling !== at.line) at.line.parentNode.insertBefore(el, at.line); }
+    else if (el.previousSibling !== at.line) at.line.parentNode.insertBefore(el, at.line.nextSibling);
+    const b = el.getBoundingClientRect(), q = outerRect(pane);
+    const seen = b.width > 0 && b.height > 0 && b.right > q.left && b.left < q.right && b.bottom > q.top && b.top < q.bottom;
+    if (!seen) dateLineDrop(pane);   // OnePacs's text is hidden or elsewhere: the separate date is used
+    return seen;
+  }
   function paneDateTick() {
     if (cfg.paneDatePill === false || !cfg.enabled) {
       for (const [, t] of ownPills) t.remove(); ownPills.clear();
+      for (const p of [...dateLines.keys()]) dateLineDrop(p);
       unshiftOverlays();
       for (const m of [...dateMarks]) { dateUnmark(m); dateMarks.delete(m); }
       for (const el of document.querySelectorAll('[data-prv-pill]')) { el.style.cssText = el.dataset.prvOrig || ''; delete el.dataset.prvPill; delete el.dataset.prvOrig; }
@@ -12852,10 +12896,13 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     for (const pane of panes) {
       const styled = dateMarkPane(pane);
       let own = ownPills.get(pane);
+      if (styled) dateLineDrop(pane);
       if (styled) { if (own) { own.remove(); ownPills.delete(pane); unshiftOverlays(pane); } continue; }
       // No date text in this pane's overlay: show our own.
       const { date: d, time: tm } = cfg.paneDateFallback === false ? { date: '', time: '' } : paneStudyWhen(pane);
-      if (!d) { if (own) { own.remove(); ownPills.delete(pane); unshiftOverlays(pane); } continue; }
+      if (!d) dateLineDrop(pane);
+      if (!d || dateLineShow(pane, d, tm)) { if (own) { own.remove(); ownPills.delete(pane); unshiftOverlays(pane); } continue; }
+      // OnePacs's text can't take it: a separate date in the pane's corner.
       if (!own) {
         own = document.createElement('div');
         own.title = 'Study date and time';
@@ -12891,6 +12938,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       own.style.top = Math.round(r.top + 6) + 'px';
       shiftOverlay(pane, r, r.top + 6 + (own.offsetHeight || 21) + 3);   // v3.21.0: push the top-right text below the pill
     }
+    for (const p of [...dateLines.keys()]) if (!panes.includes(p)) dateLineDrop(p);
     for (const [p, t] of ownPills) if (!panes.includes(p)) { t.remove(); ownPills.delete(p); unshiftOverlays(p); }
   }
   // v3.21.0: OnePacs's top-right overlay text (study name, date/time, Acq…) is moved

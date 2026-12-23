@@ -1,6 +1,6 @@
 // v4.25.2: a prior fetched from Study History comes from OnePacs without a study date, so the pane's
 // own date line stays empty. The script shows the date and time of its Study History row instead,
-// top right, with OnePacs's text moved down to clear it. Fake data only.
+// under the study description, where OnePacs writes it for the other studies. Fake data only.
 const fs = require('fs');
 const { launch, newContext, sleep, results, HOST } = require('./harness.cjs');
 const script = process.argv[2];
@@ -36,10 +36,10 @@ window.__MOCK_PANES = [[0, 0], [1, 0], [2, 0], [0, 1]];
   const read = () => vp.evaluate(() => {
     const T = window.__T, panes = T.bigPanes();
     return panes.map((p) => {
-      const own = T.ownPills.get(p), tr = p.querySelector('.topright'), r = p.parentElement.getBoundingClientRect();
+      const own = (T.dateLines && T.dateLines.get(p)) || T.ownPills.get(p), tr = p.querySelector('.topright'), r = p.parentElement.getBoundingClientRect();
       const d = own && own.querySelector('.prv-d'), t = own && own.querySelector('.prv-t');
       const q = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
-      return { own: !!own, date: d && d.textContent, time: t && t.textContent, dc: d && getComputedStyle(d).color, tc: t && getComputedStyle(t).color, box: own && q(own), first: q(tr.firstElementChild), pane: q(p.parentElement), when: T.paneStudyWhen ? T.paneStudyWhen(p) : {} };
+      return { own: !!own, date: d && d.textContent, time: t && t.textContent, dc: d && getComputedStyle(d).color, tc: t && getComputedStyle(t).color, box: own && q(own), lines: [...tr.children].map((c) => c.innerText.trim()).filter(Boolean), sep: T.ownPills.has(p), fs: t && [getComputedStyle(d).fontSize, getComputedStyle(t).fontSize, getComputedStyle(d).fontWeight, getComputedStyle(t).fontWeight].join(), like: (() => { const o = panes[0].querySelector('.prv-date'); const x = o && o.querySelector('.prv-d'), y = o && o.querySelector('.prv-t'); return x && y && [getComputedStyle(x).fontSize, getComputedStyle(y).fontSize, getComputedStyle(x).fontWeight, getComputedStyle(y).fontWeight].join(); })(), pane: q(p.parentElement), when: T.paneStudyWhen ? T.paneStudyWhen(p) : {} };
     });
   });
 
@@ -57,7 +57,13 @@ window.__MOCK_PANES = [[0, 0], [1, 0], [2, 0], [0, 1]];
   R.check('T48b and the time as Study History shows it', a[1].time === '19:49', a[1].time);
   R.check('T48b date orange, time muted orange', a[1].dc === 'rgb(255, 159, 10)' && a[1].tc === 'rgb(196, 127, 54)', [a[1].dc, a[1].tc]);
   R.check('T48b inside its own pane, at the top right', a[1].box && a[1].box.r <= a[1].pane.r && a[1].box.t >= a[1].pane.t && a[1].box.l > (a[1].pane.l + a[1].pane.r) / 2, a[1]);
-  R.check('T48b OnePacs\u2019s text sits below it, not under it', a[1].box && a[1].first.t >= a[1].box.b - 1, [a[1].box, a[1].first]);
+R.check('T48b in order: description, date, time, Acq, Loc', JSON.stringify(a[1].lines) === JSON.stringify(['CT ABD PELVIS W/CONT', 'Mar 25, 2026\n19:49', 'Acq: 19:48:56.57', 'Loc: H76.1']), a[1].lines);
+  R.check('T48b same sizes and weights as a pane with OnePacs\u2019s own date, no separate corner date', a[1].fs && a[1].fs === a[1].like && !a[1].sep, [a[1].fs, a[1].like]);
+  await sleep(2200);
+  R.check('T48b still one date after more checks', await vp.evaluate(() => document.querySelectorAll('.prv-own-date').length) === 1);
+  await vp.evaluate(() => { const tr = document.querySelectorAll('.imageViewerViewportOverlay')[1].querySelector('.topright'); tr.lastElementChild.textContent = 'Loc: H80.0'; tr.querySelector('.prv-own-date').remove(); });
+  await sleep(100);
+  R.check('T48b OnePacs redraws its text: the date is back at once', await vp.evaluate(() => document.querySelectorAll('.prv-own-date').length) === 1);
   R.check('T48b a study missing from Study History gets no date from another study', !a[2].own, a[2]);
   R.check('T48b panes with OnePacs\u2019s own date line keep it, no second date', !a[0].own && !a[3].own, a.map((x) => x.own));
   const kinds = await vp.evaluate(() => window.__T.histTargetOf('1.2.3.9', null).sub);
@@ -69,6 +75,12 @@ window.__MOCK_PANES = [[0, 0], [1, 0], [2, 0], [0, 1]];
   await sleep(1500);
   a = await read();
   R.check('T48c the header\u2019s date and time are shown', a[2].date === 'Feb 18, 2025' && a[2].time === '22:01', a[2]);
+
+  console.log('T48f OnePacs\u2019s text hidden: the separate corner date takes over');
+  await vp.evaluate(() => { document.querySelectorAll('.imageViewerViewportOverlay')[2].querySelector('.topright').style.display = 'none'; });
+  await sleep(1500);
+  a = await read();
+  R.check('T48f date and time shown in the corner', a[2].sep && a[2].date === 'Feb 18, 2025' && a[2].time === '22:01', a[2]);
 
   console.log('T48d another series in the pane');
   await vp.evaluate(() => window.__mock.load(1, 0, 1, 'test'));
