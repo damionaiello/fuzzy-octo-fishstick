@@ -167,6 +167,27 @@ const screensPre = (list) => `
     await ctx.close();
   }
 
+  console.log('T17g the image follows the pane back (canvas sized only on a window resize, as OnePacs does)');
+  for (const [name, seed] of [['equal 2x2', {}], ['split layout', { customLayout: true }]]) {
+    const { ctx, vp, errs } = await open(screensPre([[0, 735], [735, 545]]), seed);
+    await sleep(1500);
+    await vp.evaluate(() => {
+      const fit = () => document.querySelectorAll('.imageViewerViewport').forEach((el) => { const c = el.querySelector('canvas'); c.style.width = el.clientWidth + 'px'; c.style.height = el.clientHeight + 'px'; });
+      let t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(fit, 100); }); fit();
+    });
+    const off = () => vp.evaluate(() => [...document.querySelectorAll('.imageViewerViewport')].map((el) => { const c = el.querySelector('canvas').getBoundingClientRect(); return [Math.round(c.width - el.clientWidth), Math.round(c.height - el.clientHeight)]; }));
+    const fits = (o) => o.every(([w, h]) => Math.abs(w) <= 1 && Math.abs(h) <= 1);
+    const n0 = await rects(vp);
+    for (const i of [0, 3]) {
+      await dbl(vp, centre(n0[i])); await sleep(300);
+      R.check('T17g ' + name + ': pane ' + (i + 1) + ' enlarged, image fills it', fits(await off()) && !same((await rects(vp))[i], n0[i]), await off());
+      await dbl(vp, centre(n0[i])); await sleep(300);
+      R.check('T17g ' + name + ': pane ' + (i + 1) + ' put back, no image larger than its pane', fits(await off()) && (await rects(vp)).every((x, k) => same(x, n0[k])), await off());
+    }
+    R.check('T17g ' + name + ': no page errors', errs.length === 0, errs);
+    await ctx.close();
+  }
+
   await browser.close();
   process.exit(R.failed() ? 1 : 0);
 })().catch((e) => { console.log('FAIL suite crashed: ' + (e && e.stack || e)); process.exit(1); });

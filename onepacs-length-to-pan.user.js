@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.26.1
+// @version      4.26.2
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.26.1';
+  const SCRIPT_VERSION = '4.26.2';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -4527,7 +4527,10 @@
   function monClear(why) {
     for (const a of ['data-prv-mon', 'data-prv-mbox', 'data-prv-mrel', 'data-prv-mmid']) document.querySelectorAll('[' + a + ']').forEach((x) => x.removeAttribute(a));
     const st = document.getElementById(MON_STYLE_ID); if (st) st.remove();
-    const had = MON.on.length;
+    // v4.26.2: ask whether panes were pinned, not whether one is still enlarged. A double-click takes its
+    // pane off MON.on first, so OnePacs was never told to size the image back down: it stayed as tall as
+    // the enlarged pane, shifted down and running under the pane below.
+    const had = !!MON.box;
     MON.on = []; MON.box = null; MON.tiles = []; MON.nat = [];
     if (had) { nudgeResize(); if (why) log('monitor fill: put back (' + why + ')'); }
   }
