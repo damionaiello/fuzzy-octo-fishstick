@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.25.0
+// @version      4.25.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.25.0';
+  const SCRIPT_VERSION = '4.25.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -10297,7 +10297,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       row.style.cssText = 'flex:1 0 100%;display:flex;align-items:center;justify-content:center;position:relative;min-height:26px;margin-top:3px;';
       if (E._cmpBtn) row.appendChild(E._cmpBtn);
       if (url) {
-        const a = D.createElement('a'); a.textContent = 'Full report ↗'; a.href = '#'; a.title = 'Opens the report page (read only) in a new window';
+        const a = D.createElement('a'); a.textContent = 'Full report ↗'; a.href = '#'; a.setAttribute('data-imp-full', '1'); a.title = r.urlKind === 'sr' ? 'Opens the whole SR report (read only) in a new window' : 'Opens the report page (read only) in a new window';
         a.style.cssText = (E._cmpBtn ? 'position:absolute;right:0;' : 'margin-left:auto;') + 'color:#64d2ff;text-decoration:none;cursor:pointer;';
         a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); try { window.open(url, '_blank', 'popup,width=900,height=1000'); } catch (er) {} });
         row.appendChild(a);
@@ -11271,7 +11271,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function parseReport(html) {
     html = String(html || '').replace(/This page was generated from a DICOM Structured Report\.?/gi, '');   // v3.79.2: SR page footer, not report text
     const HEAD_RE = RPT_HEAD_RE_(), SIG_RE = RPT_SIG_RE_();
-    const lines = reportLines(html);
+    // v4.23.x (owner: a prior showed only "OnePacs version 17.7.44.779"): the page's software-version
+    // footer is not report text.
+    const lines = reportLines(html).map((l) => (/^(?:one\s*pacs|ophv|powered\s+by\b.*?)\s*(?:version|v)\s*:?\s*\d+(?:\.\d+){1,}\s*$|^(?:software\s+)?version\s*:?\s*\d+(?:\.\d+){2,}\s*$/i.test(l) ? '' : l));
     const out = { impression: '', section: '', signer: '', signedAt: '', status: '', addendum: false };
     // v3.58.0 (owner): no IMPRESSION -> FINDINGS -> the last section before the signature.
     const si = lines.findIndex((l) => /electronically\s+signed/i.test(l)) >= 0 ? lines.findIndex((l) => /electronically\s+signed/i.test(l)) : lines.findIndex((l) => SIG_RE.test(l));
@@ -11388,6 +11390,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   const srOnlyStudy = (st) => { const l = st.seriesList || []; return l.length > 0 && l.every((se) => srIsSeries(se) || /^(KO|PR|DOC)$/i.test(String(se.modality || ''))) && l.some(srIsSeries); };
   // v3.79.2 (the owner: wrong SR picked): text report SRs (Basic/Enhanced/Comprehensive) first;
   // dose, CAD and other machine SRs are never used as the report.
+  function srLooksLikeDose(t) {
+    const terms = [/\bkVp?\b/i, /\bCTDI\s*vol\b/i, /\bDLP\b|dose\s+length\s+product/i, /\bmAs\b|\bmA\b/i, /rotation\s+time/i, /x-?ray\s+source/i, /tube\s+type/i, /collimation/i, /tin\s+filter|filter\s+material/i, /exposure\s+time/i, /scan\s+number/i, /pitch\s+factor/i, /irradiation\s+event/i, /\bmGy\b/i];
+    return terms.filter((re) => re.test(String(t || ''))).length >= 3;
+  }
   const SR_NOT_REPORT = /^1\.2\.840\.10008\.5\.1\.4\.1\.1\.88\.(50|65|67|68|69|70|71|72|73|74|75|76)$/;
   const srSop = (se) => String(((se && se.instances) || [])[0] && (se.instances[0].sopClassUid || se.instances[0].sopClassUID) || '');
   const srIsReport = (se) => srIsSeries(se) && !SR_NOT_REPORT.test(srSop(se)) && !/\b(dose|radiation|cad|measurement|key\s*images?)\b/i.test(String(se.seriesDescription || ''));
@@ -11534,6 +11540,16 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     if (p && p.signer && !rptOkName(p.signer)) p = Object.assign({}, p, { signer: '' });
     p = p || { impression: '', lines: 0 };
+    // v4.23.x (owner: an unread CT showed "KVP (no impression) 120 kV, Rotation Time …"): an SR that
+    // holds CT dose / acquisition details is not a report, whatever its SOP class or series name says.
+    if (p.impression && !/^(IMPRESSION|CONCLUSION|FINDINGS)$/.test(p.section || '') && srLooksLikeDose(p.impression + '\n' + (p.section || ''))) {
+      const r0 = { ok: false, dose: true, why: 'its SR holds CT dose details, not a report (not reported yet?)' };
+      if (key) { SR_CACHE.set(key, r0); capMap(SR_CACHE, 150); }
+      return r0;
+    }
+    // v4.23.x (owner: "Why is there no view full report button?"): an SR's Full report opens the
+    // viewer's own HTML page of that SR (the WADO-URI address the text was read from), read only.
+    if (p.impression && !p.url) { try { const u = srUrlOf(inst); if (u && /^(https?:\/\/|\/)/.test(u)) p = Object.assign({}, p, { url: new URL(u, location.href).href, urlKind: 'sr' }); } catch (e) {} }
     const r = p.impression ? Object.assign({ ok: true, source: 'sr', how: m.how + (f.ds ? '' : ', HTML page') }, p) : { ok: false, why: 'the SR has no report text' + (f.html ? ' (HTML page, ' + f.html.length + ' chars)' : '') };
     if (key) { SR_CACHE.set(key, r); capMap(SR_CACHE, 150); }
     return r;
