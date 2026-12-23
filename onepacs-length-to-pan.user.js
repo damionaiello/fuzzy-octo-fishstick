@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.25.4
+// @version      4.26.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.25.4';
+  const SCRIPT_VERSION = '4.26.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -252,6 +252,7 @@
     impressionSr: true,         // v3.59.0: also read SR report objects in the viewer (separate SR studies matched by date + description)
     impressionList: true,       // v3.95.0 (the radiologist): hovering a prior's modality box in the series window's study list shows its impression; the box is outlined when a report exists
     reportLink: true,           // v4.19.0 (the radiologist): the 🔗 on a prior's row in the series window can press OnePacs's own Link Study icon in the open report. Off = 🔗 only colors the study blue here
+    callResults: true,          // v4.26.0 (the radiologist): Call Results button beside the series window's pane map. Sets or removes OnePacs's own "requires results reporting" flag on the open report's study and the studies linked to it
     impressionCompare: true,    // v4.8.0 (the radiologist): "Add as comparison" button in the impression box switches that prior's comparison toggle ON in the reporting window
     impressionRing: false,      // v3.95.0 (owner): the ring's Impression chip is off now that the list hover exists; this brings it back
     impressionBullets: true,    // v4.22.2 (owner): an impression written as separate lines without numbers shows each line as a bullet
@@ -532,13 +533,13 @@
   function reportCfgRefresh() {
     if (Date.now() - reportCfgAt < 1000) return;
     reportCfgAt = Date.now();
-    try { const s = safeParse(GM_getValue(KEY, '{}')); for (const k of ['reportCompare', 'reportLinked', 'reportLink', 'priorImpression', 'reportRemember', 'clinicalHistory']) cfg[k] = k in s ? s[k] : DEFAULTS[k]; } catch (e) {}
+    try { const s = safeParse(GM_getValue(KEY, '{}')); for (const k of ['reportCompare', 'reportLinked', 'reportLink', 'callResults', 'priorImpression', 'reportRemember', 'clinicalHistory']) cfg[k] = k in s ? s[k] : DEFAULTS[k]; } catch (e) {}
   }
   // Reporting window: only the comparison-toggle helper runs there, nothing else.
   if (/^\/web\//i.test(location.pathname) && !onViewerPage()) {
     try { reportWindowMemory(); } catch (e) {}
     let bridgeOn = false;
-    const bridgeStart = () => { if (!bridgeOn && (cfg.reportCompare !== false || cfg.reportLinked !== false || cfg.reportLink !== false || cfg.priorImpression !== false || cfg.clinicalHistory !== false)) { bridgeOn = true; reportBridge(); } };
+    const bridgeStart = () => { if (!bridgeOn && (cfg.reportCompare !== false || cfg.reportLinked !== false || cfg.reportLink !== false || cfg.callResults !== false || cfg.priorImpression !== false || cfg.clinicalHistory !== false)) { bridgeOn = true; reportBridge(); } };
     bridgeStart();
     setInterval(() => { if (document.hidden) return; reportCfgRefresh(); try { bridgeStart(); } catch (e) {} }, 4000);   // v3.86.0: a switch turned on later starts the helper without a reload
     slowMonitor('web');   // v3.81.0: slowdown recorder (read only)
@@ -2687,6 +2688,7 @@
       { k: 'reportCompareUsed', label: 'Only priors I load or work on', type: 'bool', help: 'A prior counts once you load it into a pane, scroll through it, drag on it (W/L, zoom, pan, measure) or double-click it. A prior OnePacs opened by itself, or one you only hover or select, does not. Off = every prior on screen counts.' },
       { k: 'reportLinked', label: 'Exams linked on the report show blue in the viewer', type: 'bool', apply: () => { swStudiesMemo.t = 0; swCurMemo.t = 0; swRefresh(); refreshPanes(); }, help: 'Read only: the reporting window is never clicked for this.' },
       { k: 'reportLink', label: '🔗 in the series window can link a study on the report', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Presses OnePacs’s own Link Study icon for that study in the open report’s Study History. OnePacs can’t link an exam that is already reported; the panel says so. OnePacs’s warning is shown to you with its own buttons and is never answered for you. It never unlinks: use the icon in Study History. Off: 🔗 only shows the study blue here.' },
+      { k: 'callResults', label: 'Call Results button beside the pane map', type: 'bool', apply: () => { crShow(); swRefresh(); }, when: 'within a few seconds, in an open reporting window too', help: 'One click chooses OnePacs’s own “Flag study as requiring results reporting” for the study being read and every study linked on its report, so support staff see it. The button is red while flagged; a click then removes the flag. It never opens or fills in the results form.' },
       { k: 'priorImpression', label: 'Prior’s impression box (key or ring chip on a prior’s pane)', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Shows the prior’s IMPRESSION and who signed it, read from the reporting window (needs this case’s report open there). Nothing is saved or edited. The box covers part of the image only while open; drag it anywhere, close with ✕ or Esc.' },
       { k: 'impressionW', label: 'Impression box width', type: 'num', min: 280, max: 800, step: 10, unit: 'px' },
       { k: 'impressionSr', label: 'Also read SR reports in the viewer (when OnePacs has none)', type: 'bool', help: 'SR studies are matched to the prior by date and description; an SR inside the prior\u2019s own study counts first.' },
@@ -2795,7 +2797,7 @@
       { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionBullets', 'impressionPrefetch', 'impressionSr', 'popFont', 'impressionW', 'impressionKey'] },
       { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'popFont', 'historyW', 'L:Copy the history check'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
-      { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportCompareUsed', 'reportLinked', 'reportLink'] },
+      { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportCompareUsed', 'reportLinked', 'reportLink', 'callResults'] },
     ] },
     { id: 'pet', icon: '☢', name: 'PET', desc: 'Volume SUVmax. Test studies only until it is validated.', sections: [
       { t: 'Volume SUVmax', ids: ['suvVolume', 'suvShowSphere', 'suvLabelLine', 'L:Copy the SUV check (send it if the number looks wrong)', 'L:Copy the last SUV details'] },
@@ -5635,6 +5637,63 @@
       wid = found.wid; bc.postMessage(Object.assign({ type: 'link-go', wid }, base)); quiet(9000);
     }, 700);
   }
+  // --- v4.26.0: Call Results button (series window, right of the pane map) --------------------
+  // Shows and switches OnePacs's own "requires results reporting" flag, which support staff act on.
+  // The reporting window tells which studies the open report covers (the study being read and those
+  // linked to it) and whether each is flagged; the button only ever asks for what it is showing:
+  // "flag these studies" or "remove the flag from these studies", never "switch over".
+  const CR = { bc: null, st: null, id: '', want: false, busy: false, t: 0, last: 0, job: 0 };
+  const CR_PHONE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>';
+  function crCurUid() { try { const c = (swStudies() || []).find((x) => x.current); return c ? String(cmpCurUid(c) || '') : ''; } catch (e) { return ''; } }
+  function crListen() {
+    if (CR.bc) return CR.bc;
+    try { CR.bc = new BroadcastChannel(CMP_CHANNEL_()); CR.bc.addEventListener('message', (e) => crTake(e.data)); } catch (e) {}
+    return CR.bc;
+  }
+  function crAsk() { if (cfg.callResults === false || !swDoc()) return; const bc = crListen(); if (bc) bc.postMessage({ type: 'call-ask', host: location.host }); crShow(); }
+  // What the open report says, if it is the report of the study being read and was heard lately.
+  function crState() { const s = CR.st, u = crCurUid(); return s && u && Date.now() - s.at < 9000 && s.items.some((x) => x.uid === u) ? s : null; }
+  function crTake(m) {
+    if (!m || m.host !== location.host) return;
+    if (m.type === 'call-state') {
+      const u = crCurUid(); if (!u || !(m.items || []).some((x) => x.uid === u)) return;   // the report of another case
+      if (CR.st && CR.st.wid !== m.wid && Date.now() - CR.st.at < 6000 && CR.st.items.some((x) => x.uid === u)) return;   // two windows on one report: keep to one
+      CR.st = { wid: m.wid, items: m.items, at: Date.now() }; crShow(); return;
+    }
+    if (m.type !== 'call-reply' || !CR.busy || m.id !== CR.id) return;
+    if (m.state === 'working') { clearTimeout(CR.t); CR.t = setTimeout(() => crEnd('OnePacs has not confirmed it. Check the phone icon in the reporting window.', true), 30000); return; }
+    const n = m.total || 1, all = n > 1 ? (n === 2 ? 'both studies' : 'all ' + n + ' studies') : 'this study';
+    if (m.state === 'done' && CR.st) CR.st = { wid: CR.st.wid, at: Date.now(), items: CR.st.items.map((x) => ({ uid: x.uid, on: CR.want })) };
+    if (m.state === 'done') crEnd(CR.want ? 'Flagged for results reporting: ' + all : 'Flag removed from ' + all);
+    else crEnd(m.why || 'OnePacs did not confirm it. Check the phone icon in the reporting window.', true);
+  }
+  function crEnd(msg, bad) {
+    clearTimeout(CR.t); CR.busy = false; CR.last = Date.now(); crShow();
+    const doc = swDoc(), t = doc && doc.getElementById('toast'); swToast(msg);
+    if (bad && t) { clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 7000); }
+  }
+  function crClick() {
+    if (cfg.callResults === false || CR.busy || Date.now() - CR.last < 1200) return;   // a hasty second click must not undo the first
+    const st = crState(), bc = crListen();
+    if (!st || !bc) { crAsk(); crEnd('No open report found for this study. Open its report in OnePacs, then click again.', true); return; }
+    CR.want = !st.items.every((x) => x.on); CR.busy = true; CR.id = Math.random().toString(36).slice(2);
+    bc.postMessage({ type: 'call-set', id: CR.id, wid: st.wid, host: location.host, cur: crCurUid(), uids: st.items.map((x) => x.uid), want: CR.want });
+    CR.t = setTimeout(() => { CR.st = null; crEnd('The reporting window did not answer, so nothing was changed. Try again.', true); }, 2500);
+    crShow();
+  }
+  function crShow() {
+    const doc = swDoc(), b = doc && doc.getElementById('crb'); if (!b) return;
+    const hide = cfg.callResults === false; if (b.hidden !== hide) { b.hidden = hide; try { swMapRender(true); } catch (e) {} }
+    if (hide) return;
+    const st = crState(), n = st ? st.items.length : 0, on = st ? st.items.filter((x) => x.on).length : 0;
+    const cls = CR.busy ? 'busy' : !st ? 'none' : on === n ? 'on' : on ? 'part' : 'off';
+    const sub = CR.busy ? (CR.want ? 'Flagging\u2026' : 'Removing\u2026') : !st ? 'Report not open' : on === n ? (n > 1 ? n + ' studies flagged' : 'Flagged') : on ? on + ' of ' + n + ' flagged' : n > 1 ? n + ' linked studies' : '';
+    const tip = !st ? 'Open this study\u2019s report in OnePacs to use this' : on === n ? 'Flagged as requiring results reporting. Click to remove the flag' + (n > 1 ? ' from ' + (n === 2 ? 'both' : 'all ' + n) + ' linked studies' : '') : on ? 'Flag the ' + (n - on === 1 ? 'other linked study' : 'other ' + (n - on) + ' linked studies') + ' too' : 'Flag ' + (n > 1 ? (n === 2 ? 'both' : 'all ' + n) + ' linked studies' : 'this study') + ' as requiring results reporting';
+    const key = cls + '|' + sub + '|' + tip + (CR.busy && on === n && n ? '|r' : ''); if (b.dataset.k === key) return; b.dataset.k = key;
+    for (const c of ['busy', 'none', 'on', 'part', 'off']) b.classList.toggle(c, c === cls || (c === 'on' && cls === 'busy' && n > 0 && on === n));
+    b.title = tip; b.setAttribute('aria-pressed', String(!!st && on === n));
+    b.innerHTML = CR_PHONE + '<b>Call Results</b>' + (sub ? '<small>' + sub + '</small>' : '');
+  }
   function swStudies() {
     if (swStudiesMemo.v !== undefined && Date.now() - swStudiesMemo.t < 1000 && (!swStudiesMemo.v || swStudiesMemo.root === swRoot)) return swStudiesMemo.v;
     const t0 = performance.now();
@@ -6037,6 +6096,20 @@ body.mapnarrow #qlay .qblank{min-width:46px}
 #qlay .gc i:nth-child(3){grid-column:2}
 #qlay .gc i:nth-child(4){grid-column:3}
 #qlay kbd{margin-left:auto;font:600 11px/1 inherit;font-family:inherit;color:var(--sub);border:1px solid rgba(255,255,255,.18);border-radius:4px;padding:3px 5px}
+#crb{justify-self:end;grid-column:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;width:124px;height:124px;padding:6px;border:2px solid rgba(255,255,255,.22);border-radius:20px;background:rgba(118,118,128,.24);color:var(--txt);font:600 15px/1.15 inherit;font-family:inherit;cursor:pointer;z-index:2;transition:background .15s,transform .12s var(--ease)}
+#crb[hidden]{display:none}
+#crb svg{width:46px;height:46px;flex:none;fill:currentColor}
+#crb small{font-size:11px;font-weight:500;opacity:.85;text-align:center}
+#crb:hover{background:rgba(118,118,128,.38)}
+#crb:active{transform:scale(.96)}
+#crb.part{border-color:#ff453a;color:#ff8a82}
+#crb.on{background:#d92d23;border-color:#ff6961;color:#fff}
+#crb.on:hover{background:#c2271e}
+#crb.none{opacity:.5}
+#crb.busy{cursor:progress;animation:crb 1s ease-in-out infinite alternate}
+@keyframes crb{from{opacity:1}to{opacity:.55}}
+#crb.mid{width:84px;height:92px;border-radius:16px;font-size:12px;gap:5px}#crb.mid svg{width:32px;height:32px}#crb.mid small{font-size:10px}
+#crb.ico{width:46px;height:46px;border-radius:12px;padding:0}#crb.ico svg{width:26px;height:26px}#crb.ico b,#crb.ico small{display:none}
 #grip{position:absolute;left:0;right:0;bottom:-5px;height:12px;cursor:ns-resize;z-index:6;display:flex;align-items:center;justify-content:center}
 #grip::after{content:"";width:44px;height:5px;border-radius:3px;background:rgba(255,255,255,.22);transition:background .15s,width .15s}
 #grip:hover::after,#grip.on::after{background:var(--blue);width:64px}
@@ -6225,7 +6298,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       doc.head.appendChild(s);
     } catch (e) {}
     doc.body.innerHTML =
-      '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay">' + swQlayHtml() + '</div><div id="map"></div></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
+      '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay">' + swQlayHtml() + '</div><div id="map"></div><button id="crb" type="button" hidden></button></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
       '<main><aside><div class="ah"><span>Studies</span><button id="rbtn" title="Show only priors of the same body region as the current study. Turns itself off for the next study."><span class="sw"></span>Relevant only</button></div><div id="list"></div></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
       '<section id="strips"></section></main></div><div id="toast"></div>';
     swSel = null; swExpandedByUs = new Set(); swRelSet(false);
@@ -6297,6 +6370,10 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       swSetLayout(2, 2, !cfg.customLayout).then(() => { swQlayMark(); setTimeout(() => swMapRender(true), 350); setTimeout(() => swMapRender(true), 900); });
     });
     swQlayMark();
+    const crb = doc.getElementById('crb');
+    crb.addEventListener('click', (e) => { crb.blur(); if (!(e.detail > 1)) crClick(); });   // the second click of a double-click must not undo the first
+    crShow(); crAsk();
+    if (!CR.job) CR.job = every(2500, 'ask report for the results flag', crAsk, true);   // from the first opening on: a job added at start-up shifts the timing of the others
     doc.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
@@ -6804,9 +6881,13 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     // (body.mapnarrow) the buttons keep their place but show only the icon and key, and the map shrinks.
     // The map stays centered in the window while there is room on both sides; otherwise it sits right of the buttons.
     const mh = cfg.swMapH || DEFAULTS.swMapH, room = Math.max(120, swWin.innerWidth - 36), want = Math.max(120, mh * W / H);
-    const narrow = room - 148 < Math.min(want, 200);
+    // v4.26.0: the Call Results button takes the room right of the map: large, medium or icon only, the largest that leaves the map its size.
+    const crb = doc.getElementById('crb'), crOn = !!crb && !crb.hidden, tiny = room < 200;
+    const spare = room - 148 - want, crRoom = !crOn || tiny ? 0 : spare >= 140 ? 140 : spare >= 100 ? 100 : 62;
+    if (crb) { crb.classList.toggle('mid', crRoom === 100); crb.classList.toggle('ico', crRoom === 62); crb.style.display = tiny ? 'none' : ''; }
+    const narrow = room - 148 - crRoom < Math.min(want, 200);
     try { doc.body.classList.toggle('mapnarrow', narrow); } catch (e) {}
-    const mw = Math.round(Math.max(60, Math.min(room - (narrow ? 90 : 148), want)));
+    const mw = Math.round(Math.max(60, Math.min(room - crRoom - (narrow ? 90 : 148), want)));
     map.style.width = mw + 'px'; map.style.height = mh + 'px';
     const key = rs.map((r) => [r.left, r.top, r.width, r.height].map(Math.round).join(',')).join(';') + '|' + mw + 'x' + mh;
     if (force || map.dataset.key !== key || map.children.length !== rs.length) {
@@ -12066,7 +12147,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       let h = +m[4]; if (m[7]) { if (/pm/i.test(m[7]) && h < 12) h += 12; if (/am/i.test(m[7]) && h === 12) h = 0; }
       const out = { mo: +m[1], d: +m[2], h, mi: +m[5] };
       if (m[6]) out.s = +m[6];
-      if (m[8]) out.z = m[8].toUpperCase();   // v4.25.4: the time zone it is shown in ("CST")
+      if (m[8]) out.z = m[8].toUpperCase();   // v4.26.1: the time zone it is shown in ("CST")
       if (m[3]) out.y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
       return out.mo >= 1 && out.mo <= 12 && out.d >= 1 && out.d <= 31 && h < 24 && out.mi < 60 ? out : null;
     }
@@ -12217,6 +12298,83 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         if (Date.now() - j.since > 6000) finish({ state: 'no', why: j.step ? 'the warning was closed' + (j.picked ? ' (you picked \u201c' + j.picked + '\u201d)' : '') + ' and OnePacs still shows the study as not linked.' : 'OnePacs did not react to the link icon. Use the icon in Study History.' });
       }, 200);
       pressEl(c.icon);
+    }
+    // v4.26.0: OnePacs's "requires results reporting" flag, for the series window's Call Results button.
+    // The menu beside the phone icon has two items, "Flag…" (value true) and "Remove…" (value false),
+    // that run one OnePacs function (seen in the live page, Dec 23); it saves the value for the study its getStudyPk() names, tells the
+    // worklists, and re-reads the report's details once the server said yes. For the report's own study
+    // that function is run as it is. For a linked study it is run with that study's key instead.
+    const CR_FN = 'onResultsReportingToggle';
+    const callHeld = new Map();   // pk -> { on, raw, t }: what OnePacs confirmed, until Study History shows a new value
+    let callBusy = false, callSig = '', callPk = '';
+    function callRead() {
+      const P = priorsRecords(); if (!P || !P.recs || !P.recs.length) return null;
+      const X = RPAGE.Ext, get = (x, k) => { try { return x.get(k); } catch (e) { return undefined; } };
+      for (const it of X.ComponentQuery.query('menuitem')) {
+        if (it.handler !== CR_FN || String(it.value) !== 'true') continue;
+        let ctl = null;
+        for (const f of [() => it.scope, () => it.lookupController(), () => it.resolveListenerScope()]) { try { const c = f(); if (c && typeof c[CR_FN] === 'function' && typeof c.getStudyPk === 'function') { ctl = c; break; } } catch (e) {} }
+        if (!ctl) continue;
+        let pk = ''; try { pk = String(ctl.getStudyPk() || ''); } catch (e) {}
+        const cur = pk && P.recs.find((x) => String(get(x, 'pk')) === pk); if (!cur) continue;   // still loading, or another report
+        const drawn = rows().find((x) => rowIsCur(x.row)), dr = drawn && recOfRow(P, drawn.row);
+        if (dr && String(get(dr, 'pk')) !== pk && get(dr, 'studyLinkStatus') !== true) continue;
+        let off = null; try { off = it.up('menu').items.items.find((x) => x.handler === CR_FN && String(x.value) === 'false') || null; } catch (e) {}
+        if (!off) continue;
+        if (callPk !== pk) { callPk = pk; callHeld.clear(); }
+        const one = (rec, own) => {
+          const k = String(get(rec, 'pk')), v = get(rec, 'requiresResultsReporting');
+          // The report's own study: the menu shows "Flag" or "Remove", never both, and follows every change.
+          const raw = own && !!it.hidden !== !!off.hidden ? !!it.hidden : v === true;
+          const h = callHeld.get(k); if (h && (h.raw !== raw || (own && Date.now() - h.t > 8000))) callHeld.delete(k);
+          return { uid: String(get(rec, 'studyInstanceUID') || ''), pk: k, own, raw, on: callHeld.has(k) ? callHeld.get(k).on : raw, known: typeof v === 'boolean' || own };
+        };
+        const items = [one(cur, true), ...P.recs.filter((x) => x !== cur && get(x, 'studyLinkStatus') === true).map((x) => one(x, false))];
+        if (items.some((x) => !x.uid || !x.pk || x.pk === 'undefined' || !x.known)) return null;
+        return { ctl, pk, flag: it, off, items };
+      }
+      return null;
+    }
+    function callState() { const c = callRead(); return c ? { type: 'call-state', host: location.host, wid: LINK_WID, items: c.items.map((x) => ({ uid: x.uid, on: x.on })) } : null; }
+    // One study. Resolves true only when OnePacs's own function reports that the server took it.
+    function callSetOne(c, x, want) {
+      return new Promise((res) => {
+        const t = setTimeout(() => res(false), 10000);
+        const own = (v) => ({ value: v, writable: true, configurable: true });
+        const scope = Object.create(c.ctl, {
+          getStudyPk: own(() => (x.own ? c.ctl.getStudyPk() : x.rawPk)),
+          reloadReportEntryDetails: own(function () { callHeld.set(x.pk, { on: want, raw: x.raw, t: Date.now() }); clearTimeout(t); res(true); if (x.own) return c.ctl.reloadReportEntryDetails.apply(c.ctl, arguments); }),
+        });
+        try { c.ctl[CR_FN].call(scope, want ? c.flag : c.off); } catch (e) { clearTimeout(t); say('results flag: ' + e.message); res(false); }
+      });
+    }
+    async function callMsg(q, post) {
+      if (cfg.callResults === false || q.host !== location.host) return;
+      if (q.type === 'call-ask') { const s = callState(); if (s) post(s); return; }
+      if (q.type !== 'call-set' || q.wid !== LINK_WID || typeof q.want !== 'boolean') return;
+      const rep = (state, why, total) => post({ type: 'call-reply', host: location.host, id: q.id, state, why: why || '', total });
+      if (callBusy) return rep('no', 'The last change is still being saved.');
+      const c = callRead();
+      if (!c || !c.items.some((x) => x.uid === q.cur)) return rep('no', 'The open report is for another study, so nothing was changed.');
+      if (c.items.map((x) => x.uid).sort().join() !== [...(q.uids || [])].sort().join()) { const s = callState(); if (s) post(s); return rep('no', 'The linked studies just changed, so nothing was done. Check the button and click again.'); }
+      const todo = c.items.filter((x) => x.on !== q.want).sort((a, b) => a.own - b.own);   // the report's own study last: OnePacs re-reads the report after it
+      callBusy = true; rep('working');
+      let ok = 0, moved = false;
+      try {
+        for (const x of todo) {
+          const now = callRead();
+          if (!now || now.pk !== c.pk) { moved = true; break; }   // the next case was opened meanwhile
+          const rec = priorsRecords().recs.find((y) => String(y.get('pk')) === x.pk); x.rawPk = rec ? rec.get('pk') : x.pk;
+          if (await callSetOne(now, x, q.want)) ok++;
+        }
+      } finally { callBusy = false; }
+      const s = callState(); if (s) post(s);
+      if (ok === todo.length) rep('done', '', c.items.length);
+      else rep('no', (moved ? 'The report changed before OnePacs finished: ' : 'OnePacs did not confirm it: ') + ok + ' of ' + todo.length + (q.want ? ' flagged' : ' removed') + '. Check the phone icon in the reporting window.');
+    }
+    function callTick(post) {   // tell the series window about a change made in this window
+      if (cfg.callResults === false || callBusy) return;
+      const s = callState(), sig = s ? JSON.stringify(s.items) : ''; if (sig === callSig) return; callSig = sig; if (s) post(s);
     }
     let lnkLast = '', lnkInfo = 'not checked yet';
     function linkedRows() {
@@ -12464,6 +12622,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           return;
         }
         if (e.data && /^link-(find|go|answer)$/.test(e.data.type)) { linkMsg(e.data, (m) => bc.postMessage(m)); return; }   // v4.19.0: link a study from the series window
+        if (e.data && /^call-(ask|set)$/.test(e.data.type)) { callMsg(e.data, (m) => bc.postMessage(m)); return; }   // v4.26.0: Call Results button
         if (e.data && e.data.type === 'clinhist-request') {   // v4.9.0: the viewer's History box asks for the order's history
           const q = e.data; if (cfg.clinicalHistory === false || q.host !== location.host || !q.uid) return;
           let r = null; try { r = clinHistFor(String(q.uid)); } catch (er) { return; }
@@ -12479,7 +12638,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const loadRecent = () => { try { JSON.parse(localStorage.getItem(CMP_STORE_()) || '[]').filter((m) => Date.now() - m.t < 2 * 3600e3).forEach((m) => queue(m)); } catch (e) {} };
     loadRecent();
     window.addEventListener('hashchange', () => { rowsMemo.t = 0; loadRecent(); });   // v3.82.1: re-read the rows after a page change
-    setInterval(() => { if (!document.hidden) { const t0 = performance.now(); run(); try { linkedTick(); } catch (e) {} if (slowMonitor.api) slowMonitor.api.add(performance.now() - t0); } }, 1500);
+    setInterval(() => { if (!document.hidden) { const t0 = performance.now(); run(); try { linkedTick(); } catch (e) {} try { callTick((m) => { if (lnkBc || (lnkBc = new BroadcastChannel(CMP_CHANNEL_()))) lnkBc.postMessage(m); }); } catch (e) {} if (slowMonitor.api) slowMonitor.api.add(performance.now() - t0); } }, 1500);
     try { RPAGE.__panRevertCompareDiag = diag; } catch (e) {}
     badge();
     console.log('[Pan-revert] reporting window: comparison toggle helper ' + (cfg.reportCompare === false ? 'OFF' : 'ON') + ' (nothing else runs here)');
@@ -12847,7 +13006,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     return L.join('\n');
   }
-  // v4.25.4 (owner, Dec 23): a pane whose OnePacs text has no date gets the date and time in the same
+  // v4.26.1 (owner, Dec 23): a pane whose OnePacs text has no date gets the date and time in the same
   // place and look as the others: under the study description, in OnePacs's own top-right text. The
   // two lines are ours (one div, marked as the script's), and go away when OnePacs draws a date.
   const dateLines = new Map();   // pane -> div
@@ -12919,7 +13078,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       }
       const kd = paneKind(pane, d), bg = (cfg.dateStyle || 'text') + '|' + cuePx() + '|' + (cfg.colorDateText || '') + '|' + pillBg() + '|' + (cfg.colorPillLine || '#ff9f0a') + '|' + (cfg.colorPillText || '#fff') + '|' + (cfg.colorYear || '#8fd0ff');
       // v3.21.0: white text; on earlier-year priors only the year is blue.
-      // v4.25.4: the time on its own line under the date, styled as in OnePacs's own line (dateMarkDraw).
+      // v4.26.1: the time on its own line under the date, styled as in OnePacs's own line (dateMarkDraw).
       const block = overlayBlocks(pane, outerRect(pane))[0];
       const tpx = (block && getComputedStyle(block).fontSize) || '14px';
       const key = d + '|' + tm + '|' + tpx + '|' + kd + '|' + (cfg.colorYear || '#8fd0ff') + '|' + (cfg.swTimeColor || '#c47f36');
@@ -13149,7 +13308,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   try { PAGE.__panRevertOverlayDiag = () => { const t = overlayDiag(); console.log(t); return t; }; } catch (e) {}
 
-  // v4.25.4 (owner, Dec 23): a prior fetched from Study History showed no date or time in its pane.
+  // v4.26.1 (owner, Dec 23): a prior fetched from Study History showed no date or time in its pane.
   // OnePacs hands such a study over without a study date, so its own overlay line stays empty. The
   // date and time then come from the prior's Study History row (what the pop-out list shows), and
   // if there is none, from the image's own header.
