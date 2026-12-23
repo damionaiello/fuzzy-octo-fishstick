@@ -62,7 +62,7 @@ are run from; it is ignored by git.
 | `t40-auto-hung-prior.cjs` | 14 | A prior OnePacs hung by itself, or one only hovered or selected, is not ticked as a comparison; loading, scrolling (Link included), dragging on or double-clicking a prior ticks that one, never its same-time twin; the setting brings back "every prior on screen" |
 | `t43-window-order.cjs` | 6 | Page Up/Down always goes to the neighboring card of the series window, also when the images' tags arrive after the window was drawn (the window then sorts itself again); a CT reformat whose first image is a reference picture in another plane keeps its own plane |
 | `t45-series-arrows.cjs` | 23 | Series arrows inside the right edge of every pane (v4.23.0): up/down step that pane in the Page Up/Down order and select it, a stepped prior counts as used, they stay off the text and side letter but hold still under the pointer, drags that start on the image pass through, the wheel reaches the pane (reversed series and Shift + wheel too), and the setting removes them |
-| `t46-behind-windows.cjs` | 16 | Documents, dialogs and menus open in front of the script's buttons on the panes; the buttons come back in front of the images when they close (v4.24.1). `SHOT=/path/prefix` saves pictures |
+| `t46-behind-windows.cjs` | 16 | Documents, dialogs and menus open in front of the script's buttons on the panes; the buttons come back in front of the images when they close (v4.24.2). `SHOT=/path/prefix` saves pictures |
 
 `cobb/` (103 checks): a mock viewer with the real cornerstone, a copy of the viewer's hotkey manager and a fake preferences server.
 
