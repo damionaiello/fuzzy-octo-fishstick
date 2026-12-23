@@ -114,6 +114,11 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   const boxW = (pct) => vp.evaluate((pct) => { const T = window.__T; T.cfg.historySize = pct; T.histClose(); const u = T.histCurUid(), b = document.querySelector('[data-hist-btn]'); T.histOpen(true, T.histTargetOf(u, null), b); const x = document.querySelector('[data-hist-box]'), t = x.querySelector('[data-hist-note]'); const o = [Math.round(x.getBoundingClientRect().width), Math.round(t.getBoundingClientRect().height)]; T.histClose(); return o; }, pct);
   const b1 = await boxW(100), b2 = await boxW(130);
   R.check('T45h the box and its text follow the slider', b2[0] / b1[0] > 1.25 && b2[0] / b1[0] < 1.35 && b2[1] > b1[1], [b1, b2]);
+  const okI = await slide('impressionSize', 140);
+  const impAt = (pct) => vp.evaluate((pct) => { const T = window.__T; if (pct) T.cfg.impressionSize = pct; const p = T.swPanes()[2]; T.impBox(p, T.impPaneInfo(p), {}); const x = document.querySelector('[data-imp-box]'), r = x.getBoundingClientRect(), h = x.firstChild.getBoundingClientRect(); const o = { w: Math.round(r.width), head: h.height, fits: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, set: T.cfg.impressionSize }; T.impClose(); return o; }, pct);
+  const i2 = await impAt(0), i1 = await impAt(100);
+  R.check('T45h the Impression slider resizes that box and its text; 100% is the size it had', okI && i2.set === 140 && i1.w === 432 && Math.abs(i2.w - 604) <= 1 && i2.head / i1.head > 1.3 && i2.fits, [i1, i2]);
+  if (await vp.evaluate(() => !!document.querySelector('[data-prv-panel]'))) await vp.evaluate(() => window.__T.togglePanel());
   await vp.evaluate(() => { window.__T.cfg.seriesArrowsSize = 100; window.__T.cfg.historySize = 100; window.__T.save(); });
 
   await vp.evaluate(() => { window.__T.cfg.seriesArrows = false; window.__T.navTick(); });

@@ -250,6 +250,7 @@
     priorImpression: true,      // v3.55.0: J / ring chip on a prior's pane shows that prior's IMPRESSION + who signed it (read only from the reporting window)
     impressionKey: { key: 'j', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false },
     impressionW: 430,           // impression box width (px)
+    impressionSize: 100,        // v4.27.0 (owner): size of the impression box, text included, %
     impressionSr: true,         // v3.59.0: also read SR report objects in the viewer (separate SR studies matched by date + description)
     impressionList: true,       // v3.95.0 (the radiologist): hovering a prior's modality box in the series window's study list shows its impression; the box is outlined when a report exists
     reportLink: true,           // v4.19.0 (the radiologist): the 🔗 on a prior's row in the series window can press OnePacs's own Link Study icon in the open report. Off = 🔗 only colors the study blue here
@@ -2695,6 +2696,7 @@
       { k: 'reportLink', label: '🔗 in the series window can link a study on the report', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Presses OnePacs’s own Link Study icon for that study in the open report’s Study History. OnePacs can’t link an exam that is already reported; the panel says so. OnePacs’s warning is shown to you with its own buttons and is never answered for you. It never unlinks: use the icon in Study History. Off: 🔗 only shows the study blue here.' },
       { k: 'callResults', label: 'Call Results button beside the pane map', type: 'bool', apply: () => { crShow(); swRefresh(); }, when: 'within a few seconds, in an open reporting window too', help: 'One click chooses OnePacs’s own “Flag study as requiring results reporting” for the study being read and every study linked on its report, so support staff see it. The button is red while flagged; a click then removes the flag. It never opens or fills in the results form.' },
       { k: 'priorImpression', label: 'Prior’s impression box (key or ring chip on a prior’s pane)', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Shows the prior’s IMPRESSION and who signed it, read from the reporting window (needs this case’s report open there). Nothing is saved or edited. The box covers part of the image only while open; drag it anywhere, close with ✕ or Esc.' },
+      { k: 'impressionSize', label: 'Size of the Impression box', type: 'num', min: 60, max: 180, step: 5, unit: '%', help: 'The box and its text, on the panes and in the series window’s list. Seen the next time it opens.' },
       { k: 'impressionW', label: 'Impression box width', type: 'num', min: 280, max: 800, step: 10, unit: 'px' },
       { k: 'impressionSr', label: 'Also read SR reports in the viewer (when OnePacs has none)', type: 'bool', help: 'SR studies are matched to the prior by date and description; an SR inside the prior\u2019s own study counts first.' },
       { k: 'impressionList', label: 'Impression when hovering a prior\u2019s modality box in the series window', type: 'bool', help: 'Purple outline on the box = a report is available. Dimmed box = no report.' },
@@ -2800,7 +2802,7 @@
       { t: 'Pane map and sizes', ids: ['swPaneDrag', 'swShowSelected', 'swMapH', 'swAsideW'] },
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
-      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionBullets', 'impressionPrefetch', 'impressionSr', 'popFont', 'impressionW', 'impressionKey'] },
+      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSize', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionBullets', 'impressionPrefetch', 'impressionSr', 'popFont', 'impressionW', 'impressionKey'] },
       { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historySize', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'popFont', 'historyW', 'L:Copy the history check'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
       { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportCompareUsed', 'reportLinked', 'reportLink', 'callResults'] },
@@ -10202,7 +10204,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (IMP.el && IMP.pinned) return;                       // one is already kept open
       if (IMP.el && IMP.pane === pane && IMP.ring) return;
       const host = (ib.parentElement || ib).getBoundingClientRect(), a = ib.getBoundingClientRect();
-      const W = Math.max(300, Math.min(+cfg.impressionW || 430, innerWidth - 20));
+      const W = impWidth();
       const right = host.right + 6 + W <= innerWidth - 4;
       impOpen(pane, { hover: true, quiet: true, at: { left: right ? host.right + 6 : Math.max(4, host.left - 6 - W), top: Math.max(4, a.top - 40) } });
       if (IMP.el) IMP.ring = true;
@@ -10319,6 +10321,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // (a long study name is shortened instead).
   // v4.21.0: one text size for both pop-ups; the smaller lines (title bar, signature) follow it.
   const popFs = () => Math.max(13, Math.min(24, Math.round(+cfg.popFont) || 17));
+  const impK = () => sizePct(cfg.impressionSize, 60, 180);   // v4.27.0: the size slider
+  const impWidth = () => Math.max(240, Math.min(Math.round(Math.max(300, +cfg.impressionW || 430) * impK()), innerWidth - 20));
   const popFont = () => popFs() + 'px/' + Math.round(popFs() * 1.35) + 'px system-ui,sans-serif';
   const popSmall = () => (popFs() - 3.5) + 'px';
   function impHeadDate(doc, text, color) {
@@ -10331,7 +10335,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     opts = opts || {};
     impClose();
     const r = outerRect(pane);
-    const W = Math.max(300, Math.min(+cfg.impressionW || 430, innerWidth - 20));
+    const W = impWidth();
     const box = document.createElement('div');
     box.setAttribute('data-imp-box', '1');
     let pos;
@@ -10362,6 +10366,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     bd.style.cssText = 'padding:9px 12px 8px;white-space:pre-wrap;overflow:auto;flex:1 1 auto;min-height:20px;';
     const ft = document.createElement('div'); ft.setAttribute('data-imp-foot', '1');
     ft.style.cssText = 'padding:7px 12px 9px;font-size:' + popSmall() + ';color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
+    if (impK() !== 1) for (const p of [hd, bd, ft]) p.style.zoom = String(impK());   // text and spacing follow the size slider
     box.append(hd, bd, ft);
     box._cmpBtn = cmpBtn(document, inf); box._cmpNote = cmpNoteEl(document);   // v4.8.0; v4.11.0: in the bottom row
     // Drag by the top bar; the spot is remembered until the viewer page closes.
@@ -10454,7 +10459,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (!inf.prior.stamp && !inf.prior.uid) return;
     swImpHide();
     const m = n.querySelector('.mod').getBoundingClientRect();
-    const left = Math.round(m.right + 8), W = Math.max(240, Math.min(+cfg.impressionW || 430, win.innerWidth - left - 8));
+    const left = Math.round(m.right + 8), W = Math.max(240, Math.min(Math.round((+cfg.impressionW || 430) * impK()), win.innerWidth - left - 8));
     const box = doc.createElement('div');
     box.setAttribute('data-imp-box', 'list');
     box.style.cssText = 'position:fixed;z-index:99999;left:' + Math.max(4, Math.min(left, win.innerWidth - W - 4)) + 'px;top:' + Math.max(6, Math.round(m.top)) + 'px;width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
@@ -10469,6 +10474,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     bd.style.cssText = 'padding:9px 12px 8px;white-space:pre-wrap;overflow:auto;flex:1 1 auto;min-height:20px;';
     const ft = doc.createElement('div'); ft.setAttribute('data-imp-foot', '1');
     ft.style.cssText = 'padding:7px 12px 9px;font-size:' + popSmall() + ';color:#aab;border-top:1px solid rgba(255,255,255,.08);display:none;gap:6px;align-items:center;flex-wrap:wrap;';
+    if (impK() !== 1) for (const p of [hd, bd, ft]) p.style.zoom = String(impK());   // text and spacing follow the size slider
     box.append(hd, bd, ft);
     box._cmpBtn = cmpBtn(doc, inf); box._cmpNote = cmpNoteEl(doc);   // v4.8.0; v4.11.0: in the bottom row
     for (const t of ['click', 'mousedown', 'dblclick']) box.addEventListener(t, (e) => e.stopPropagation());
