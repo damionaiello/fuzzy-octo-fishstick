@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.26.2
+// @version      4.27.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.26.2';
+  const SCRIPT_VERSION = '4.27.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -216,6 +216,7 @@
     currentSeriesKeys: true,    // Page Up/Down on the CURRENT study also follows the series window order (Align views); off = OnePacs's own order
     wheelSeries: true,          // v3.69: mouse wheel = Page Up/Down on a pane whose series has ONE image (plain films)
     seriesArrows: true,         // v4.23.0 (the radiologist's sketch): outline up/down arrows at the right side of every pane, one click = previous/next series
+    seriesArrowsSize: 100,      // v4.27.0 (owner): size of the series arrows, % (100 = 54 px wide arrows)
     wheelSeriesMod: 'shift',    // v3.69: hold this key + wheel to step series on ANY pane (stacks too): 'shift' | 'alt' | 'off'
     paneDatePill: true,         // orange pill on the study date in each viewer pane's overlay
     paneDateFallback: true,     // v4.3.0: only when the viewer shows no date line of its own, add a small one at the top right
@@ -267,7 +268,8 @@
     historyList: true,          // v4.9.0: hovering the CURRENT study's modality box in the series window shows the same box
     historyHideBlue: true,      // v4.9.0 (owner): hide OnePacs's small blue history line at the top left (the History box replaces it)
     popFont: 17,                // v4.21.0 (the radiologist): text size in the History and Impression pop-ups (px; was 15 and 14)
-    historyW: 480,              // v4.9.0: history box width (px)
+    historyW: 530,              // v4.9.0: history box width (px); v4.27.0 (the radiologist): 10% wider, was 480
+    historySize: 100,           // v4.27.0 (owner): size of the History button and its box, text included, %
     impressionButton: true,     // v3.57.0: small "Impression" button above OnePacs's bottom-right text on each prior pane; hover = show, click = keep open
     // v3.24: every color-coded element (⚙ > Colors). Defaults = the colors used so far.
     colorPillFill: '#ff9500',   // date pills: fill (drawn at 48% strength)
@@ -329,7 +331,7 @@
   // e.g. the ring went back to the default list once more), and a backup made by an older
   // version gets the moves that are newer than it when it is imported. A NEW one-time flag goes
   // in this list, with the version that made the move.
-  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87', sameModOff421: '4.2.1', histPane410: '4.10.0', ageSize4193: '4.19.3' };
+  const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87', sameModOff421: '4.2.1', histPane410: '4.10.0', ageSize4193: '4.19.3', histW427: '4.27.0' };
   const MIGRATION_FLAGS = Object.keys(MIGRATIONS);
   const verLt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; } return false; };
   function migrateCfg() {
@@ -372,6 +374,8 @@
   // v4.10.0 (owner): the History button sits on each pane now; the toolbar chip is off unless switched back on.
   // The red age got its own size, 2 px above the date's. A shared size picked in ⚙ before moves along once.
   if (!cfg.ageSize4193) { if (cfg.cueFontPx && cfg.cueFontPx !== DEFAULTS.cueFontPx) cfg.ageFontPx = +cfg.cueFontPx + 2; cfg.ageSize4193 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  // v4.27.0: the History box is 10% wider. A saved 480 was the old default, so it moves up once; any other width stays.
+  if (!cfg.histW427) { if (+cfg.historyW === 480) cfg.historyW = DEFAULTS.historyW; cfg.histW427 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   if (!cfg.histPane410) { cfg.historyChip = false; cfg.histPane410 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   if (!cfg.sameModOff421) { if (cfg.swSameMod === 'fill') cfg.swSameMod = 'off'; cfg.sameModOff421 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   }
@@ -2562,6 +2566,7 @@
       { k: 'currentSeriesKeys', label: 'Page Up/Down on the current study follows the series window order', type: 'bool', help: 'The same order as the series window (Align views or your drags), so paperwork comes last. Off: OnePacs\u2019s own order.' },
       { k: 'priorsFollow', label: 'Priors follow Page Up/Down on the current study', type: 'select', opts: [['link', 'Only while Link is on'], ['always', 'Always'], ['off', 'Off']] },
       { k: 'seriesArrows', label: 'Up and down series arrows on every pane', type: 'bool', apply: () => { try { navTick(); } catch (e) {} }, help: 'Outline arrows inside the right edge. Up = previous series, down = next series, the same steps as Page Up / Page Down.' },
+      { k: 'seriesArrowsSize', label: 'Size of the series arrows', type: 'num', min: 50, max: 200, step: 5, unit: '%', apply: () => { try { navTick(); } catch (e) {} }, help: 'Changes on the panes as you slide. Very small panes keep them smaller.' },
       { k: 'wheelSeries', label: 'Mouse wheel steps series on one-image series (plain films)', type: 'bool', help: 'Wheel down = Page Down (next series), wheel up = Page Up, on a pane whose series has only one image. Stacks keep scrolling slices.' },
       { k: 'wheelSeriesMod', label: 'Hold this key + wheel to step series on any pane (CT/MR too)', type: 'select', opts: [['shift', 'Shift'], ['alt', 'Alt'], ['off', 'Off']] },
       { h: 'Your OnePacs shortcuts' },
@@ -2707,6 +2712,7 @@
       { k: 'historyHideBlue', label: 'Hide OnePacs\u2019s small blue history text at the top left (the box replaces it)', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Only hidden, never changed. Comes back when this or the History chip is off.' },
       { k: 'historyList', label: 'History when hovering the current study\u2019s modality box in the series window', type: 'bool', apply: () => { try { histListMark(); } catch (e) {} }, help: 'The box gets a blue outline only when there is a history to read.' },
       { k: 'popFont', label: 'Text size in the History and Impression pop-ups', type: 'num', min: 13, max: 24, step: 1, unit: 'px', when: 'next time a pop-up opens' },
+      { k: 'historySize', label: 'Size of the History button and its box', type: 'num', min: 60, max: 180, step: 5, unit: '%', apply: () => { try { histTick(); } catch (e) {} }, help: 'The button changes as you slide; the box and its text follow the next time it opens.' },
       { k: 'historyW', label: 'History box width (at most)', type: 'num', min: 300, max: 800, step: 10, unit: 'px' },
       { label: 'Copy the history check', type: 'action', run: () => { const t = histCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { k: 'allPriors', label: 'List every Study History prior in the pop-out (loaded when clicked)', type: 'bool', when: 'on the next case', help: 'OnePacs opens the viewer with only the priors it rates related (about 10 with the same exam name). With this on, the pop-out also lists the rest of the reporting window’s Study History. A prior is asked from OnePacs only when you click it, through OnePacs’s own viewer call. Only studies of the same patient are added. Needs this case’s report open.' },
@@ -2765,7 +2771,7 @@
       { t: 'Two-button drags', d: 'Hold two mouse buttons on an image and drag.', ids: ['L:Wheel + right drag', 'L:Left + right drag', 'invertZoom'] },
       { t: 'Rotate', d: 'Turn an image freely with the mouse.', ids: ['freeRotate', 'rotateSnapDeg', 'rotateMagnet', 'rotateDblReset', 'L:Straighten every pane (0°)'] },
       { t: 'Cobb angle', d: 'Lines along the endplates of a spine film, and the angle between them. A display aid: nothing is saved to the study.', ids: ['cobbTool', 'cobbAfter', 'cobbLook', 'L:Remove every Cobb line'] },
-      { t: 'Series arrows', d: 'Change series with a click, without the keyboard or extra mouse buttons.', ids: ['seriesArrows'] },
+      { t: 'Series arrows', d: 'Change series with a click, without the keyboard or extra mouse buttons.', ids: ['seriesArrows', 'seriesArrowsSize'] },
       { t: 'Scrolling and annotations', d: 'Backwards scrolling and easier right-clicks on measurements.', ids: ['L:Flip scroll', 'annotationHaloPx'] },
     ] },
     { id: 'keys', icon: '⌨', name: 'Keyboard', desc: 'Keys this script adds, and your own OnePacs shortcuts. The two lists are kept in step.', sections: [
@@ -2795,7 +2801,7 @@
     ] },
     { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
       { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionBullets', 'impressionPrefetch', 'impressionSr', 'popFont', 'impressionW', 'impressionKey'] },
-      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'popFont', 'historyW', 'L:Copy the history check'] },
+      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historySize', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'popFont', 'historyW', 'L:Copy the history check'] },
       { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
       { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportCompareUsed', 'reportLinked', 'reportLink', 'callResults'] },
     ] },
@@ -10659,8 +10665,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // outline at the pane's left edge, centered at mid-height. It slides up or down (then shrinks) to
   // stay off anything already written there: the left/right side letter, corner text, the
   // Impression button.
-  const HIST_TALL = { w: 34, h: 140, gap: 4 };   // v4.21.0: as large as the Impression pill (easier to hit)
-  function histTallSpot(pane, r) { return sideSpot(pane, r, r.left, r.left + HIST_TALL.gap + HIST_TALL.w + 2, [HIST_TALL.h, 105, 76]); }
+  const HIST_TALL = { w: 38, h: 154, gap: 4 };   // v4.21.0: as large as the Impression pill (easier to hit); v4.27.0: 10% bigger
+  const sizePct = (v, lo, hi) => Math.max(lo, Math.min(hi, +v || 100)) / 100;   // a size slider as a factor
+  const histK = () => sizePct(cfg.historySize, 60, 180);
+  function histTallSpot(pane, r) { const k = histK(); return sideSpot(pane, r, r.left, r.left + HIST_TALL.gap + HIST_TALL.w * k + 2, [HIST_TALL.h, 116, 84].map((h) => Math.round(h * k))); }
   // The free place nearest to mid-height in the strip x0..x1 of a pane, for the first height that fits.
   function sideSpot(pane, r, x0, x1, heights) {
     const busy = [];
@@ -10718,6 +10726,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         if (tall) {
           const sp = histTallSpot(pane, r);
           b.style.height = sp.h + 'px';
+          b.style.width = Math.round(HIST_TALL.w * histK()) + 'px'; b.style.fontSize = 15 * histK() + 'px';
           b.style.left = Math.round(r.left + HIST_TALL.gap) + 'px';
           b.style.top = Math.round(sp.top) + 'px';
         } else {
@@ -10746,7 +10755,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   //   through, and the wheel scrolls the pane.
   // ---------------------------------------------------------------------------
   const SNV = { els: new Map(), css: false };   // pane number -> element (OHIF may swap a pane's element on a load)
-  const SNAV = { w: 48, inset: 28, h: 132 };    // inset: OnePacs's slice slider sits at the pane's right edge
+  const SNAV = { w: 66, inset: 28, h: 132 };    // v4.27.0 (the radiologist): arrows and their click area 1.5x as wide (54 px, was 36). inset: OnePacs's slice slider sits at the pane's right edge
   function navPaneOf(t) {   // the pane an arrow belongs to, by where the arrow is now
     const n = t && t.closest && t.closest('[data-series-nav]'); if (!n) return null;
     const q = n.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2;
@@ -10755,13 +10764,13 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function navCss() {
     if (SNV.css) return; SNV.css = true;
     const st = document.createElement('style');
-    st.textContent = '[data-series-nav]{position:fixed;z-index:' + PANE_Z + ';width:' + SNAV.w + 'px;padding:0;border:0;background:transparent;pointer-events:none;color:var(--nav)}' +
-      '[data-series-nav] button{all:unset;position:absolute;left:0;width:36px;height:calc(50% - 4px);cursor:pointer;pointer-events:auto;opacity:.85;transition:opacity .12s}' +
+    st.textContent = '[data-series-nav]{position:fixed;z-index:' + PANE_Z + ';width:calc(' + SNAV.w + 'px*var(--k,1));padding:0;border:0;background:transparent;pointer-events:none;color:var(--nav)}' +
+      '[data-series-nav] button{all:unset;position:absolute;left:0;width:calc(54px*var(--k,1));height:calc(50% - 4px);cursor:pointer;pointer-events:auto;opacity:.85;transition:opacity .12s}' +
       '[data-series-nav] button[data-dir="-1"]{top:0}[data-series-nav] button[data-dir="1"]{bottom:0}' +
       '[data-series-nav] button:hover{opacity:1}[data-series-nav] svg{display:block;width:100%;height:100%;pointer-events:none;overflow:visible}' +
       '[data-series-nav] path{fill:transparent;stroke:currentColor;stroke-width:2;stroke-linejoin:round;filter:drop-shadow(0 0 1.5px #000)}' +
       '[data-series-nav] button:active path{fill:currentColor;fill-opacity:.45}' +
-      '[data-series-nav] span{position:absolute;right:0;top:0;height:100%;width:12px;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;white-space:nowrap;font:600 11px/12px system-ui,sans-serif;letter-spacing:.03em;opacity:.85;text-shadow:0 0 3px #000,0 0 3px #000}' +
+      '[data-series-nav] span{position:absolute;right:0;top:0;height:100%;width:calc(12px*var(--k,1));display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;white-space:nowrap;font:600 calc(11px*var(--k,1))/1.1 system-ui,sans-serif;letter-spacing:.03em;opacity:.85;text-shadow:0 0 3px #000,0 0 3px #000}' +
       'html[data-nav-thru] [data-series-nav] button{pointer-events:none}';
     document.head.appendChild(st);
     // A press that starts anywhere else (a W/L or Pan drag, a thumbnail on its way to a pane) passes
@@ -10802,7 +10811,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     for (const dir of [-1, 1]) {
       const b = document.createElement('button'); b.type = 'button'; b.tabIndex = -1; b.dataset.dir = String(dir);
       b.setAttribute('aria-label', dir < 0 ? 'Previous series' : 'Next series');
-      b.innerHTML = '<svg viewBox="0 0 36 62" preserveAspectRatio="xMidYMid meet"><path d="M18 2 L34 22 H25 V60 H11 V22 H2 Z"' + (dir > 0 ? ' transform="rotate(180 18 31)"' : '') + '/></svg>';
+      b.innerHTML = '<svg viewBox="0 0 54 62" preserveAspectRatio="xMidYMid meet"><path d="M27 2 L52 25 H38 V60 H16 V25 H2 Z"' + (dir > 0 ? ' transform="rotate(180 27 31)"' : '') + '/></svg>';
       b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });   // the keyboard stays with the viewer
       b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
       for (const t of ['pointerdown', 'dblclick']) b.addEventListener(t, (e) => e.stopPropagation());
@@ -10831,9 +10840,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         // have a side letter in another place), unless the pane itself moved.
         const box = [r.left, r.top, r.right, r.bottom].map(Math.round).join();
         if (!(n.dataset.box === box && n.isConnected && n.querySelector('button:hover'))) {
-          const x1 = r.right - SNAV.inset, sp = sideSpot(pane, r, x1 - SNAV.w - 2, x1 + 2, [SNAV.h, 104, 80]);
+          // The size slider, held back on a small pane so the arrows never take over the image.
+          const k = Math.min(sizePct(cfg.seriesArrowsSize, 50, 200), r.width * 0.3 / SNAV.w, r.height * 0.6 / SNAV.h), w = SNAV.w * k;
+          const x1 = r.right - SNAV.inset, sp = sideSpot(pane, r, x1 - w - 2, x1 + 2, [SNAV.h, 104, 80].map((h) => Math.round(h * k)));
+          n.style.setProperty('--k', String(+k.toFixed(3)));
           n.dataset.box = box;
-          n.style.height = sp.h + 'px'; n.style.left = Math.round(x1 - SNAV.w) + 'px'; n.style.top = Math.round(sp.top) + 'px';
+          n.style.height = sp.h + 'px'; n.style.left = Math.round(x1 - w) + 'px'; n.style.top = Math.round(sp.top) + 'px';
           n.style.right = 'auto'; n.style.bottom = 'auto';
         }
         mountPane(n);
@@ -11071,10 +11083,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   function histBuild(doc, win, at, opts) {
     opts = opts || {};
-    const W = Math.max(300, Math.min(+cfg.historyW || 480, win.innerWidth - 12));
+    const k = histK(), W = Math.min(Math.max(300, +cfg.historyW || 530) * k, win.innerWidth - 12);
     const box = doc.createElement('div');
     box.setAttribute('data-hist-box', opts.list ? 'list' : '1');
-    box.style.cssText = (opts.list ? '' : UI_BASE) + 'position:fixed;z-index:' + (opts.list ? 99999 : 2147483646) + ';left:' + Math.round(Math.max(4, Math.min(at.left, win.innerWidth - W - 4))) + 'px;top:' + Math.round(Math.max(4, at.top)) + 'px;width:max-content;min-width:' + Math.min(W, Math.max(300, +cfg.impressionW || 430)) + 'px;max-width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
+    box.style.cssText = (opts.list ? '' : UI_BASE) + 'position:fixed;z-index:' + (opts.list ? 99999 : 2147483646) + ';left:' + Math.round(Math.max(4, Math.min(at.left, win.innerWidth - W - 4))) + 'px;top:' + Math.round(Math.max(4, at.top)) + 'px;width:max-content;min-width:' + Math.min(W, Math.round(Math.max(300, +cfg.impressionW || 430) * 1.1 * k)) + 'px;max-width:' + W + 'px;max-height:' + Math.round(win.innerHeight * 0.7) + 'px;display:flex;flex-direction:column;box-sizing:border-box;' +
       'background:rgba(22,22,26,.97);border:1px solid ' + hexRgba(opts.prior ? cfg.paneColorPrior || '#bf5af2' : cfg.paneColorCur || '#0a84ff', 0.8) + ';border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.6);color:#eee;font:' + popFont() + ';text-align:left;cursor:default;padding:0;';
     const hd = doc.createElement('div');
     hd.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.1);font-size:' + popSmall() + ';color:#bbb;white-space:nowrap;';
@@ -11089,6 +11101,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     const bd = doc.createElement('div'); bd.setAttribute('data-hist-body', '1');
     bd.style.cssText = 'padding:6px 12px 10px;overflow:auto;flex:1 1 auto;min-height:20px;';
+    if (k !== 1) hd.style.zoom = bd.style.zoom = String(k);   // text, dots and spacing follow the size slider
     box.append(hd, bd);
     for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click', 'contextmenu', 'wheel', 'dblclick']) box.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'contextmenu') e.preventDefault(); });
     return box;
