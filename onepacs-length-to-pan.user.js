@@ -2687,7 +2687,7 @@
       { k: 'reportCompare', label: 'Switch ON the comparison toggle for priors I use', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Only ever switches ON, once per study per report.' },
       { k: 'reportCompareUsed', label: 'Only priors I load or work on', type: 'bool', help: 'A prior counts once you load it into a pane, scroll through it, drag on it (W/L, zoom, pan, measure) or double-click it. A prior OnePacs opened by itself, or one you only hover or select, does not. Off = every prior on screen counts.' },
       { k: 'reportLinked', label: 'Exams linked on the report show blue in the viewer', type: 'bool', apply: () => { swStudiesMemo.t = 0; swCurMemo.t = 0; swRefresh(); refreshPanes(); }, help: 'Read only: the reporting window is never clicked for this.' },
-      { k: 'reportLink', label: '🔗 in the series window can link a study on the report', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Presses OnePacs’s own Link Study icon for that study in the open report’s Study History. OnePacs’s warning is shown to you with its own buttons and is never answered for you. It never unlinks: use the icon in Study History. Off: 🔗 only shows the study blue here.' },
+      { k: 'reportLink', label: '🔗 in the series window can link a study on the report', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Presses OnePacs’s own Link Study icon for that study in the open report’s Study History. OnePacs can’t link an exam that is already reported; the panel says so. OnePacs’s warning is shown to you with its own buttons and is never answered for you. It never unlinks: use the icon in Study History. Off: 🔗 only shows the study blue here.' },
       { k: 'callResults', label: 'Call Results button beside the pane map', type: 'bool', apply: () => { crShow(); swRefresh(); }, when: 'within a few seconds, in an open reporting window too', help: 'One click chooses OnePacs’s own “Flag study as requiring results reporting” for the study being read and every study linked on its report, so support staff see it. The button is red while flagged; a click then removes the flag. It never opens or fills in the results form.' },
       { k: 'priorImpression', label: 'Prior’s impression box (key or ring chip on a prior’s pane)', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Shows the prior’s IMPRESSION and who signed it, read from the reporting window (needs this case’s report open there). Nothing is saved or edited. The box covers part of the image only while open; drag it anywhere, close with ✕ or Esc.' },
       { k: 'impressionW', label: 'Impression box width', type: 'num', min: 280, max: 800, step: 10, unit: 'px' },
@@ -12236,6 +12236,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       return { ok, title, text, buttons, sig: JSON.stringify([title, text, buttons.map((b) => b.label)]) };
     }
     const linkIcon = (row) => [...row.querySelectorAll('.x-action-col-icon, [class*="op-study-"]')].find((n) => /op-study-unlinked/.test(String(n.className)) && !/x-(item|action-col)-disabled|x-hidden/.test(String(n.className))) || null;
+    // OnePacs grays its link icon out for an exam that is already reported: it can't be linked to an
+    // open one. The panel says so instead of "no link icon". Nothing is pressed.
+    const linkIconGray = (row) => [...row.querySelectorAll('.x-action-col-7, [class*="op-study-unlinked"]')].some((n) => /x-(item|action-col)-disabled/.test(String(n.className)));
+    const linkReported = (rec) => { try { return rec.get('reportCompletedTime') != null || /^(read|final|reported|complete)/i.test(String(rec.get('studyStatus') || '')); } catch (e) { return false; } };
     const linkRowNow = (uid) => { rowsMemo.t = 0; const r = rowOfUid(rows(), uid); return r ? r.row : null; };
     const linkRec = (uid) => { const P = priorsRecords(); return P && P.recs ? P.recs.find((x) => { try { return String(x.get('studyInstanceUID') || '') === uid; } catch (e) { return false; } }) : null; };
     const linkIsOn = (uid) => { const r = linkRec(uid); return !!r && r.get('studyLinkStatus') === true; };
@@ -12251,6 +12255,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (!row) return no('its Study History row is not on screen in the reporting window. Scroll to it there, then try again.');
       if (rowIsCur(row)) return no('that is the study this report is for.');
       const icon = linkIcon(row);
+      if (!icon && linkIconGray(row)) return no(linkReported(linkRec(q.uid)) ? 'this exam is already reported, and OnePacs can\u2019t link a reported exam to an open one.' : 'OnePacs has the link icon grayed out for this exam. It can\u2019t link an exam that is already reported.');
       if (!icon) return no('OnePacs shows no link icon for this study, so it can\u2019t be linked from here.');
       if (linkDialogs().length && [...document.querySelectorAll('.x-mask')].some(linkShown)) return no('OnePacs already has a window open on the report. Close it there first.');
       return { state: 'here', icon };

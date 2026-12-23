@@ -126,6 +126,21 @@ const fakeLink = () => {
   R.check('T42h one press in total', d.presses.length + n2 === 1, { d, n2 });
   await rp2.close();
 
+  console.log('T42j an exam already reported: OnePacs grays its link icon out');
+  await mode('warn'); await setRows([Y, P, Q]); await sleep(2500);   // the pop-out hears that P is no longer linked
+  const gray = (reported) => rp.evaluate((reported) => {
+    document.querySelectorAll('#hist .x-action-col-7').forEach((n) => n.classList.add('x-item-disabled'));
+    window.__clicks.length = 0;
+    const g = window.Ext.ComponentQuery.query('priorsgrid')[0], store = g.getStore;
+    g.getStore = () => ({ getRange: () => store().getRange().map((r) => ({ data: r.data, get: (k) => (k === 'studyStatus' ? (reported ? 'FINAL' : 'ARRIVED') : r.get(k)) })) });
+  }, reported);
+  const ticks = () => rp.evaluate(() => window.__clicks.length);
+  await gray(true); await open(1); await press('Link on the report', 1500); p = await panel(); d = await did();
+  R.check('T42j the panel says the exam is already reported', p && /this exam is already reported/.test(p.text), p);
+  R.check('T42j nothing was pressed or ticked', d.presses.length === 0 && (await ticks()) === 0, d);
+  await setRows([Y, P, Q]); await gray(false); await open(1); await press('Link on the report', 1500); p = await panel();
+  R.check('T42j status unknown: it says the icon is grayed out and why that happens', p && /grayed out for this exam/.test(p.text), p);
+
   console.log('T42i the switch off keeps the old color-only button');
   await setRows([Y, P, Q]); await mode('direct'); await sleep(2500);
   await vp.evaluate(() => { window.__T.cfg.reportLink = false; });
