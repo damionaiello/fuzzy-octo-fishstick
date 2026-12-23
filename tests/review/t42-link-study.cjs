@@ -126,28 +126,20 @@ const fakeLink = () => {
   R.check('T42h one press in total', d.presses.length + n2 === 1, { d, n2 });
   await rp2.close();
 
-  console.log('T42j v4.25.2: the icon is grayed out until the study is ticked as a comparison');
+  console.log('T42j an exam already reported: OnePacs grays its link icon out');
   await mode('warn'); await setRows([Y, P, Q]); await sleep(2500);   // the pop-out hears that P is no longer linked
-  // This page grays the link icon out on every row whose comparison folder is off, as OnePacs does.
-  await rp.evaluate(() => {
-    const paint = () => document.querySelectorAll('#hist tr').forEach((tr) => { const i = tr.querySelector('.x-action-col-7'), r = window.__rows.find((x) => x.id === tr.dataset.id); if (i && r) i.classList.toggle('x-item-disabled', !r.on && !window.__free || !!window.__stuck); });
-    window.__grayT = setInterval(paint, 150); paint(); window.__clicks.length = 0;
-    document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.x-item-disabled')) e.stopImmediatePropagation(); }, true);
-    document.head.insertAdjacentHTML('beforeend', '<style>.x-action-col-7{width:14px;height:14px}</style>');
-  });
-  const ticks = () => rp.evaluate(() => window.__clicks.map((c) => c.prior + ':' + c.nowOn).join());
-  await sleep(300); await open(1);
-  R.check('T42j opening the panel ticks nothing', (await ticks()) === '');
-  await press('Link on the report', 2600); p = await panel(); d = await did();
-  R.check('T42j ticked once, then the link icon pressed once, and the warning is shown', (await ticks()) === 'P:true' && d.presses.join() === 'P' && p && p.btns.join() === 'Yes,No', { t: await ticks(), p, d });
-  await press('No', 7600); p = await panel();
-  R.check('T42j after "No" the panel says it stays ticked as a comparison', /now ticked as a comparison/.test(p.text) && (await ticks()) === 'P:true', p);
-  await press('Try again', 2000); await press('Yes', 1200); d = await did();
-  R.check('T42j linked, without another tick', d.rows[1] === 'P:linked' && (await ticks()) === 'P:true', d);
-  await rp.evaluate(() => { window.__stuck = true; window.__presses = []; }); await sleep(300);
-  await open(2); await press('Link on the report', 7600); p = await panel(); d = await did();
-  R.check('T42j an icon that stays gray is reported, never pressed', /kept its link icon grayed out/.test(p.text) && d.presses.length === 0, { p, d });
-  await rp.evaluate(() => clearInterval(window.__grayT));
+  const gray = (reported) => rp.evaluate((reported) => {
+    document.querySelectorAll('#hist .x-action-col-7').forEach((n) => n.classList.add('x-item-disabled'));
+    window.__clicks.length = 0;
+    const g = window.Ext.ComponentQuery.query('priorsgrid')[0], store = g.getStore;
+    g.getStore = () => ({ getRange: () => store().getRange().map((r) => ({ data: r.data, get: (k) => (k === 'studyStatus' ? (reported ? 'FINAL' : 'ARRIVED') : r.get(k)) })) });
+  }, reported);
+  const ticks = () => rp.evaluate(() => window.__clicks.length);
+  await gray(true); await open(1); await press('Link on the report', 1500); p = await panel(); d = await did();
+  R.check('T42j the panel says the exam is already reported', p && /this exam is already reported/.test(p.text), p);
+  R.check('T42j nothing was pressed or ticked', d.presses.length === 0 && (await ticks()) === 0, d);
+  await setRows([Y, P, Q]); await gray(false); await open(1); await press('Link on the report', 1500); p = await panel();
+  R.check('T42j status unknown: it says the icon is grayed out and why that happens', p && /grayed out for this exam/.test(p.text), p);
 
   console.log('T42i the switch off keeps the old color-only button');
   await setRows([Y, P, Q]); await mode('direct'); await sleep(2500);

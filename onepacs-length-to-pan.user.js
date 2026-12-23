@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.25.2
+// @version      4.25.3
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.25.2';
+  const SCRIPT_VERSION = '4.25.3';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -2686,7 +2686,7 @@
       { k: 'reportCompare', label: 'Switch ON the comparison toggle for priors I use', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Only ever switches ON, once per study per report.' },
       { k: 'reportCompareUsed', label: 'Only priors I load or work on', type: 'bool', help: 'A prior counts once you load it into a pane, scroll through it, drag on it (W/L, zoom, pan, measure) or double-click it. A prior OnePacs opened by itself, or one you only hover or select, does not. Off = every prior on screen counts.' },
       { k: 'reportLinked', label: 'Exams linked on the report show blue in the viewer', type: 'bool', apply: () => { swStudiesMemo.t = 0; swCurMemo.t = 0; swRefresh(); refreshPanes(); }, help: 'Read only: the reporting window is never clicked for this.' },
-      { k: 'reportLink', label: '🔗 in the series window can link a study on the report', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Presses OnePacs’s own Link Study icon for that study in the open report’s Study History. If OnePacs has that icon grayed out, the study is ticked as a comparison first. OnePacs’s warning is shown to you with its own buttons and is never answered for you. It never unlinks: use the icon in Study History. Off: 🔗 only shows the study blue here.' },
+      { k: 'reportLink', label: '🔗 in the series window can link a study on the report', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Presses OnePacs’s own Link Study icon for that study in the open report’s Study History. OnePacs can’t link an exam that is already reported; the panel says so. OnePacs’s warning is shown to you with its own buttons and is never answered for you. It never unlinks: use the icon in Study History. Off: 🔗 only shows the study blue here.' },
       { k: 'priorImpression', label: 'Prior’s impression box (key or ring chip on a prior’s pane)', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Shows the prior’s IMPRESSION and who signed it, read from the reporting window (needs this case’s report open there). Nothing is saved or edited. The box covers part of the image only while open; drag it anywhere, close with ✕ or Esc.' },
       { k: 'impressionW', label: 'Impression box width', type: 'num', min: 280, max: 800, step: 10, unit: 'px' },
       { k: 'impressionSr', label: 'Also read SR reports in the viewer (when OnePacs has none)', type: 'bool', help: 'SR studies are matched to the prior by date and description; an SR inside the prior\u2019s own study counts first.' },
@@ -5579,7 +5579,7 @@
       show({ text: 'Looking for this case\u2019s report\u2026' });
       swLinkRun(inf, (m) => {
         if (LKP.el !== box) return;
-        if (m.state === 'working') { show({ text: m.ticking ? 'Ticking it as a comparison first (OnePacs needs that to link)\u2026' : 'Pressing Link Study in the report\u2026' }); return; }
+        if (m.state === 'working') { show({ text: 'Pressing Link Study in the report\u2026' }); return; }
         if (m.state === 'ask') {
           LKP.busy = true;
           const send = (i) => () => { show({ text: 'Sending your answer to OnePacs\u2026' }); m.answer(i); };
@@ -12155,10 +12155,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       return { ok, title, text, buttons, sig: JSON.stringify([title, text, buttons.map((b) => b.label)]) };
     }
     const linkIcon = (row) => [...row.querySelectorAll('.x-action-col-icon, [class*="op-study-"]')].find((n) => /op-study-unlinked/.test(String(n.className)) && !/x-(item|action-col)-disabled|x-hidden/.test(String(n.className))) || null;
-    // v4.25.2: OnePacs grays its link icon out for a study that isn't ticked as a comparison (dragging
-    // the study into the viewer ticked it, which is why linking worked only after that).
-    const linkIconGray = (row) => [...row.querySelectorAll('.x-action-col-7, [class*="op-study-unlinked"]')].some((n) => /op-study-unlinked|x-(item|action-col)-disabled/.test(String(n.className)) && linkShown(n));
-    const linkTick = (row) => { const tg = findToggle(row); return tg && !isOn(tg) && !tg.classList.contains('x-item-disabled') ? tg : null; };
+    // OnePacs grays its link icon out for an exam that is already reported: it can't be linked to an
+    // open one. The panel says so instead of "no link icon". Nothing is pressed.
+    const linkIconGray = (row) => [...row.querySelectorAll('.x-action-col-7, [class*="op-study-unlinked"]')].some((n) => /x-(item|action-col)-disabled/.test(String(n.className)));
+    const linkReported = (rec) => { try { return rec.get('reportCompletedTime') != null || /^(read|final|reported|complete)/i.test(String(rec.get('studyStatus') || '')); } catch (e) { return false; } };
     const linkRowNow = (uid) => { rowsMemo.t = 0; const r = rowOfUid(rows(), uid); return r ? r.row : null; };
     const linkRec = (uid) => { const P = priorsRecords(); return P && P.recs ? P.recs.find((x) => { try { return String(x.get('studyInstanceUID') || '') === uid; } catch (e) { return false; } }) : null; };
     const linkIsOn = (uid) => { const r = linkRec(uid); return !!r && r.get('studyLinkStatus') === true; };
@@ -12174,10 +12174,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (!row) return no('its Study History row is not on screen in the reporting window. Scroll to it there, then try again.');
       if (rowIsCur(row)) return no('that is the study this report is for.');
       const icon = linkIcon(row);
-      const tick = !icon && linkIconGray(row) ? linkTick(row) : null;
-      if (!icon && !tick) return no(linkIconGray(row) ? 'OnePacs has its link icon grayed out for this study, so it can\u2019t be linked right now.' : 'OnePacs shows no link icon for this study, so it can\u2019t be linked from here.');
+      if (!icon && linkIconGray(row)) return no(linkReported(linkRec(q.uid)) ? 'this exam is already reported, and OnePacs can\u2019t link a reported exam to an open one.' : 'OnePacs has the link icon grayed out for this exam. It can\u2019t link an exam that is already reported.');
+      if (!icon) return no('OnePacs shows no link icon for this study, so it can\u2019t be linked from here.');
       if (linkDialogs().length && [...document.querySelectorAll('.x-mask')].some(linkShown)) return no('OnePacs already has a window open on the report. Close it there first.');
-      return { state: 'here', icon, tick };
+      return { state: 'here', icon };
     }
     let linkJob = null;
     function linkMsg(q, post) {
@@ -12198,9 +12198,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (c.state !== 'here') return say2({ state: c.state, why: c.why });
       if (linkJob) clearInterval(linkJob.timer);
       const j = linkJob = { id: q.id, step: 0, dlg: null, sig: '', picked: '', before: new Set(linkDialogs()), since: Date.now(), t0: Date.now(), timer: 0 };
-      say2({ state: 'working', ticking: !!c.tick });
-      const finish = (m) => { clearInterval(j.timer); if (c.tick && m.state === 'no') m = Object.assign({}, m, { why: m.why + ' It is now ticked as a comparison on the report; untick it in Study History if you don\u2019t want that.' }); if (linkJob === j) linkJob = null; say2(m); say('link: ' + m.state); };
-      const watch = () => { j.timer = setInterval(() => {
+      say2({ state: 'working' });
+      const finish = (m) => { clearInterval(j.timer); if (linkJob === j) linkJob = null; say2(m); say('link: ' + m.state); };
+      j.timer = setInterval(() => {
         if (linkIsOn(q.uid)) { lastNote = 'linked from the series window'; finish({ state: 'linked' }); lnkLast = ''; try { rowsMemo.t = 0; linkedTick(); } catch (e) {} badge(); return; }
         const open = linkDialogs().filter((d) => !j.before.has(d));   // a window that was open all along is not the warning
         if (j.dlg && open.includes(j.dlg) && linkDialogRead(j.dlg).sig === j.sig) { j.since = Date.now(); if (Date.now() - j.t0 > 15 * 60e3) finish({ state: 'no', why: 'OnePacs\u2019s warning is still waiting in the reporting window.' }); return; }
@@ -12213,19 +12213,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           return;
         }
         if (Date.now() - j.since > 6000) finish({ state: 'no', why: j.step ? 'the warning was closed' + (j.picked ? ' (you picked \u201c' + j.picked + '\u201d)' : '') + ' and OnePacs still shows the study as not linked.' : 'OnePacs did not react to the link icon. Use the icon in Study History.' });
-      }, 200); };
-      if (c.icon) { watch(); pressEl(c.icon); return; }
-      // Grayed out: tick the study as a comparison (only ever ON), wait for OnePacs to light the
-      // icon up, check everything again, then press it.
-      pressEl(c.tick);
-      j.timer = setInterval(() => {
-        const row = linkRowNow(q.uid);
-        if (!row || !linkIcon(row)) { if (Date.now() - j.t0 > 6000) finish({ state: 'no', why: 'OnePacs kept its link icon grayed out for this study.' }); return; }
-        const c2 = linkCheck(q);
-        if (!c2 || !c2.icon) { finish({ state: c2 && c2.state === 'linked' ? 'linked' : 'no', why: (c2 && c2.why) || 'the report changed. Try again.' }); return; }
-        clearInterval(j.timer); lastNote = 'ticked as a comparison to link it'; j.before = new Set(linkDialogs()); j.since = Date.now();
-        say2({ state: 'working' }); watch(); pressEl(c2.icon);
       }, 200);
+      pressEl(c.icon);
     }
     let lnkLast = '', lnkInfo = 'not checked yet';
     function linkedRows() {
