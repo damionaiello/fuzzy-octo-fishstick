@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.31.0
+// @version      4.32.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.31.0';
+  const SCRIPT_VERSION = '4.32.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -207,9 +207,9 @@
     winPlace: true,             // v3.22: viewer fills the main monitor, series window takes half of another monitor
     reportRemember: true,       // v3.85: reporting/dictation window reopens where it was last left
     viewerSize: 'remember',     // v3.68: 'remember' (where the radiologist last left it), 'monitor' (fill the viewer monitor), 'span' (all monitors), 'leave' (don't move it)
-    viewerScreen: 'primary',    // monitor for the viewer: 'primary' (main), 'leftmost', 'rightmost' or '1','2'… counted from the left
+    viewerScreen: 'primary',    // monitor for the viewer: 'primary' (main), 'leftmost', 'rightmost', '1','2'… counted from the left, or 'last' (v4.32: where it was last left)
     swScreen: 'leftmost',       // monitor for the series window (same choices)
-    swHalf: 'r',                // half of that monitor: 'r' (right, nearest the main monitor), 'l' (left) or 'full'
+    swHalf: 'r',                // half of that monitor: 'r' (right, nearest the main monitor), 'l' (left), 'full', or 'remember' (v4.32: the size and place it was last left at)
     swMapH: 252,                // pane map height (drag the grip under it); v3.54.1: bigger default (was 132)
     swMaxStudies: 6,
     priorSeriesKeys: true,      // Page Up/Down = Previous/Next Series also for priors (viewer only)
@@ -2368,6 +2368,7 @@
   const swAside = () => { try { const d = swDoc(), m = d && d.querySelector('main'); if (m) m.style.setProperty('--asideW', (cfg.swAsideW || 260) + 'px'); if (d) swColorVars(d); } catch (e) {} };
   const recolor = () => { refreshPanes(); try { const d = swDoc(); if (d) { swColorVars(d); swRender(); swMapRender(true); } } catch (e) {} };
   const relayout = () => { try { if (cfg.customLayout) { removeLayout(); layoutTick(); } } catch (e) {} };
+  const SCREENS_LAST = [['last', 'Remember where I leave it'], ['primary', 'Main monitor'], ['leftmost', 'Left-most'], ['rightmost', 'Right-most'], ['1', 'Monitor 1 (from left)'], ['2', 'Monitor 2'], ['3', 'Monitor 3']];   // v4.32: the two window drop-downs
   const SCREENS = [['primary', 'Main monitor'], ['leftmost', 'Left-most'], ['rightmost', 'Right-most'], ['1', 'Monitor 1 (from left)'], ['2', 'Monitor 2'], ['3', 'Monitor 3']];
   const chordItem = (name, label) => ({
     label, type: 'select', help: 'Hold both buttons on an image and drag.',
@@ -2500,9 +2501,9 @@
       { k: 'winPlace', label: 'Open windows on set monitors', type: 'bool', help: 'Viewer fills its monitor; the series window takes half of another. Needs Chrome’s Window management permission.', when: 'next window open' },
       { k: 'reportRemember', label: 'Reporting window opens where I last left it', type: 'bool', help: 'The reporting/dictation window goes back to the size and place you last left it. Applies the next time it opens.', when: 'next window open' },
       { k: 'viewerSize', label: 'Viewer window size', type: 'select', opts: [['remember', 'Remember where I leave it (can span monitors)'], ['monitor', 'Fill the viewer monitor'], ['span', 'Stretch across all monitors'], ['leave', 'Don\u2019t move or resize it']], help: 'Remember: the viewer reopens at the size and place you last left it, even stretched over several screens. Until you move it, it fills the viewer monitor.', when: 'next window open' },
-      { k: 'viewerScreen', label: 'Viewer monitor', type: 'select', opts: SCREENS, when: 'next window open' },
-      { k: 'swScreen', label: 'Series window monitor', type: 'select', opts: SCREENS, when: 'next window open' },
-      { k: 'swHalf', label: 'Series window size', type: 'select', opts: [['r', 'Right half'], ['l', 'Left half'], ['full', 'Full screen']], when: 'next window open' },
+      { k: 'viewerScreen', label: 'Viewer monitor', type: 'select', opts: SCREENS_LAST, help: 'Remember where I leave it: the viewer reopens on the monitor where you last left it. With Viewer window size on Remember it also keeps the exact size and place; with Fill it fills that monitor.', when: 'next window open' },
+      { k: 'swScreen', label: 'Series window monitor', type: 'select', opts: SCREENS_LAST, help: 'Remember where I leave it: the series window reopens on the monitor where you last left it. With Series window size on Remember it also keeps the exact size and place; with a half or Full screen it takes that part of that monitor.', when: 'next window open' },
+      { k: 'swHalf', label: 'Series window size', type: 'select', opts: [['remember', 'Remember where I leave it'], ['r', 'Right half'], ['l', 'Left half'], ['full', 'Full screen']], help: 'Remember where I leave it: the series window reopens at the size and place you last left it. Until you move it, it takes the right half of its monitor.', when: 'next window open' },
       { label: 'Put the windows on their monitors now', type: 'action', run: async () => { const r = await placeWindows(true, 'settings'); toast('Windows: ' + r, 4000); } },
       { label: 'Forget the remembered viewer size', type: 'action', run: () => { viewerGeomForget(); toast('Viewer size forgotten. It fills the viewer monitor until you move it.', 3500); } },
     ] },
@@ -5887,10 +5888,29 @@
       return 'moved';
     } catch (e) { return 'failed: ' + e.message; }
   }
+  // Is a good part of this rectangle on a monitor that exists now?
+  function rectOnScreens(g, ss) {
+    return ss.some((s) => Math.min(g.x + g.w, s.availLeft + s.availWidth) - Math.max(g.x, s.availLeft) > 150 && Math.min(g.y + g.h, s.availTop + s.availHeight) - Math.max(g.y, s.availTop) > 150);
+  }
+  // v4.32: the series window can go back to where it was last left, like the viewer.
+  //   Series window size "Remember where I leave it" (cfg.swHalf 'remember'): the exact size and
+  //     place it was last left at (cfg.swPos, kept up to date while it is open). Nothing saved
+  //     yet, or that place is no longer on a monitor: the right half of its monitor.
+  //   Series window monitor "Remember where I leave it" (cfg.swScreen 'last'): the monitor that
+  //     holds most of that place; nothing saved yet: the left-most one.
+  function swPosGet() { const p = cfg.swPos; return p && p.w > 200 && p.h > 200 && p.x != null && p.y != null && p.x > -30000 && p.y > -30000 ? p : null; }
   function swArea() {
-    if (cfg.winPlace === false || !screensCache || (screensCache.screens || []).length < 2) return null;
-    const s = pickScreen(screensCache, cfg.swScreen || 'leftmost');
-    return s ? screenArea(s, cfg.swHalf || 'r') : null;
+    const ss = screensCache && screensCache.screens ? [...screensCache.screens] : [];
+    const p = swPosGet(), half = cfg.swHalf || 'r';
+    if (half === 'remember' && p && (!ss.length || rectOnScreens(p, ss))) return { x: p.x, y: p.y, w: p.w, h: p.h };
+    if (cfg.winPlace === false || ss.length < 2) return null;
+    let s = null;
+    if (cfg.swScreen === 'last' && p) {
+      let bestA = 0;
+      for (const c of ss) { const a = Math.max(0, Math.min(p.x + p.w, c.availLeft + c.availWidth) - Math.max(p.x, c.availLeft)) * Math.max(0, Math.min(p.y + p.h, c.availTop + c.availHeight) - Math.max(p.y, c.availTop)); if (a > bestA) { bestA = a; s = c; } }
+    }
+    if (!s) s = pickScreen(screensCache, cfg.swScreen === 'last' ? 'leftmost' : (cfg.swScreen || 'leftmost'));
+    return s ? screenArea(s, half === 'remember' ? 'r' : half) : null;
   }
   async function placeWindows(ask, why) {
     if (cfg.winPlace === false) return 'off';
@@ -5911,7 +5931,7 @@
       return 'no monitor access (' + st + ')';
     }
     const n = (d.screens || []).length;
-    const vs = pickScreen(d, cfg.viewerScreen || 'primary');
+    const vs = viewerScreenPick(d);
     const out = [n + ' monitor(s)'];
     const va = viewerArea(d, vs);
     if (va) { geomQuietUntil = Date.now() + 2500; geomArm(); out.push('viewer ' + va.how + ' ' + placeWin(window, va)); }
@@ -5935,6 +5955,22 @@
   function geomArm() { geomBase = null; geomSeen = null; const tok = ++geomArmTok; setTimeout(() => { if (tok === geomArmTok && geomBase === null) geomBase = [window.screenX, window.screenY, window.outerWidth, window.outerHeight].join(','); }, 1000); }
   function viewerGeomGet() { try { const g = JSON.parse(GM_getValue(GEOM_KEY, 'null')); return g && g.w > 200 && g.h > 200 ? g : null; } catch (e) { return null; } }
   function viewerGeomForget() { try { GM_deleteValue(GEOM_KEY); } catch (e) {} geomSeen = null; }
+  // v4.32: Viewer monitor "Remember where I leave it" ('last') = the monitor that holds most of the place the viewer
+  // was last left at; nothing remembered yet = the monitor it is on now.
+  function viewerScreenPick(d) {
+    if (cfg.viewerScreen !== 'last') return pickScreen(d, cfg.viewerScreen || 'primary');
+    const ss = d && d.screens ? [...d.screens] : [];
+    const g = viewerGeomGet();
+    let best = null, bestA = 0;
+    if (g) for (const s of ss) {
+      const a = Math.max(0, Math.min(g.x + g.w, s.availLeft + s.availWidth) - Math.max(g.x, s.availLeft)) * Math.max(0, Math.min(g.y + g.h, s.availTop + s.availHeight) - Math.max(g.y, s.availTop));
+      if (a > bestA) { bestA = a; best = s; }
+    }
+    if (best) return best;
+    const c = d && d.currentScreen;
+    return (c && (ss.find((s) => s === c) || ss.find((s) => s.availLeft === c.availLeft && s.availTop === c.availTop))) || c || pickScreen(d, 'primary');
+  }
+  const geomWanted = () => (cfg.viewerSize || 'remember') === 'remember' || cfg.viewerScreen === 'last';   // who needs the last place kept
   function viewerArea(d, vs) {
     const mode = cfg.viewerSize || 'remember';
     if (mode === 'leave') return null;
@@ -5947,13 +5983,13 @@
     if (mode === 'remember') {
       const g = viewerGeomGet();
       // Use it only if a good part of it is still on a monitor that exists now.
-      const onScreen = g && ss.some((s) => Math.min(g.x + g.w, s.availLeft + s.availWidth) - Math.max(g.x, s.availLeft) > 150 && Math.min(g.y + g.h, s.availTop + s.availHeight) - Math.max(g.y, s.availTop) > 150);
+      const onScreen = g && rectOnScreens(g, ss);
       if (onScreen) return { x: g.x, y: g.y, w: g.w, h: g.h, how: 'remembered' };
     }
     return vs ? Object.assign(screenArea(vs, 'full'), { how: 'monitor' }) : null;
   }
   function viewerGeomTrack(leaving) {
-    if ((cfg.viewerSize || 'remember') !== 'remember' || !ownWindow(window)) return;
+    if (!geomWanted() || !ownWindow(window)) return;
     if (leaving !== true && Date.now() < geomQuietUntil) return;
     if (document.fullscreenElement || (screen.width === window.outerWidth && screen.height === window.outerHeight && window.innerHeight >= screen.height - 2)) return;   // F11 / fullscreen
     const g = { x: window.screenX, y: window.screenY, w: window.outerWidth, h: window.outerHeight };
@@ -6002,7 +6038,7 @@
   function swOpen() {
     if (swDoc()) { try { swWin.focus(); } catch (e) {} return; }
     const area = swArea();     // v3.22: half of the chosen monitor, when Chrome allows it
-    const p = area || cfg.swPos || {};
+    const p = area || (cfg.swHalf === 'remember' ? null : cfg.swPos) || {};   // (Remember: swArea already checked swPos)
     const w0 = p.w || 980, h0 = p.h || Math.min(760, screen.availHeight - 80);
     const feat = 'popup=yes,width=' + w0 + ',height=' + h0 +
       (p.x != null ? ',left=' + p.x + ',top=' + p.y : ',left=' + Math.max(0, (window.screenX || 0) + 60) + ',top=' + ((window.screenY || 0) + 60));
@@ -6493,7 +6529,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       try {
         const p = { x: swWin.screenX, y: swWin.screenY, w: swWin.outerWidth, h: swWin.outerHeight };   // used when monitor placement is off or not allowed
         const o = cfg.swPos || {};
-        if (p.w > 200 && (p.x !== o.x || p.y !== o.y || p.w !== o.w || p.h !== o.h)) { cfg.swPos = p; save(); }
+        if (p.w > 200 && p.x > -30000 && p.y > -30000 && (p.x !== o.x || p.y !== o.y || p.w !== o.w || p.h !== o.h)) { cfg.swPos = p; save(); }
       } catch (e) {}
       // Still showing "not found" (the list wasn't ready, or OnePacs swapped it out): look again.
       const d = swDoc();
