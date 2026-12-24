@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.34.0
+// @version      4.35.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -59,7 +59,8 @@
 //     toolbar controls, window positions, and two small per-study lists built by using
 //     the features: which study planes scroll reversed (by study id) and the series
 //     order dragged in the series window (by the study's date and description). Both
-//     are capped and are left out of settings backups.
+//     are capped and are left out of settings backups. Since v4.35.0 each OnePacs user has
+//     their own copy, kept under a short scrambled code of the user id (never the id itself).
 //   - In the OnePacs site's own browser storage: two short hand-off notes between the
 //     viewer and the reporting window (date, time and description of priors viewed in
 //     the last 2 hours; the exams linked on the open report) and a small log of slow
@@ -69,7 +70,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.34.0';
+  const SCRIPT_VERSION = '4.35.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -328,7 +329,52 @@
     panSteps: [],
   };
 
-  const KEY = 'onepacs-pan-revert-config';
+  // v4.35.0 (owner, Dec 24): a PC shared by several radiologists has one Chrome profile, so everybody
+  // used one set of settings. Now each OnePacs user has their own, on that PC. OnePacs keeps the
+  // requests its viewers were opened with in the site's storage, and each says which user opened it
+  // (checked on real OnePacs: the id stays the same over many sign-ins and differs between people).
+  //   Viewer: the user of the request in its own address. Not found = not known; the last request
+  //   may be somebody else's. Reporting window: it has no request, so the user who opened the last viewer.
+  // Not known = the shared settings, as before v4.35.0. A user's first set is a copy of the shared ones.
+  const KEY_ALL = 'onepacs-pan-revert-config', GEOM_ALL = 'viewerGeom';
+  let cfgUser = '', KEY = KEY_ALL, GEOM_KEY = GEOM_ALL;
+  let whoMemo = { raw: null, path: '', u: '' };
+  function whoNow() {
+    try {
+      let path = location.pathname; try { path = window.top.location.pathname; } catch (e) {}
+      const raw = localStorage.getItem('OPWEBV-studyMetadataRequests') || '';
+      if (raw === whoMemo.raw && path === whoMemo.path) return whoMemo.u;
+      const all = safeParse(raw), viewer = /^\/viewer\//i.test(path);
+      const id = (path.match(/\/view\/([^/?#]+)/) || [])[1];
+      const e = viewer ? (id ? (Array.isArray(all) ? all.filter((x) => x && x.requestId === id).pop() : all[id]) : null)
+        : (Array.isArray(all) ? all[all.length - 1] : null);
+      const q = e && (e.studyMetadataRequest || e), v = q && q.userIdentity && q.userIdentity.userId;
+      let u = '';
+      if ((typeof v === 'string' && v) || typeof v === 'number') {
+        const t = location.host + '|' + v;                  // the two sites number their users on their own
+        let a = 0, b = 5381; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = (Math.imul(a, 31) + c) >>> 0; b = (Math.imul(b, 33) ^ c) >>> 0; }
+        u = 'u' + a.toString(36) + b.toString(36);
+      }
+      whoMemo = { raw, path, u };
+      return u;
+    } catch (e) { return ''; }
+  }
+  // Points the storage names at this user; the first time, their set is copied from the shared one.
+  function cfgUse(u) {
+    const key = KEY_ALL + ':' + u, geom = GEOM_ALL + ':' + u;
+    try {
+      if (!GM_getValue(key, '')) {
+        const first = safeParse(GM_getValue(KEY_ALL, '{}'));
+        // What was seen of ONE user's OnePacs shortcuts is not a setting: this user's list is read afresh.
+        for (const k of ['opSeen', 'opFollowed', 'opNotes', 'opYieldHints']) delete first[k];
+        const g = GM_getValue(GEOM_ALL, ''); if (g) GM_setValue(geom, g);
+        GM_setValue(key, JSON.stringify(first));
+      }
+    } catch (e) { return false; }
+    cfgUser = u; KEY = key; GEOM_KEY = geom;
+    return true;
+  }
+  { const u = whoNow(); if (u) cfgUse(u); }
   const cfg = Object.assign({}, DEFAULTS, safeParse(GM_getValue(KEY, '{}')));
   // v4.34.0 (deep dive row 5): a color setting is a plain #hex value and nothing else. Colors are
   // written into the page's markup, so anything else (from a tampered settings file) is refused on
@@ -443,6 +489,17 @@
     cfgAdopt(out);
     cfgWrite(out);
   }
+  // v4.35.0: the user became known only after the script started, or another user's study was opened
+  // in this window: change over to that user's settings. True if it did.
+  function cfgUserCheck() {
+    const u = whoNow();
+    if (!u || u === cfgUser || !cfgUse(u)) return false;
+    for (const k of Object.keys(cfg)) delete cfg[k];
+    Object.assign(cfg, cfgCopy(DEFAULTS), safeParse(GM_getValue(KEY, '{}')));
+    cfgCleanColors(); migrateCfg();
+    cfgBase = cfgCopy(cfg); cfgSeen = GM_getValue(KEY, '{}');
+    return true;
+  }
   function saveAll() { cfgWrite(cfgCopy(cfg)); }            // Reset and Import: this window's settings, whole
   const isTop = window.top === window;
   const frameTag = isTop ? '' : ' (frame)';
@@ -552,6 +609,7 @@
   function reportCfgRefresh() {
     if (Date.now() - reportCfgAt < 1000) return;
     reportCfgAt = Date.now();
+    cfgUserCheck();   // v4.35.0: the switches of the user who opened the last viewer
     try { const s = safeParse(GM_getValue(KEY, '{}')); for (const k of ['reportCompare', 'reportLinked', 'reportLink', 'callResults', 'priorImpression', 'reportRemember', 'clinicalHistory']) cfg[k] = k in s ? s[k] : DEFAULTS[k]; } catch (e) {}
   }
   // Reporting window: only the comparison-toggle helper runs there, nothing else.
@@ -1874,7 +1932,14 @@
     activateMonitorFill();   // v3.90.0: double-click fills only its own monitor
     every(400, 'default tool watch', watchLeftLabel);
     every(2000, 'OnePacs keys', opTick);   // v3.87: the user's own OnePacs shortcut list
-    every(2000, 'settings from other windows', () => { if (!capturingKey) cfgPull(); });   // v3.88.0
+    every(2000, 'settings from other windows', () => {   // v3.88.0
+      if (capturingKey) return;
+      const prevLayout = !!cfg.customLayout;
+      if (!cfgUserCheck()) { cfgPull(); return; }
+      OPK.prev = OPK.first = null;                 // v4.35.0: this user's shortcut list is looked at afresh
+      liveApplyAll(prevLayout);
+      if (panelEl) { togglePanel(); togglePanel(); }
+    });
     window.addEventListener('keydown', (e) => {
       if (!e.isTrusted || capturingKey || e.repeat) return;
       const h = cfg.layoutHotkey;
@@ -2270,6 +2335,7 @@
   // belong to the Chrome profile and two radiologists can share one. Only a short hash of the
   // viewer's own user id is stored. '' = the viewer does not say who is signed in (old behavior).
   function opUser() {
+    if (cfgUser) return cfgUser;                  // v4.35.0
     try {
       const M = PAGE.Meteor; let u = M && typeof M.userId === 'function' ? M.userId() : '';
       if (!u) { const O = pkg('OHIF'), us = O && O.user; u = us && typeof us.getUserId === 'function' ? us.getUserId() : ''; }
@@ -2419,6 +2485,7 @@
     if (L) R.push('No key: ' + (Object.keys(L.defs).filter((id) => !L.defs[id] || (Array.isArray(L.defs[id]) && !L.defs[id].length)).join(', ') || 'none'));
     const cl = opClashes();
     R.push('Set twice: ' + (cl.length ? cl.map((c) => keyName(c.h) + ' = ' + c.nm + ' + ' + c.ops.map((o) => o.name).join('/') + (c.yields ? ' (OnePacs keeps it)' : ' (script uses it)')).join('; ') : 'none'));
+    R.push('Settings in use: ' + (cfgUser ? 'this OnePacs user\u2019s own' : 'shared by everyone on this PC (OnePacs user not recognized)'));
     R.push('OnePacs user for the shortcut memory: ' + (opUser() ? 'known' : 'not readable on this page, so one memory is shared by everyone on this Chrome profile'));
     R.push('Script keys: ' + SCRIPT_KEYS.map(([ck, nm]) => nm + ' ' + keyName(cfg[ck])).join('; '));
     R.push('Tool keys followed: ' + (Object.entries(cfg.opFollowed || {}).map(([t, s]) => t + '=' + (s || 'none')).join(', ') || 'none yet'));
@@ -3285,7 +3352,8 @@
     const drawFoot = () => {
       ft.textContent = '';
       const total = uniq(pages.flatMap(pageItems)).filter(itemChanged).length;
-      ft.appendChild(mk('span', 'prv-grow', total ? total + ' changed from the default · saved in this browser' : 'All defaults · saved in this browser'));
+      ft.appendChild(mk('span', 'prv-grow', (total ? total + ' changed from the default' : 'All defaults') + (cfgUser ? ' · your own, saved on this PC' : ' · shared by everyone on this PC')));
+      ft.lastChild.title = cfgUser ? 'These settings belong to the person signed in to OnePacs. Others on this PC have their own.' : 'OnePacs did not say who is signed in, so the settings shared by everyone on this PC are in use.';
       const ex = mk('button', 'prv-btn', 'Export…'); ex.type = 'button'; ex.title = 'Save these settings to a file (also copied), to set up another physician or computer'; ex.onclick = exportSettings;
       const im = mk('button', 'prv-btn', 'Import…'); im.type = 'button'; im.title = 'Load settings from an exported file'; im.onclick = importSettings;
       const rs = mk('button', 'prv-btn prv-danger' + (Date.now() < resetArm ? ' prv-arm' : ''), Date.now() < resetArm ? 'Click again to reset' : 'Reset to defaults'); rs.type = 'button';
@@ -6248,7 +6316,7 @@
   // v3.68: the viewer no longer always snaps to one monitor. By default it goes back
   // to the size and place the radiologist last left it (which may span several
   // monitors); 'monitor' keeps the old behavior, 'span' covers every monitor.
-  const GEOM_KEY = 'viewerGeom';   // its own key: changes often, kept out of settings backups
+  // Kept under GEOM_KEY (top of the script; one for each user): its own key, because it changes often, and kept out of settings backups.
   let geomQuietUntil = 0, geomSeen = null, geomSeenAt = 0, geomBase = null, geomArmTok = 0;
   // v3.86.0: geomBase is the rectangle the viewer opened at, or the one this script placed it at
   // (read one second after, once the move has landed). Only a rectangle that differs from it was
