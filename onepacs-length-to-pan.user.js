@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.29.0
+// @version      4.28.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.29.0';
+  const SCRIPT_VERSION = '4.28.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -6136,10 +6136,11 @@ main{display:grid;grid-template-columns:var(--asideW,260px) minmax(0,1fr);min-he
 #vgrip:hover::after,#vgrip.on::after{background:var(--blue);height:64px}
 body.resizing-x{cursor:ew-resize}body.resizing-x *{user-select:none}
 aside{border-right:.5px solid var(--line);display:flex;flex-direction:column;min-height:0}
-.ah{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:12px 8px 6px 12px}
-.mbtn{border:0;border-radius:7px;padding:4px 5px;background:rgba(118,118,128,.24);color:var(--txt);font:600 11px/1.2 inherit;font-family:inherit;cursor:pointer}
+.ah{display:flex;flex-wrap:wrap;align-items:center;gap:6px 4px;padding:10px 8px 6px 12px}
+.mbtn{flex:1 1 0;min-width:0;border:0;border-radius:7px;padding:5px 0;text-align:center;background:rgba(118,118,128,.24);color:var(--txt);font:600 11px/1.2 inherit;font-family:inherit;cursor:pointer}
 .mbtn:hover{background:rgba(118,118,128,.4)}.mbtn.nil{opacity:.45}.mbtn.on{background:var(--blue);color:#fff;opacity:1}
-.ah #rbtn{margin-left:auto;padding:3px 6px;gap:4px}
+.ah .mrow{display:flex;gap:4px;flex:1 0 100%}
+.ah #rbtn{margin-left:auto}
 #hidn{display:none;flex:none;margin:4px 12px 10px;border:0;border-radius:7px;padding:6px 8px;background:rgba(118,118,128,.24);color:var(--txt);font:600 11.5px/1.2 inherit;font-family:inherit;cursor:pointer}
 #hidn.on{display:block}#hidn:hover{background:rgba(118,118,128,.4)}
 .seg{display:flex;margin:12px;padding:2px;border-radius:8px;background:rgba(118,118,128,.24);position:relative}
@@ -6288,14 +6289,21 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const u = histCurUid(); if (!u) return;
     if (!swFiltUid) swFiltUid = u; else if (u !== swFiltUid) swFiltOff();
   }
-  const SW_MOD_BTNS = ['CT', 'XR', 'US', 'MR'];
+  const SW_MOD_BTNS = ['CT', 'XR', 'US', 'MR', 'MG', 'NM'];
+  const SW_MOD_TIP = { XR: 'plain film and fluoroscopy', MG: 'mammography', NM: 'nuclear medicine and PET', CT: 'CT and PET' };
   // XR = every plain-film and fluoroscopy code. A null code says nothing about the modality.
   const SW_MOD_OF = { CT: 'CT', MR: 'MR', MRA: 'MR', US: 'US', IVUS: 'US', XR: 'XR', CR: 'XR', DX: 'XR', DR: 'XR', RG: 'XR', RF: 'XR', FL: 'XR', DF: 'XR', XA: 'XR', XF: 'XR',
-    PT: 'other', NM: 'other', MG: 'other', BMD: 'other' };
+    MG: 'MG', NM: 'NM', PT: 'PET', PET: 'PET', BMD: 'other' };
   // The buttons a study belongs to. OnePacs shows a study with several modalities as "CT, SR" in
   // front of its name, with an empty modality box, so those codes are read from the name; with no
   // usable code at all the words of the name decide. An empty set = can't tell.
+  // A PET exam belongs to both CT and NM, whether its codes or its name say it is one.
   function swModGroups(s) {
+    const g = swModCodes(s);
+    if (g.delete('PET') || /\bPET\b/.test(String(s.desc || '').toUpperCase())) { g.add('CT'); g.add('NM'); }
+    return g;
+  }
+  function swModCodes(s) {
     const of = (t) => new Set(String(t || '').toUpperCase().split(/[^A-Z]+/).map((c) => (Object.prototype.hasOwnProperty.call(SW_MOD_OF, c) ? SW_MOD_OF[c] : '')).filter(Boolean));
     let g = of(s.mod); if (g.size) return g;
     const d = String(s.desc || '').toUpperCase();
@@ -6305,6 +6313,8 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (/\bCTA?\b|\bCAT SCAN\b|COMPUTED TOMO/.test(d)) g.add('CT');
     if (/\bMR[IAV]?\b|MAGNETIC RES/.test(d)) g.add('MR');
     if (/\bUS\b|ULTRASOUND|SONOGRA|DOPPLER/.test(d)) g.add('US');
+    if (/\bMG\b|MAMMO|TOMOSYNTHESIS/.test(d)) g.add('MG');
+    if (/\bNM\b|NUCLEAR|SCINTIGRA|\bSPECT\b|\bBONE SCAN\b|\bHIDA\b|GASTRIC EMPTYING/.test(d)) g.add('NM');
     if (!g.size && /\b(XR|X-?RAYS?|CR|DX|RF|FL|FLUORO\w*|RADIOGRAPH\w*|PORTABLE|\d+ VIEWS?|BARIUM|ESOPHAGRAM|UPPER GI|UGI|SWALLOW|CYSTOGRAM|VCUG|HYSTEROSALPINGOGRAM|HSG)\b/.test(d)) g.add('XR');
     return g;
   }
@@ -6348,7 +6358,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     } catch (e) {}
     doc.body.innerHTML =
       '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay">' + swQlayHtml() + '</div><div id="map"></div><button id="crb" type="button" hidden></button></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
-      '<main><aside><div class="ah">' + SW_MOD_BTNS.map((m) => '<button class="mbtn" data-m="' + m + '" aria-pressed="false" title="Show only ' + (m === 'XR' ? 'plain films and fluoroscopy' : m) + ' priors. Pick more than one if you like. Turns itself off for the next study.">' + m + '</button>').join('') + '<button id="rbtn" title="Show only priors of the same body region as the current study. Turns itself off for the next study."><span class="sw"></span>Relevant</button></div><div id="list"></div><button id="hidn" title="Show every prior again"></button></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
+      '<main><aside><div class="ah"><div class="mrow">' + SW_MOD_BTNS.map((m) => '<button class="mbtn" data-m="' + m + '" aria-pressed="false" title="Show only ' + (SW_MOD_TIP[m] || m) + ' priors. Pick more than one if you like. Turns itself off for the next study.">' + m + '</button>').join('') + '</div><span>Studies</span><button id="rbtn" title="Show only priors of the same body region as the current study. Turns itself off for the next study."><span class="sw"></span>Relevant</button></div><div id="list"></div><button id="hidn" title="Show every prior again"></button></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
       '<section id="strips"></section></main></div><div id="toast"></div>';
     swSel = null; swExpandedByUs = new Set(); swFiltOff();
     // Fill the left or right half of the screen the window is on.

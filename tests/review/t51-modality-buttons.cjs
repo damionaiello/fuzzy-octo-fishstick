@@ -1,4 +1,4 @@
-// The CT / XR / US / MR buttons over the series window's study list: which priors each one shows,
+// The CT / XR / US / MR / MG / NM buttons over the series window's study list: which priors each one shows,
 // several at once, together with "Relevant", what always stays listed, and that they last for one
 // study only. Also: the list's dates are 13 px and share a baseline with the time beside them.
 const fs = require('fs');
@@ -20,6 +20,9 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
       S(5, 'Jul 23, 2026 12:41:00 CDT', '20260723', '124100', 'MR', 'MRA NECK'),
       S(6, 'Jul 23, 2026 12:27:00 CDT', '20260723', '122700', 'RF', 'ESOPHAGRAM'),
       S(7, 'Aug 13, 2025 14:45:00 CDT', '20250813', '144500', 'OT', 'OUTSIDE STUDY'),
+      S(9, 'May 06, 2025 08:00:00 CDT', '20250506', '080000', 'PT, CT', 'SKULL TO THIGH'),
+      S(10, 'Apr 02, 2025 08:00:00 CDT', '20250402', '080000', 'MG', 'MAMMO SCREENING'),
+      S(11, 'Apr 01, 2025 08:00:00 CDT', '20250401', '080000', 'NM', 'WHOLE BODY'),
       S(8, 'Mar 04, 2024 09:10:00 CST', '20240304', '091000', 'CT', 'CT SPINE LUMBAR'),
     ];
     window.__MOCK_PANES = [[0, 0], [0, 0], [0, 0], [0, 0]];
@@ -37,7 +40,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     await sleep(2500);
     return { vp, pop };
   };
-  const NAMES = ['CHEST AP', 'RENAL', 'CTA', 'MRA', 'ESOPHAGRAM', 'OUTSIDE', 'SPINE'];
+  const NAMES = ['CHEST AP', 'RENAL', 'CTA', 'MRA', 'ESOPHAGRAM', 'OUTSIDE', 'SKULL', 'MAMMO', 'WHOLE', 'SPINE'];
   const look = async (pop) => {
     const r = await pop.evaluate(() => {
       const h = document.getElementById('hidn');
@@ -61,19 +64,24 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   let r = await look(pop);
   R.check('T51a all off at the start, every study listed', r.list === ALL && r.on === '' && r.hidden === '', r);
   const row = await pop.evaluate(() => {
-    const b = [...document.querySelectorAll('.ah button')], right = document.querySelector('aside').getBoundingClientRect().right;
-    const mids = b.map((x) => { const q = x.getBoundingClientRect(); return (q.top + q.bottom) / 2; });
-    return { text: b.map((x) => x.textContent).join(), spread: Math.max(...mids) - Math.min(...mids), fits: b.every((x) => x.getBoundingClientRect().right <= right) };
+    const b = [...document.querySelectorAll('.mbtn')].map((x) => ({ t: x.textContent, r: x.getBoundingClientRect(), cut: x.scrollWidth > x.clientWidth + 1 }));
+    const a = document.querySelector('aside').getBoundingClientRect(), rel = document.getElementById('rbtn').getBoundingClientRect();
+    return { text: b.map((x) => x.t).join(), oneRow: b.every((x) => x.r.top === b[0].r.top), narrowest: Math.min(...b.map((x) => x.r.width)), cut: b.some((x) => x.cut),
+      inside: b.every((x) => x.r.right <= a.right) && rel.right <= a.right, below: rel.top >= b[0].r.bottom, head: document.querySelector('.ah').offsetHeight };
   });
-  R.check('T51a CT, XR, US, MR and Relevant in one row at the normal width', row.text === 'CT,XR,US,MR,Relevant' && row.spread < 2 && row.fits, row);
+  R.check('T51a the six modalities share one row, Relevant right below', row.text === 'CT,XR,US,MR,MG,NM' && row.oneRow && row.narrowest >= 30 && !row.cut && row.inside && row.below && row.head < 75, row);
   r = await mod(pop, 'CT');
-  R.check('T51a CT: also "CT, OT"; the current study and the unknown modality stay', r.on === 'CT' && r.list === 'CHEST AP|CTA|OUTSIDE|SPINE' && r.hidden === '3 priors hidden \u00b7 Show all', r);
+  R.check('T51a CT: also "CT, OT"; the current study and the unknown modality stay', r.on === 'CT' && r.list === 'CHEST AP|CTA|OUTSIDE|SKULL|SPINE' && r.hidden === '5 priors hidden \u00b7 Show all', r);
   r = await mod(pop, 'US');
-  R.check('T51a CT and US together, "US, SR" counts as US', r.on === 'CT US' && r.list === 'CHEST AP|RENAL|CTA|OUTSIDE|SPINE', r);
+  R.check('T51a CT and US together, "US, SR" counts as US', r.on === 'CT US' && r.list === 'CHEST AP|RENAL|CTA|OUTSIDE|SKULL|SPINE', r);
   await mod(pop, 'CT'); await mod(pop, 'US'); r = await mod(pop, 'XR');
   R.check('T51a XR covers fluoroscopy', r.on === 'XR' && r.list === 'CHEST AP|ESOPHAGRAM|OUTSIDE', r);
   await mod(pop, 'XR'); r = await mod(pop, 'MR');
   R.check('T51a MR', r.on === 'MR' && r.list === 'CHEST AP|MRA|OUTSIDE', r);
+  await mod(pop, 'MR'); r = await mod(pop, 'MG');
+  R.check('T51a MG', r.on === 'MG' && r.list === 'CHEST AP|OUTSIDE|MAMMO', r);
+  await mod(pop, 'MG'); r = await mod(pop, 'NM');
+  R.check('T51a NM also lists the PET exam, as CT does', r.on === 'NM' && r.list === 'CHEST AP|OUTSIDE|SKULL|WHOLE', r);
   r = await press(pop, '#hidn');
   R.check('T51a "Show all" switches everything off', r.list === ALL && r.on === '' && r.hidden === '', r);
 
@@ -83,7 +91,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   await press(pop, '#hidn');
   await (await pop.$$('#list .study'))[3].click(); await sleep(900);
   r = await mod(pop, 'CT');
-  R.check('T51b a ticked MR stays listed', r.list === 'CHEST AP|CTA|MRA|OUTSIDE|SPINE', r);
+  R.check('T51b a ticked MR stays listed', r.list === 'CHEST AP|CTA|MRA|OUTSIDE|SKULL|SPINE', r);
 
   console.log('T51c one study only');
   await vp.evaluate(() => window.__T.save());
@@ -98,7 +106,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   R.check('T51c another current study on the same page turns them off', r.on === '' && r.list.split('|').length === NAMES.length, r);
 
   console.log('T51d which button a study belongs to');
-  const CASES = [['CR', '', 'XR'], ['DX', '', 'XR'], ['DR', '', 'XR'], ['RG', '', 'XR'], ['RF', '', 'XR'], ['XA', '', 'XR'], ['', 'DX, PR XR CHEST AP', 'XR'], ['PT, CT', 'PET', 'CT+other'], ['', 'CT, SR HEAD^TRAUMA', 'CT'], ['SR', 'CT ABDOMEN', 'CT'], ['', 'CHEST, PA AND LATERAL 2 VIEWS', 'XR'], ['MG', 'MAMMO', 'other'], ['NM', 'BONE SCAN', 'other'], ['', 'MR ARTHROGRAM', 'MR'], ['OT', 'SCAN', ''], ['', '', '']];
+  const CASES = [['CR', '', 'XR'], ['DX', '', 'XR'], ['DR', '', 'XR'], ['RG', '', 'XR'], ['RF', '', 'XR'], ['XA', '', 'XR'], ['', 'DX, PR XR CHEST AP', 'XR'], ['PT, CT', 'PET', 'CT+NM'], ['PT', 'SKULL TO THIGH', 'CT+NM'], ['CT', 'PET/CT WHOLE BODY', 'CT+NM'], ['', 'PT, CT SKULL TO THIGH', 'CT+NM'], ['', 'PET WHOLE BODY', 'CT+NM'], ['NM, CT', 'SPECT', 'CT+NM'], ['MG, SR', '', 'MG'], ['', 'MAMMO SCREENING', 'MG'], ['', 'NM BONE SCAN', 'NM'], ['BMD', 'DEXA', 'other'], ['', 'CT, SR HEAD^TRAUMA', 'CT'], ['SR', 'CT ABDOMEN', 'CT'], ['', 'CHEST, PA AND LATERAL 2 VIEWS', 'XR'], ['MG', 'MAMMO', 'MG'], ['NM', 'BONE SCAN', 'NM'], ['', 'MR ARTHROGRAM', 'MR'], ['OT', 'SCAN', ''], ['', '', '']];
   const got = await vp.evaluate((cs) => cs.map(([m, desc]) => [...window.__T.swModGroups({ mod: m, desc })].sort().join('+')), CASES);
   R.check('T51d codes, combined codes and names', got.every((g, i) => g === CASES[i][2]), got);
 
