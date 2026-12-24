@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.30.1
+// @version      4.30.2
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.30.1';
+  const SCRIPT_VERSION = '4.30.2';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -4792,7 +4792,7 @@
     const key = Math.round(vp.voi.windowWidth * 100) / 100 + '/' + Math.round(vp.voi.windowCenter * 100) / 100;
     const prev = lastVoi.get(src);
     lastVoi.set(src, key);
-    if (prev === undefined || prev === key) { if (expected.get(src) === key) expected.delete(src); return; }   // first sight or nothing changed (v4.30.1: an echo is used up here, or a later change back to that W/L was not copied)
+    if (prev === undefined || prev === key) { if (expected.get(src) === key) expected.delete(src); return; }   // first sight or nothing changed (v4.30.2: an echo is used up here, or a later change back to that W/L was not copied)
     if (expected.get(src) === key) { expected.delete(src); return; } // our own change echoing back
     // Only follow changes the radiologist made in this pane in the last 2 s (not OnePacs loading a new series).
     if (!lastInput.els.includes(src) || Date.now() - lastInput.t > 2000) return;
@@ -4801,7 +4801,7 @@
     if (!info || !info.modality || info.color) return;
     const targets = linkedTargets(src, info);
     copyVoi(targets, vp.voi);
-    try { fvWlTake(src, vp.voi, info, targets); } catch (e) { log('floating viewer: W/L: ' + e.message); }   // v4.30.1
+    try { fvWlTake(src, vp.voi, info, targets); } catch (e) { log('floating viewer: W/L: ' + e.message); }   // v4.30.2
     if (targets.length) {
       wlSummary = 'W/L ' + Math.round(vp.voi.windowWidth) + ' / ' + Math.round(vp.voi.windowCenter) + ' → ' + targets.length + ' linked ' + info.modality + ' pane' + (targets.length > 1 ? 's' : '');
       clearTimeout(wlToastTimer);
@@ -8506,7 +8506,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     return best;
   }
   // Position of every image of a series, as a function of its index; null if it can't be told.
-  // v4.30.1: the viewer knows no positions for a series that was never in a pane. They then come from
+  // v4.30.2: the viewer knows no positions for a series that was never in a pane. They then come from
   // the loaded images themselves (the first and last are fetched, see fvGeoFetch), and the ones in
   // between are filled in evenly. Before, the link had to wait until enough images had been seen.
   const fvLines = new Map();
@@ -8634,7 +8634,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const k = fvNearest(s.ids.length, fvLine(s.ids, s.insts), L.n, fvDot(g.c, L.n) + L.off);
     if (k >= 0 && k !== s.i) fvShow(k, true);
   }
-  // v4.30.1 (owner): while linked, W/L goes both ways too, by preset, drag or menu, wherever it is
+  // v4.30.2 (owner): while linked, W/L goes both ways too, by preset, drag or menu, wherever it is
   // changed. Same rules as between the panes: the setting is on, same kind of images, no color.
   const fvWlWith = (info) => { const s = FV.st, L = FV.link; return !!(fvDoc() && s && s.img && !s.img.color && L && L.ref && cfg.wlSync && cfg.enabled && info && !info.color && info.modality && String(info.modality).toUpperCase() === s.modality); };
   function fvWlPush() {
