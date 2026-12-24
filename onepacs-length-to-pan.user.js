@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.35.0
+// @version      4.36.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -70,7 +70,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.35.0';
+  const SCRIPT_VERSION = '4.36.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -319,6 +319,7 @@
     paneColorPriorSel: '#e2b3ff', // frame: selected pane, prior
     panelW: 440,                // settings panel size (drag its corner); panelH 0 = fits its content
     panelH: 0,
+    panelPos: null,             // v4.36.0: where the settings menu was left { l, t }
     splitLeftPct: 50,
     suvVolume: false,
     suvShowSphere: true,        // v3.50: dashed sphere cross-section on each slice it reaches (owner, 2026-12-16)
@@ -1935,7 +1936,12 @@
     every(2000, 'settings from other windows', () => {   // v3.88.0
       if (capturingKey) return;
       const prevLayout = !!cfg.customLayout;
-      if (!cfgUserCheck()) { cfgPull(); return; }
+      if (!cfgUserCheck()) {
+        if (!cfgPull()) return;
+        // v4.36.0 (settings review S10): the open menu shows what another window changed (not while a box in it is being typed in)
+        try { const a = document.activeElement; if (panelEl && !panelPd && !(a && panelEl.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && !a.classList.contains('prv-q'))) opPanelRefresh(); } catch (e) {}
+        return;
+      }
       OPK.prev = OPK.first = null;                 // v4.35.0: this user's shortcut list is looked at afresh
       liveApplyAll(prevLayout);
       if (panelEl) { togglePanel(); togglePanel(); }
@@ -2799,7 +2805,6 @@
       { h: 'Dates (viewer panes and series window)' },
       { k: 'colorDateText', label: 'Date text (when dates are text, the default)', type: 'color', apply: recolor },
       { k: 'colorPillFill', label: 'Pill fill', type: 'color', apply: recolor, help: 'Drawn at 48% strength, like today.' },
-      { k: 'cadColor', label: 'Mammogram CAD marks', type: 'color', apply: () => { try { cadRedraw(); cadChipRender(); } catch (e) {} } },
       { k: 'colorPillLine', label: 'Pill outline', type: 'color', apply: recolor },
       { k: 'colorPillText', label: 'Pill text', type: 'color', apply: recolor },
       { k: 'colorYear', label: 'Year of an earlier-year prior', type: 'color', apply: recolor },
@@ -2817,7 +2822,8 @@
       { k: 'colorListDate', label: 'Dates in the study list (left)', type: 'color', apply: recolor, help: 'Softer amber text by default.' },
       { k: 'colorTicked', label: 'Study-list row of a ticked prior NOT in a pane', type: 'color', apply: recolor, help: 'Faint lavender check and row; it turns purple once the prior is in a pane.' },
       { k: 'colorPriorRow', label: 'Study-list row of a prior shown in a pane', type: 'color', apply: recolor, help: 'Drawn at 20% strength.' },
-      { h: 'Measurements' },
+      { h: 'Measurements and marks' },
+      { k: 'cadColor', label: 'Mammogram CAD marks', type: 'color', apply: () => { try { cadRedraw(); cadChipRender(); } catch (e) {} } },   // v4.36.0 (S11): it sat under "Dates"
       { k: 'colorCobb', label: 'Cobb angle lines and number', type: 'color', apply: () => { try { cobbRedrawAll(); } catch (e) {} } },
       { h: 'Overlay text' },
       { k: 'colorAge', label: 'Patient age', type: 'color', apply: refreshPanes },
@@ -3084,6 +3090,19 @@
   }
 
   let panelTab = 'common', panelPos = null, resetArm = 0, panelQuery = '', panelChangedOnly = false;
+  // v4.36.0 (settings review S1): a typed value is taken when its box loses focus, which is the
+  // moment the next click starts. Redrawing part of the menu right then removed the button under
+  // the mouse before the click finished, so that click was lost. A redraw asked for while the
+  // mouse is down on that part now waits until the click is over.
+  let panelPd = null; const panelQ = [];
+  const panelFlush = () => { panelPd = null; const q = panelQ.splice(0); for (const f of q) { try { f(); } catch (e) {} } };
+  for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, () => { if (panelPd || panelQ.length) setTimeout(panelFlush, 40); }, true);
+  function panelAfterClick(fn, parts, not) {
+    const t = panelPd;
+    if (t && t.isConnected && t !== not && (parts || []).some((x) => x && x.contains(t))) { panelQ.push(fn); setTimeout(() => { const i = panelQ.indexOf(fn); if (i >= 0) { panelQ.splice(i, 1); try { fn(); } catch (e) {} } }, 1500); return; }
+    fn();
+  }
+  let hpUndo = null;                // v4.36.0: the hanging rule deleted last { rule, at }, for "Undo"
   const panelSecOpen = new Map();   // v4.33.0: cards (and their "More options") opened or closed by hand, until the page reloads
   let panelGoSec = '';              // a card to scroll to on the next draw (picked from a search result)
 
@@ -3231,8 +3250,14 @@
   const NUM_ROWS = new Map();   // setting -> redraw its slider in the open panel
   function togglePanel() {
     if (captureCancel) captureCancel(true);
-    if (panelEl) { panelEl.remove(); panelEl = null; return; }
+    if (panelEl) {
+      // v4.36.0 (S9): a number or name still being typed is taken before the menu goes
+      try { const a = document.activeElement; if (a && a !== document.body && panelEl.contains(a) && a.blur) a.blur(); } catch (e) {}
+      panelFlush();
+      panelEl.remove(); panelEl = null; return;
+    }
     capturingKey = false;
+    if (!panelPos && cfg.panelPos && typeof cfg.panelPos.l === 'number' && typeof cfg.panelPos.t === 'number') panelPos = { l: cfg.panelPos.l, t: cfg.panelPos.t };   // v4.36.0: opens where it was left
     const el = panelEl = document.createElement('div');
     el.setAttribute('data-pan-revert-ui', '1');
     el.setAttribute('data-prv-panel', '');
@@ -3244,14 +3269,20 @@
     if (+cfg.panelH > 0) el.style.height = Math.max(240, Math.min(innerHeight - 8, +cfg.panelH)) + 'px';
     const place = () => {
       const p = panelPos || { l: innerWidth - W - 16, t: 16 };
-      const l = Math.max(0, Math.min(innerWidth - 340, p.l)), t = Math.max(0, Math.min(innerHeight - 120, p.t));
+      // v4.36.0 (S2): the menu stops at the screen edge at its own size. It used to be squeezed to fit.
+      const cw = el.offsetWidth || W, chh = el.offsetHeight || parseFloat(el.style.height) || 240;
+      const l = Math.max(0, Math.min(innerWidth - cw - 8, p.l)), t = Math.max(0, Math.min(innerHeight - Math.min(chh, innerHeight - 8) - 8, p.t));
       el.style.left = l + 'px'; el.style.top = t + 'px'; el.style.right = 'auto';
       el.style.maxWidth = (innerWidth - l - 8) + 'px'; el.style.maxHeight = (innerHeight - t - 8) + 'px';   // the corner can't be dragged off screen
     };
     // v4.34.0 (Dec 17 finding 31): compared with the size last saved, not with the size the panel
     // opened at. After one resize, every later click in the panel saved the settings again.
-    let savedW = W;
+    // v4.36.0 (S2): and only a drag of the menu's own corner counts as a resize. A menu narrowed by
+    // the screen edge while it was moved used to be saved at that width for good.
+    let savedW = W, sizing = false;
+    el.addEventListener('pointerdown', (e) => { panelPd = e.target; sizing = e.target === el; }, true);
     el.addEventListener('pointerup', () => {
+      if (!sizing) return; sizing = false;
       const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
       const dw = Math.abs(w - savedW) > 2, dh = Math.abs(h - (+cfg.panelH || Math.min(innerHeight - 40, 640))) > 2;
       if (dw || dh) { if (dw) { cfg.panelW = w; savedW = w; } if (dh) cfg.panelH = h; save(); }
@@ -3272,7 +3303,7 @@
       if (e.target === x) return;
       const r0 = el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
       const mv = (ev) => { panelPos = { l: Math.round(r0.left + ev.clientX - x0), t: Math.round(r0.top + ev.clientY - y0) }; place(); };
-      const up = () => { removeEventListener('pointermove', mv, true); removeEventListener('pointerup', up, true); };
+      const up = () => { removeEventListener('pointermove', mv, true); removeEventListener('pointerup', up, true); if (panelPos && !sameVal(cfg.panelPos, panelPos)) { cfg.panelPos = { l: panelPos.l, t: panelPos.t }; save(); } };   // v4.36.0: the place is remembered
       addEventListener('pointermove', mv, true); addEventListener('pointerup', up, true);
       e.preventDefault();
     });
@@ -3357,7 +3388,7 @@
       const ex = mk('button', 'prv-btn', 'Export…'); ex.type = 'button'; ex.title = 'Save these settings to a file (also copied), to set up another physician or computer'; ex.onclick = exportSettings;
       const im = mk('button', 'prv-btn', 'Import…'); im.type = 'button'; im.title = 'Load settings from an exported file'; im.onclick = importSettings;
       const rs = mk('button', 'prv-btn prv-danger' + (Date.now() < resetArm ? ' prv-arm' : ''), Date.now() < resetArm ? 'Click again to reset' : 'Reset to defaults'); rs.type = 'button';
-      rs.title = 'Every setting back to the default. Keeps only what the script learned about the viewer itself (tool icons, which load method works).';
+      rs.title = 'Every setting back to the default. A backup file of the settings as they are is saved to Downloads first. Keeps what the script learned about the viewer itself (tool icons, which load method works, keys found to turn the image, your view order).';
       rs.onclick = () => {
         if (Date.now() < resetArm) { resetArm = 0; resetAll(); return; }
         resetArm = Date.now() + 4000; drawFoot(); setTimeout(() => { if (panelEl === el) drawFoot(); }, 4100);
@@ -3366,13 +3397,17 @@
     };
     const cardMarks = [];   // v4.33.0: each open card's heading follows a change made inside it
     const folds = [];       // help texts to fold once the panel is on the page
-    const refreshMarks = () => { drawTabs(); drawFoot(); for (const f of cardMarks) { try { f(); } catch (e) {} } };
+    const refreshMarks = () => { panelAfterClick(() => { if (panelEl !== el) return; drawTabs(); drawFoot(); }, [tabs, ft]); for (const f of cardMarks) { try { f(); } catch (e) {} } };
+    const rowSync = new Map();   // v4.36.0 (S7): a setting shown twice on one page: both rows follow a change
+    // v4.36.0 (SU3): in search results and "Changed only", a row whose feature is switched off is dimmed, as on its page
+    const offBy = new Map();
+    for (const p of pages) { if (p.id === 'common' || p.flat) continue; for (const s of p.sections) if (s.master) for (const it of s.items.concat(s.more)) { const id = itemId(it); if (it.type !== 'action' && !s.free.includes(id) && !offBy.has(id)) offBy.set(id, s.master); } }
     const redraw = () => { const st = body.scrollTop; drawBody(); body.scrollTop = st; };
     const isOn = (it) => itemGet(it) !== false && itemGet(it) != null;
     const secOpenNow = (key, dflt) => (panelSecOpen.has(key) ? panelSecOpen.get(key) : !!dflt);
 
     function drawBody() {
-      body.textContent = ''; cardMarks.length = 0; folds.length = 0;
+      body.textContent = ''; cardMarks.length = 0; folds.length = 0; rowSync.clear();
       const browsing = !panelQuery.trim() && !panelChangedOnly;
       const pg = pages.find((x) => x.id === panelTab) || pages[0];
       if (browsing && !pg.flat) drawPage(pg); else drawList();
@@ -3387,6 +3422,7 @@
     // A page, search results or "changed only" as one plain list.
     function drawList() {
       const list = currentList();
+      const browsingFlat = !panelQuery.trim() && !panelChangedOnly;   // a plain page (Most used, Colors) stays as it is
       if (!list.length) {
         const e = mk('div', 'prv-empty', panelChangedOnly && !panelQuery.trim() ? 'Nothing is changed: every setting is at its default.' : 'No setting matches \u201c' + panelQuery.trim() + '\u201d. Try a simpler word, or pick a page on the left.');
         const tries = mk('div'); for (const w of ['date', 'ring', 'color', 'monitor', 'key', 'prior']) { const b = mk('button', 'prv-chip', w); b.type = 'button'; b.onclick = () => { panelQuery = w; q.value = w; panelChangedOnly = false; chg.classList.remove('prv-on'); drawTabs(); drawBody(); }; tries.appendChild(b); }
@@ -3406,7 +3442,8 @@
           if (it.d) body.appendChild(mk('div', 'prv-sd', it.d));
           continue;
         }
-        addRow(it, body);
+        const mst = browsingFlat ? null : offBy.get(itemId(it));
+        addRow(it, body, mst && !isOn(mst) ? { dim: true, offBy: mst } : null);
       }
     }
     // v4.33.0: a page as a short list of cards, one per feature.
@@ -3489,6 +3526,7 @@
           const parts = [];
           if (it.help) sub.appendChild(mk('span', 'prv-hl', it.help));
           if (it.when) parts.push('Applies ' + it.when + '.');
+          if (o && o.offBy) parts.push('Takes effect once \u201c' + label(o.offBy) + '\u201d is switched on.');
           if (it.type !== 'info' && it.type !== 'action' && itemChanged(it)) parts.push('Default: ' + fmt(it, itemDef(it)) + '.');
           if (it.type === 'key' && it.k && (cfg.opNotes || {})[it.k] && !(itemGet(it) && itemGet(it).key)) parts.push(cfg.opNotes[it.k]);   // v3.87.0: why this key is empty
           if (parts.length) sub.appendChild(mk('span', 'prv-xt', (it.help ? ' ' : '') + parts.join(' ')));
@@ -3496,7 +3534,9 @@
           sub.style.display = sub.textContent ? '' : 'none';
           fold();
         };
-        const mark = (warn) => { const ch = itemChanged(it); row.classList.toggle('prv-changed', !!ch); t.classList.toggle('prv-ch', !!ch); setSub(warn); refreshMarks(); };
+        // v4.36.0 (S1): the "Default: ..." line this adds moves the rows under it, so while the mouse is down elsewhere in the menu it waits for the click to finish
+        const mark = (warn, later) => { if (!later && (!panelPd || row.contains(panelPd))) doMark(warn); else panelAfterClick(() => { if (row.isConnected) doMark(warn); }, [el]); };
+        const doMark = (warn) => { const ch = itemChanged(it); row.classList.toggle('prv-changed', !!ch); t.classList.toggle('prv-ch', !!ch); setSub(warn); refreshMarks(); for (const f of (rowSync.get(itemId(it)) || [])) if (f.row !== row) { try { f.redo(); } catch (e) {} } };
         rs.title = 'Back to the default';
         rs.onclick = () => { itemSet(it, clone(itemDef(it))); redraw(); refreshMarks(); };
         let draw;
@@ -3511,7 +3551,8 @@
           const n = mk('input'); n.type = 'number'; n.min = it.min; n.max = it.max; n.step = it.step;
           const u = mk('u', '', it.unit || '');
           draw = () => { const v = +itemGet(it) || 0; r.value = v; n.value = v; };
-          const put = (raw) => { let v = Math.round(+raw / it.step) * it.step; if (isNaN(v)) return; v = Math.max(it.min, Math.min(it.max, +v.toFixed(3))); itemSet(it, v); draw(); mark(); };
+          const put = (raw) => { if (String(raw).trim() === '') { draw(); return; }   // v4.36.0 (S9): an emptied box shows its value again (it used to jump to the lowest)
+            let v = Math.round(+raw / it.step) * it.step; if (isNaN(v)) { draw(); return; } v = Math.max(it.min, Math.min(it.max, +v.toFixed(3))); itemSet(it, v); draw(); mark(); };
           r.oninput = () => put(r.value);
           n.onchange = () => put(n.value);
           if (it.k) NUM_ROWS.set(it.k, () => { draw(); mark(); });   // v4.28.0: a sizing bead on the pane moves the open slider too
@@ -3520,8 +3561,12 @@
           const s = mk('select');
           const opts = typeof it.opts === 'function' ? it.opts() : it.opts;
           opts.forEach(([v, l], i) => { const o = mk('option', '', l); o.value = String(i); s.appendChild(o); });
-          draw = () => { const cur = itemGet(it); const i = opts.findIndex(([v]) => sameVal(v, cur === undefined ? itemDef(it) : cur)); s.value = String(Math.max(0, i)); };
-          s.onchange = () => { itemSet(it, opts[+s.value][0]); mark(); };
+          // v4.36.0 (S8): a saved value that is not in the list is shown as what it is, not as the first choice
+          draw = () => { const cur = itemGet(it); const i = opts.findIndex(([v]) => sameVal(v, cur === undefined ? itemDef(it) : cur));
+            const odd = s.querySelector('option[value="-1"]'); if (odd) odd.remove();
+            if (i < 0) { const o = mk('option', '', 'Not in this list: ' + String(cur).slice(0, 40)); o.value = '-1'; s.appendChild(o); }
+            s.value = String(i); };
+          s.onchange = () => { if (+s.value < 0) return; itemSet(it, opts[+s.value][0]); draw(); mark(); };
           ctl.appendChild(s);
         } else if (it.type === 'color') {
           const c = mk('input'); c.type = 'color';
@@ -3554,7 +3599,7 @@
           draw = () => {
             box.textContent = '';
             const list = clone(itemGet(it) || []);
-            const put = () => { itemSet(it, list.filter((p) => p.n && +p.ww > 0)); mark(); };
+            const put = () => { itemSet(it, list.filter((p) => p.n && +p.ww > 0)); mark('', true); };
             ['Name', 'Width', 'Level', ''].forEach((h) => { const e = mk('span', '', h); e.style.cssText = 'color:#999;font-size:11px;'; box.appendChild(e); });
             list.forEach((p, i) => {
               const nm = mk('input'); nm.type = 'text'; nm.value = p.n; nm.maxLength = 10; nm.onchange = () => { p.n = nm.value.trim(); put(); };
@@ -3573,7 +3618,7 @@
           row.style.gridTemplateColumns = 'minmax(0,1fr) 18px';
           const box = mk('div', 'prv-hp');
           row.appendChild(lab); row.appendChild(rs); row.appendChild(box);
-          hpEditor(box, mk, (rules) => { itemSet(it, rules); mark(); });
+          hpEditor(box, mk, (rules, later) => { itemSet(it, rules); mark('', later); });
           rs.onclick = () => { itemSet(it, null); hpSel = 0; redraw(); refreshMarks(); };
           mark(); host.appendChild(row);
           return;
@@ -3637,7 +3682,9 @@
         row.appendChild(lab); row.appendChild(ctl); row.appendChild(rs);
         draw();
         const ch = itemChanged(it); row.classList.toggle('prv-changed', !!ch); t.classList.toggle('prv-ch', !!ch);
-        setSub(it.type === 'key' ? (it.clash ? it.clash() : keyClash(itemGet(it), it.self)) : '');
+        const subNow = () => setSub(it.type === 'key' ? (it.clash ? it.clash() : keyClash(itemGet(it), it.self)) : '');
+        subNow();
+        { const id = itemId(it); if (!rowSync.has(id)) rowSync.set(id, []); rowSync.get(id).push({ row, redo: () => { draw(); const c2 = itemChanged(it); row.classList.toggle('prv-changed', !!c2); t.classList.toggle('prv-ch', !!c2); subNow(); } }); }
         host.appendChild(row);
     }
     drawTabs(); drawBody(); drawFoot();
@@ -3659,7 +3706,7 @@
   function hpEditor(box, mk, commit) {
     let rules = hpRules();
     if (hpSel >= rules.length) hpSel = 0;
-    const save = (redraw) => { commit(rules.map(({ fb, ...r }) => r)); if (redraw !== false) draw(); };
+    const save = (redraw) => { commit(rules.map(({ fb, ...r }) => r), redraw === 'later'); if (redraw === 'later') panelAfterClick(() => { if (box.isConnected) draw(); }, [box]); else if (redraw !== false) draw(); };
     const layName = (k) => { if (k === 'off') return 'OnePacs\u2019s layout'; if (k === 'split') return 'Split'; const L = hpLay(k); return L.rows + ' \u00d7 ' + L.cols; };
     const mini = (k) => {
       const L = hpLay(k);
@@ -3687,7 +3734,7 @@
           const del = mk('button', 'prv-hpb', '\u2715'); del.type = 'button'; del.title = 'Delete this rule';
           up.onclick = (e) => { e.stopPropagation(); [rules[i - 1], rules[i]] = [rules[i], rules[i - 1]]; hpSel = i - 1; save(); };
           dn.onclick = (e) => { e.stopPropagation(); [rules[i + 1], rules[i]] = [rules[i], rules[i + 1]]; hpSel = i + 1; save(); };
-          del.onclick = (e) => { e.stopPropagation(); rules.splice(i, 1); hpSel = Math.max(0, Math.min(hpSel, rules.length - 1)); save(); };
+          del.onclick = (e) => { e.stopPropagation(); hpUndo = { rule: rules[i], at: i }; rules.splice(i, 1); hpSel = Math.max(0, Math.min(hpSel > i ? hpSel - 1 : hpSel, rules.length - 1)); save(); };   // v4.36.0 (SU1): can be undone; the picked rule stays picked
           row.appendChild(up); row.appendChild(dn); row.appendChild(del);
         }
         row.onclick = () => { hpSel = i; draw(); };
@@ -3700,6 +3747,12 @@
       dup.onclick = () => { const r = rules[hpSel]; const c = hpNormRule(Object.assign({}, r, { name: r.name + ' (copy)', mods: r.fb ? [] : r.mods }), false); rules.splice(Math.min(hpSel, rules.length - 1), 0, c); save(); };
       bar.appendChild(add); bar.appendChild(dup);
       box.appendChild(bar);
+      if (hpUndo && hpUndo.rule && !hpUndo.rule.fb) {   // v4.36.0 (SU1): one click on the x deleted a rule for good
+        const u = mk('div', 'prv-hpnow prv-hpundo'); u.appendChild(document.createTextNode('Rule \u201c' + hpUndo.rule.name + '\u201d deleted. '));
+        const ub = mk('button', 'prv-btn', 'Undo'); ub.type = 'button'; ub.style.marginLeft = '4px';
+        ub.onclick = () => { const at = Math.max(0, Math.min(hpUndo.at, rules.length - 1)); rules.splice(at, 0, hpUndo.rule); hpSel = at; hpUndo = null; save(); };
+        u.appendChild(ub); box.appendChild(u);
+      }
       // --- this study
       const now = hpNow();
       const nowEl = mk('div', 'prv-hpnow');
@@ -3718,7 +3771,7 @@
       const lbl = (t) => ed.appendChild(mk('div', 'prv-hpl', t));
       lbl('RULE NAME');
       const nm = mk('input'); nm.type = 'text'; nm.value = r.name; nm.maxLength = 60;
-      nm.onchange = () => { r.name = nm.value.trim() || (r.fb ? 'Everything else' : 'Rule'); save(); };
+      nm.onchange = () => { r.name = nm.value.trim() || (r.fb ? 'Everything else' : 'Rule'); save('later'); };   // v4.36.0 (S1)
       ed.appendChild(nm);
       if (!r.fb) {
         lbl('FITS STUDIES WITH');
@@ -3732,7 +3785,7 @@
         ed.appendChild(chips);
         const wd = mk('input'); wd.type = 'text'; wd.value = r.words; wd.maxLength = 200;
         wd.placeholder = 'Body part or study description words, with commas (optional): brain, spine, chest';
-        wd.onchange = () => { r.words = wd.value; save(); };
+        wd.onchange = () => { r.words = wd.value; save('later'); };
         ed.appendChild(wd);
         ed.appendChild(mk('div', 'prv-hpnow', (r.mods.length ? 'Any of ' + r.mods.join(', ') : 'Any modality') + (hpWords(r.words).length ? ', and the description or body part has ' + hpWords(r.words).join(' or ') : '') + '.'));
       } else ed.appendChild(mk('div', 'prv-hpnow', 'This rule is always last and fits every study the rules above don\u2019t.'));
@@ -3818,19 +3871,38 @@
     refreshPanes(); swRefresh(); swAside();
     try { swBadgeUpdate(); } catch (e) {}
     try { flipBadges(); } catch (e) {}
+    // v4.36.0 (settings review S6): every setting's own apply step runs too, as if it had been changed
+    // in the menu (the image memory limit, the CAD chip, the History buttons...). Each function once.
+    const ran = new Set();
+    for (const g of SETTINGS) for (const it of g.items) {
+      if (!it.k || !it.apply || it.k === 'opKeysSync' || ran.has(it.apply)) continue;
+      ran.add(it.apply);
+      try { it.apply(cfg[it.k]); } catch (e) {}
+    }
+    try { if (!cfg.freeRotate) setRotateMode(false); } catch (e) {}
+    try { if (!cfg.cobbTool) { setCobbMode(false); cobbClearAll(); } } catch (e) {}
   }
   // Learned facts about the viewer itself, not choices: kept by Reset.
-  const RESET_KEEP = ['lastLeftTool', 'panelW', 'panelH', 'icons', 'iconsVer', 'iconTint', 'paletteSel', 'swHow', 'swExpandHow', 'swPos', 'swFloatPos', 'swOn', 'wlScope31'];
+  // v4.36.0 (settings review S4): the viewer page address, the learned view order and the list of
+  // keys that turned or flipped the image are learned too. Reset used to drop them: the script went
+  // inactive on a page marked by hand, and the keys in that list were sent again.
+  const RESET_KEEP = ['viewerPage', 'swViewOrder', 'keyGuardLog', 'panelPos', 'lastLeftTool', 'panelW', 'panelH', 'icons', 'iconsVer', 'iconTint', 'paletteSel', 'swHow', 'swExpandHow', 'swPos', 'swFloatPos', 'swOn', 'wlScope31'];
   function resetAll() {
     try { cfgPull(); } catch (e) {}   // v3.88.0: keep what Reset keeps from the latest saved copy
     const prevLayout = !!cfg.customLayout;
     const keep = {}; for (const k of RESET_KEEP) if (k in cfg) keep[k] = cfg[k];
+    const guarded = new Set((cfg.keyGuardLog || []).map((x) => x && x.tool));
+    const offTools = Object.keys(cfg.toolHotkeys || {}).filter((t) => cfg.toolHotkeys[t] === false && guarded.has(t));
+    const panOff = guarded.has('Pan') && cfg.panKey && cfg.panKey.key === '';
+    let backedUp = false; try { backedUp = exportSettings('before-reset'); } catch (e) {}   // v4.36.0 (SU2): a way back
     for (const k of Object.keys(cfg)) delete cfg[k];
     Object.assign(cfg, clone(DEFAULTS), keep);
+    for (const t of offTools) cfg.toolHotkeys[t] = false;
+    if (panOff) cfg.panKey = { key: '' };
     for (const f of MIGRATION_FLAGS) cfg[f] = true;   // v3.86.0: the defaults already include every one-time move
     saveAll();
     liveApplyAll(prevLayout);
-    toast('All settings are back to the defaults.', 2500);
+    toast('All settings are back to the defaults.' + (backedUp ? '\nThe settings from before were saved to Downloads (onepacs-helper-settings-before-reset-\u2026). Import that file to get them back.' : ''), backedUp ? 7000 : 2500);
     if (panelEl) { togglePanel(); togglePanel(); }
   }
 
@@ -3843,38 +3915,63 @@
   //   swOrders: series order by study date and description) were in the file until now, so
   //   the "no study ids" above was not true. They are working notes about single studies,
   //   not settings: they are no longer exported, and are skipped when an older file is imported.
-  const BACKUP_SKIP = new Set(['icons', 'iconsVer', 'iconTint', 'swHow', 'swExpandHow', 'flipSeries', 'swOrders', 'opSeen', 'opFollowed', 'opNotes', 'opYieldHints', 'opTake']);   // v3.87.0: what was seen of one user's OnePacs keys is not a setting
-  function exportSettings() {
+  // v4.36.0 (settings review S5): where windows and the menu sit and which page is the viewer belong to
+  // one computer, so they are no longer in the file, and are skipped when an older file is imported.
+  const BACKUP_LOCAL = ['swPos', 'swFloatPos', 'panelPos', 'viewerPage', 'keyGuardLog', 'lastLeftTool', 'paletteSel', 'swOn'];
+  const BACKUP_SKIP = new Set(['icons', 'iconsVer', 'iconTint', 'swHow', 'swExpandHow', 'flipSeries', 'swOrders', 'opSeen', 'opFollowed', 'opNotes', 'opYieldHints', 'opTake'].concat(BACKUP_LOCAL));   // v3.87.0: what was seen of one user's OnePacs keys is not a setting
+  function exportSettings(tag) {
+    tag = typeof tag === 'string' ? tag : '';
     const out = { app: 'onepacs-pan-revert', version: scriptVersion() || '', saved: new Date().toISOString(), settings: {} };
     for (const k of Object.keys(cfg)) if (!BACKUP_SKIP.has(k)) out.settings[k] = cfg[k];
     const text = JSON.stringify(out, null, 1);
     try {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-      a.download = 'onepacs-helper-settings-' + new Date().toISOString().slice(0, 10) + '.json';
+      a.download = 'onepacs-helper-settings-' + (tag ? tag + '-' : '') + new Date().toISOString().slice(0, 10) + '.json';
       document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-    } catch (e) {}
+    } catch (e) { if (tag) return false; }
+    if (tag) return true;
     copyText(text, 'Settings saved to Downloads (and copied).', 2500, 'Settings saved to Downloads. (Not copied: Chrome blocked the clipboard.)');
   }
   // v3.23: every key is checked against the defaults before anything is applied;
   // unknown keys and wrong types are skipped and counted. Applied live.
   const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
+  // One value from a settings file, checked against what the menu itself allows for that setting.
+  // Returns the value to use (lists are cleaned), or undefined when it is not a valid value.
+  function backupValue(k, v) {
+    const isKey = (h, none) => h === null ? !!none : (cfgIsObj(h) && typeof h.key === 'string' && h.key.length <= 20 && (none || h.key !== ''));
+    let it = null; for (const g of SETTINGS) { it = g.items.find((x) => x.k === k); if (it) break; }
+    if (k === 'toolHotkeys') { if (!cfgIsObj(v)) return undefined; const out = {}; for (const t of Object.keys(v)) { const h = v[t]; if (h === false || (typeof h === 'string' && h.length <= 20) || isKey(h, true)) out[t] = h; } return out; }
+    if (k === 'panKey') return isKey(v, true) ? v : undefined;
+    if (!it) return typeof v === 'string' && v.length > 2000 ? undefined : v;
+    if (it.type === 'bool') return typeof v === 'boolean' ? v : undefined;
+    if (it.type === 'num') return typeof v === 'number' && isFinite(v) ? v : undefined;
+    if (it.type === 'select') { const opts = typeof it.opts === 'function' ? it.opts() : it.opts; return opts.some(([x]) => sameVal(x, v)) ? v : undefined; }
+    if (it.type === 'key') return isKey(v, !!it.allowNone) ? v : undefined;
+    if (it.type === 'tools') { if (!Array.isArray(v)) return undefined; const list = [...new Set(v)].filter((x) => it.all.includes(x)); return list.length >= (it.min === undefined ? 2 : it.min) ? list : undefined; }
+    if (it.type === 'presets') { if (!Array.isArray(v)) return undefined; return v.filter((p) => cfgIsObj(p) && typeof p.n === 'string' && p.n && +p.ww > 0 && isFinite(+p.wc)).slice(0, 8).map((p) => ({ n: p.n.slice(0, 10), ww: +p.ww, wc: +p.wc })); }
+    if (it.type === 'hprules') { if (v === null) return null; if (!Array.isArray(v)) return undefined; const list = v.filter((r) => cfgIsObj(r)); return list.length ? list.map((r, i) => { const { fb, ...x } = hpNormRule(r, i === list.length - 1); return x; }) : undefined; }
+    return v;
+  }
   function applyBackup(text) {
     let o; try { o = JSON.parse(text); } catch (e) { toast('That isn\u2019t a settings file.', 2500); return; }
     const st = o && o.app === 'onepacs-pan-revert' && o.settings ? o.settings : null;
     if (!st || typeof st !== 'object' || Array.isArray(st)) { toast('That isn\u2019t a settings file.', 2500); return; }
     try { cfgPull(); } catch (e) {}   // v3.88.0: start from the latest saved copy
     const prevLayout = !!cfg.customLayout;
-    let ok = 0, skipped = 0;
+    let ok = 0, skipped = 0; const skippedNames = [];
     for (const k of Object.keys(st)) {
       if (BACKUP_SKIP.has(k)) continue;
       const ref = k in DEFAULTS ? DEFAULTS[k] : cfg[k];
-      if (!(k in DEFAULTS) && !(k in cfg)) { skipped++; continue; }
+      if (!(k in DEFAULTS) && !(k in cfg)) { skipped++; skippedNames.push(k); continue; }
       const a = typeOf(ref), b = typeOf(st[k]);
       const fits = a === b || ref === null || ref === undefined || (b === 'null' && (a === 'object' || a === 'array'));
-      if (!fits) { skipped++; continue; }
-      if (COLOR_KEYS.includes(k) && !COLOR_RE.test(String(st[k]))) { skipped++; continue; }   // v4.34.0: colors are #hex only
-      cfg[k] = st[k]; ok++;
+      if (!fits) { skipped++; skippedNames.push(k); continue; }
+      if (COLOR_KEYS.includes(k) && !COLOR_RE.test(String(st[k]))) { skipped++; skippedNames.push(k); continue; }   // v4.34.0: colors are #hex only
+      // v4.36.0 (settings review S5): the value itself is checked too, not only its kind
+      const fixed = backupValue(k, st[k]);
+      if (fixed === undefined) { skipped++; skippedNames.push(k); continue; }
+      cfg[k] = fixed; ok++;
     }
     // v3.86.0: a file saved by an older version has none of the one-time moves made since (e.g. Auto
     // W/L still on E, which is Ellipse in OnePacs). The moves that are newer than the file, and that
@@ -3890,7 +3987,7 @@
     for (const g of SETTINGS) for (const it of g.items) if (it.type === 'num' && it.k && typeof cfg[it.k] === 'number') cfg[it.k] = Math.max(it.min, Math.min(it.max, cfg[it.k]));
     saveAll();
     liveApplyAll(prevLayout);
-    toast('Settings imported: ' + ok + ' applied' + (skipped ? ', ' + skipped + ' skipped (unknown or wrong type)' : '') + (o.version ? '\nFrom v' + o.version + '.' : '') + '\nWindow placement settings apply the next time a window opens.', 4500);
+    toast('Settings imported: ' + ok + ' applied' + (skipped ? ', ' + skipped + ' skipped (unknown or not a valid value): ' + skippedNames.slice(0, 8).join(', ') + (skippedNames.length > 8 ? '\u2026' : '') : '') + (o.version ? '\nFrom v' + o.version + '.' : '') + '\nWindow placement settings apply the next time a window opens.', 4500);
     if (panelEl) { togglePanel(); togglePanel(); }
   }
   function importSettings() {
@@ -3915,6 +4012,9 @@
     const h = cfg.panelHotkey;
     if (!h || !h.key || (e.key || '').toLowerCase() !== String(h.key).toLowerCase()) return;
     if (!!e.ctrlKey !== !!h.ctrlKey || !!e.altKey !== !!h.altKey || !!e.shiftKey !== !!h.shiftKey) return;
+    // v4.36.0 (settings review S3): a menu key without Ctrl or Alt is a key people type. In a text box
+    // (the menu's own search box, a report being typed) it is left alone.
+    if (!h.ctrlKey && !h.altKey && !h.metaKey && isTyping(e.target)) return;
     e.preventDefault(); e.stopImmediatePropagation();
     togglePanel();
   }, true);
