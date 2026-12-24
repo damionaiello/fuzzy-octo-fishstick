@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.27.0
+// @version      4.28.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.27.0';
+  const SCRIPT_VERSION = '4.28.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -250,7 +250,7 @@
     priorImpression: true,      // v3.55.0: J / ring chip on a prior's pane shows that prior's IMPRESSION + who signed it (read only from the reporting window)
     impressionKey: { key: 'j', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false },
     impressionW: 430,           // impression box width (px)
-    impressionSize: 100,        // v4.27.0 (owner): size of the impression box, text included, %
+    impressionSize: 100,        // v4.27.0 (owner): size of the impression box, text included, %; v4.28.0: its button too
     impressionSr: true,         // v3.59.0: also read SR report objects in the viewer (separate SR studies matched by date + description)
     impressionList: true,       // v3.95.0 (the radiologist): hovering a prior's modality box in the series window's study list shows its impression; the box is outlined when a report exists
     reportLink: true,           // v4.19.0 (the radiologist): the 🔗 on a prior's row in the series window can press OnePacs's own Link Study icon in the open report. Off = 🔗 only colors the study blue here
@@ -2696,7 +2696,7 @@
       { k: 'reportLink', label: '🔗 in the series window can link a study on the report', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Presses OnePacs’s own Link Study icon for that study in the open report’s Study History. OnePacs can’t link an exam that is already reported; the panel says so. OnePacs’s warning is shown to you with its own buttons and is never answered for you. It never unlinks: use the icon in Study History. Off: 🔗 only shows the study blue here.' },
       { k: 'callResults', label: 'Call Results button beside the pane map', type: 'bool', apply: () => { crShow(); swRefresh(); }, when: 'within a few seconds, in an open reporting window too', help: 'One click chooses OnePacs’s own “Flag study as requiring results reporting” for the study being read and every study linked on its report, so support staff see it. The button is red while flagged; a click then removes the flag. It never opens or fills in the results form.' },
       { k: 'priorImpression', label: 'Prior’s impression box (key or ring chip on a prior’s pane)', type: 'bool', when: 'within a few seconds, in an open reporting window too', help: 'Shows the prior’s IMPRESSION and who signed it, read from the reporting window (needs this case’s report open there). Nothing is saved or edited. The box covers part of the image only while open; drag it anywhere, close with ✕ or Esc.' },
-      { k: 'impressionSize', label: 'Size of the Impression box', type: 'num', min: 60, max: 180, step: 5, unit: '%', help: 'The box and its text, on the panes and in the series window’s list. Seen the next time it opens.' },
+      { k: 'impressionSize', label: 'Size of the Impression button and its box', type: 'num', min: 60, max: 180, step: 5, unit: '%', apply: () => { try { impBtnTick(); } catch (e) {} }, help: 'Or drag the small square at the button’s corner. The button changes as you slide; the box and its text (also in the series window’s list) follow the next time it opens.' },
       { k: 'impressionW', label: 'Impression box width', type: 'num', min: 280, max: 800, step: 10, unit: 'px' },
       { k: 'impressionSr', label: 'Also read SR reports in the viewer (when OnePacs has none)', type: 'bool', help: 'SR studies are matched to the prior by date and description; an SR inside the prior\u2019s own study counts first.' },
       { k: 'impressionList', label: 'Impression when hovering a prior\u2019s modality box in the series window', type: 'bool', help: 'Purple outline on the box = a report is available. Dimmed box = no report.' },
@@ -2714,7 +2714,7 @@
       { k: 'historyHideBlue', label: 'Hide OnePacs\u2019s small blue history text at the top left (the box replaces it)', type: 'bool', apply: () => { try { histTick(); } catch (e) {} }, help: 'Only hidden, never changed. Comes back when this or the History chip is off.' },
       { k: 'historyList', label: 'History when hovering the current study\u2019s modality box in the series window', type: 'bool', apply: () => { try { histListMark(); } catch (e) {} }, help: 'The box gets a blue outline only when there is a history to read.' },
       { k: 'popFont', label: 'Text size in the History and Impression pop-ups', type: 'num', min: 13, max: 24, step: 1, unit: 'px', when: 'next time a pop-up opens' },
-      { k: 'historySize', label: 'Size of the History button and its box', type: 'num', min: 60, max: 180, step: 5, unit: '%', apply: () => { try { histTick(); } catch (e) {} }, help: 'The button changes as you slide; the box and its text follow the next time it opens.' },
+      { k: 'historySize', label: 'Size of the History button and its box', type: 'num', min: 60, max: 180, step: 5, unit: '%', apply: () => { try { histTick(); } catch (e) {} }, help: 'Or drag the small square at the button’s corner. The button changes as you slide; the box and its text follow the next time it opens.' },
       { k: 'historyW', label: 'History box width (at most)', type: 'num', min: 300, max: 800, step: 10, unit: 'px' },
       { label: 'Copy the history check', type: 'action', run: () => { const t = histCheck(); copyText(t, t + '\n(copied)', 8000, t + NOT_COPIED); } },
       { k: 'allPriors', label: 'List every Study History prior in the pop-out (loaded when clicked)', type: 'bool', when: 'on the next case', help: 'OnePacs opens the viewer with only the priors it rates related (about 10 with the same exam name). With this on, the pop-out also lists the rest of the reporting window’s Study History. A prior is asked from OnePacs only when you click it, through OnePacs’s own viewer call. Only studies of the same patient are added. Needs this case’s report open.' },
@@ -2984,6 +2984,7 @@
  [data-prv-panel] .prv-nv .prv-ic{width:auto}
 }`;
 
+  const NUM_ROWS = new Map();   // setting -> redraw its slider in the open panel
   function togglePanel() {
     if (captureCancel) captureCancel(true);
     if (panelEl) { panelEl.remove(); panelEl = null; return; }
@@ -3162,6 +3163,7 @@
           const put = (raw) => { let v = Math.round(+raw / it.step) * it.step; if (isNaN(v)) return; v = Math.max(it.min, Math.min(it.max, +v.toFixed(3))); itemSet(it, v); draw(); mark(); };
           r.oninput = () => put(r.value);
           n.onchange = () => put(n.value);
+          if (it.k) NUM_ROWS.set(it.k, () => { draw(); mark(); });   // v4.28.0: a sizing bead on the pane moves the open slider too
           w.appendChild(r); w.appendChild(n); w.appendChild(u); ctl.appendChild(w);
         } else if (it.type === 'select') {
           const s = mk('select');
@@ -10646,6 +10648,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     b.addEventListener('mouseleave', () => { clearTimeout(HIST.showT); if (HIST.el && !HIST.pinned) histHideSoon(); });
     b.addEventListener('click', (e) => { e.stopPropagation(); const u = b.dataset.uid; if (!u) return; if (HIST.el && HIST.anchor === b && HIST.pinned) histClose(); else if (HIST.el && HIST.anchor === b) HIST.pinned = true; else histOpen(true, histTargetOf(u, pane), b); });
     for (const t of ['pointerdown', 'mousedown', 'mouseup', 'dblclick', 'contextmenu', 'wheel']) b.addEventListener(t, (e) => e.stopPropagation());
+    beadOn(b, 'historySize', () => { clearTimeout(HIST.showT); histClose(); });
     HIST.btns.set(pane, b);
     return b;
   }
@@ -10736,9 +10739,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           b.style.left = Math.round(r.left + HIST_TALL.gap) + 'px';
           b.style.top = Math.round(sp.top) + 'px';
         } else {
-          const sp = histBtnSpot(pane, r);
-          b.style.left = Math.round(Math.max(r.left + 2, Math.min(sp.left, r.right - 110))) + 'px';
-          b.style.top = Math.round(Math.max(r.top + 2, Math.min(sp.top, r.bottom - 30))) + 'px';
+          const sp = histBtnSpot(pane, r), k = histK();
+          b.style.fontSize = 12 * k + 'px'; b.style.padding = 2 * k + 'px ' + 9 * k + 'px';
+          b.style.left = Math.round(Math.max(r.left + 2, Math.min(sp.left, r.right - 110 * Math.max(1, k)))) + 'px';
+          b.style.top = Math.round(Math.max(r.top + 2, Math.min(sp.top, r.bottom - 30 * Math.max(1, k)))) + 'px';
         }
         b.style.right = 'auto'; b.style.bottom = 'auto';
         mountPane(b);
@@ -10749,6 +10753,78 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     coverCheck();
     // A box opened from a pane closes when that pane shows another study now.
     if (HIST.el && HIST.from === 'pane' && HIST.anchor && (!HIST.anchor.isConnected || HIST.anchor.dataset.uid !== HIST.elUid)) histClose();
+  }
+  // ---------------------------------------------------------------------------
+  // Sizing bead (v4.28.0, the radiologist's sketch; the owner asked for the Impression button too): a
+  //   small square at the corner of the History or Impression button. It shows only while the pointer is
+  //   on the button; dragging it sets the same size (and saves the same setting) as the slider in ⚙,
+  //   for that button on every pane and for its box. A plain click on it does nothing.
+  // ---------------------------------------------------------------------------
+  const BEAD = { el: null, btn: null, key: '', close: null, hideT: 0, drag: null, raf: 0 };
+  function beadOn(b, key, close) {
+    b.addEventListener('mouseenter', () => { if (!BEAD.drag) { BEAD.btn = b; BEAD.key = key; BEAD.close = close; beadPlace(); } });
+    b.addEventListener('mouseleave', beadHideSoon);
+  }
+  function beadHideSoon() { clearTimeout(BEAD.hideT); BEAD.hideT = setTimeout(() => { if (!BEAD.drag) beadHide(); }, 350); }
+  function beadHide() { clearTimeout(BEAD.hideT); if (BEAD.el) BEAD.el.remove(); BEAD.btn = null; }
+  // The corner that moves when the button grows, and the point it grows from.
+  function beadCorner(b) {
+    const q = b.getBoundingClientRect();
+    if (b.dataset.shape === 'tall') return { x: q.right, y: q.bottom, ax: q.left, ay: q.top + q.height / 2, cur: 'nwse-resize' };
+    if (b.dataset.shape) return { x: q.right, y: q.bottom, ax: q.left, ay: q.top, cur: 'nwse-resize' };
+    return b.dataset.side === 'right' ? { x: q.left, y: q.top, ax: q.right, ay: q.bottom, cur: 'nwse-resize' } : { x: q.right, y: q.top, ax: q.left, ay: q.bottom, cur: 'nesw-resize' };
+  }
+  function beadPlace() {
+    clearTimeout(BEAD.hideT);
+    const b = BEAD.btn;
+    if (!b || !b.isConnected || b.hasAttribute('data-prv-covered')) { beadHide(); return; }
+    if (!BEAD.el) BEAD.el = beadMake();
+    const n = BEAD.el, c = beadCorner(b);
+    // 18 px to grab, 9 px to see; mostly inside the button, so the box beside it never lies over it.
+    n.style.left = Math.round(c.x - (c.x > c.ax ? 14 : 4)) + 'px'; n.style.top = Math.round(c.y - (c.y > c.ay ? 14 : 4)) + 'px';
+    n.style.cursor = c.cur; n.style.color = getComputedStyle(b).borderTopColor;
+    if (n !== document.body.lastElementChild && !BEAD.drag) document.body.appendChild(n);   // in front of the button (moving it mid-drag would end the drag)
+  }
+  function beadMake() {
+    const n = document.createElement('div');
+    n.setAttribute('data-pan-revert-ui', '1'); n.setAttribute('data-size-bead', '1');
+    n.style.cssText = UI_BASE + 'position:fixed;z-index:' + PANE_Z + ';width:18px;height:18px;display:flex;align-items:center;justify-content:center;touch-action:none;';
+    n.innerHTML = '<i style="display:block;width:9px;height:9px;box-sizing:border-box;border:1.5px solid currentColor;border-radius:2px;background:#111;pointer-events:none"></i>';
+    n.addEventListener('mouseenter', () => clearTimeout(BEAD.hideT));
+    n.addEventListener('mouseleave', beadHideSoon);
+    for (const t of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel']) n.addEventListener(t, (e) => { e.stopPropagation(); if (t !== 'wheel') e.preventDefault(); });
+    n.addEventListener('pointerdown', (e) => {
+      e.stopPropagation(); e.preventDefault();
+      if (e.button !== 0 || BEAD.drag || !BEAD.btn) return;
+      const c = beadCorner(BEAD.btn);
+      BEAD.drag = { id: e.pointerId, ...c, x0: c.x, y0: c.y, x: e.clientX, y: e.clientY, k: sizePct(cfg[BEAD.key], 60, 180), moved: false };
+      try { n.setPointerCapture(e.pointerId); } catch (er) {}
+    });
+    n.addEventListener('pointermove', (e) => {
+      const d = BEAD.drag; if (!d || e.pointerId !== d.id) return;
+      e.stopPropagation();
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      if (!d.moved && Math.hypot(dx, dy) < 3) return;
+      if (!d.moved) { d.moved = true; if (BEAD.close) BEAD.close(); }   // the open box would cover the view of the new size
+      const vx = d.x0 - d.ax, vy = d.y0 - d.ay;   // from the fixed point to the corner: its length is the size
+      const v = Math.max(60, Math.min(180, Math.round(d.k * (1 + (dx * vx + dy * vy) / (vx * vx + vy * vy)) * 20) * 5));
+      if (v === cfg[BEAD.key]) return;
+      cfg[BEAD.key] = v;
+      if (!BEAD.raf) BEAD.raf = requestAnimationFrame(() => { BEAD.raf = 0; beadApply(); });
+    });
+    const end = (e) => {
+      const d = BEAD.drag; if (!d || e.pointerId !== d.id) return;
+      BEAD.drag = null;
+      if (d.moved) { save(); beadApply(); toast((BEAD.key === 'historySize' ? 'History' : 'Impression') + ' size ' + cfg[BEAD.key] + '%', 1500); }
+      if (n.matches(':hover')) clearTimeout(BEAD.hideT); else beadHideSoon();
+    };
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) n.addEventListener(t, end);
+    return n;
+  }
+  function beadApply() {
+    if (BEAD.key === 'historySize') histPaneTick(); else impBtnTick();
+    const row = NUM_ROWS.get(BEAD.key); if (row) try { row(); } catch (e) {}
+    beadPlace();
   }
   // ---------------------------------------------------------------------------
   // Series arrows (v4.23.0, the radiologist's sketch): most people have no left-hand device and no
@@ -10924,6 +11000,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   function coverCheck() {
     try {
+      if (BEAD.btn && !BEAD.drag && (!BEAD.btn.isConnected || BEAD.btn.hasAttribute('data-prv-covered'))) beadHide();
       const all = [...HIST.btns, ...IMP.btns, ...flipTags, ...ownPills];
       if (SNV.els.size) { const panes = swPanes(); for (const [i, n] of SNV.els) all.push([panes[i], n]); }
       if (all.length) coverWatch();
@@ -11330,14 +11407,16 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (IMP.el && IMP.pane === pane) { if (IMP.pinned) impClose(); else IMP.pinned = true; return; }
       impOpen(pane, { anchor: b, hover: false });
     });
+    beadOn(b, 'impressionSize', impClose);
     IMP.btns.set(pane, b);
     return b;
   }
   // v3.94.0: the button is bigger by default (an easier hover target); 'small' is the old size.
-  function impBtnSizeCss() {
+  function impBtnSizeCss(k = 1) {   // k: the size slider (v4.28.0)
+    const px = (...v) => v.map((x) => +(x * k).toFixed(2) + 'px').join(' '), font = (w, fs, lh) => 'font:' + w + ' ' + px(fs) + '/' + px(lh) + ' system-ui,sans-serif;';
     const pill = 'width:auto;height:auto;white-space:nowrap;border-width:1px;';
-    if (cfg.impressionBtnSize === 'square') return 'width:92px;height:66px;padding:4px 6px;border-radius:7px;border-width:2px;white-space:normal;text-align:center;font:700 14px/19px system-ui,sans-serif;';   // the radiologist's sketch: a square-ish box
-    return pill + (cfg.impressionBtnSize === 'small' ? 'padding:1px 8px;border-radius:9px;font:600 12px/18px system-ui,sans-serif;' : 'padding:5px 14px;border-radius:14px;font:700 15px/22px system-ui,sans-serif;');
+    if (cfg.impressionBtnSize === 'square') return 'width:' + px(92) + ';height:' + px(66) + ';padding:' + px(4, 6) + ';border-radius:7px;border-width:2px;white-space:normal;text-align:center;' + font(700, 14, 19);   // the radiologist's sketch: a square-ish box
+    return pill + (cfg.impressionBtnSize === 'small' ? 'padding:' + px(1, 8) + ';border-radius:' + px(9) + ';' + font(600, 12, 18) : 'padding:' + px(5, 14) + ';border-radius:' + px(14) + ';' + font(700, 15, 22));
   }
   // v3.61.3 (owner): cross the button out when there is nothing to show, so nobody waits.
   function impBtnState(b, inf) {
@@ -11381,7 +11460,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         impBtnState(b, inf);
         const onLeft = cfg.impressionSide !== 'right';   // v3.94.0: bottom left by default, above OnePacs's text there
         const sz = cfg.impressionBtnSize === 'small' || cfg.impressionBtnSize === 'square' ? cfg.impressionBtnSize : 'large';
-        if (b.dataset.size !== sz) { b.dataset.size = sz; b.style.cssText += impBtnSizeCss(); }
+        const k = Math.min(impK(), Math.max(1, r.width * 0.6 / 160));   // a small pane keeps an enlarged button smaller
+        if (b.dataset.size !== sz + k) { b.dataset.size = sz + k; b.style.cssText += impBtnSizeCss(k); }
         b.dataset.side = onLeft ? 'left' : 'right';
         const br = impOverlayBR(pane, onLeft), bb = br && br.getBoundingClientRect();
         const useBr = bb && bb.height && bb.top > r.top + r.height * 0.4 && bb.right <= r.right + 4 && bb.left >= r.left - 4;
