@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.33.0
+// @version      4.34.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.33.0';
+  const SCRIPT_VERSION = '4.34.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -143,6 +143,7 @@
     autoWlOnOpen: false,        // Auto W/L whenever a plain film first shows in a pane
     autoWlLowPct: 1,            // % of pixels left black / white by Auto W/L
     autoWlHighPct: 0.5,         // v3.75: was 1 (bone was clipping white)
+    autoWlTag: true,            // v4.34.0: a small "Auto W/L" tag on a pane while its window is the script's Auto
     autoWlRemember: true,       // v3.76: an image given Auto W/L keeps it when you scroll away and back (this viewer window)
     mouseMenuTools: ['Stack', 'Pan', 'Zoom', 'W/L', 'Mag', 'Rotate'],   // v3.43: rows of the 🖱 mouse-button menu
     radialModifier: '',         // '' = plain right click; or 'ctrl' / 'shift' / 'alt' to require that key
@@ -329,6 +330,13 @@
 
   const KEY = 'onepacs-pan-revert-config';
   const cfg = Object.assign({}, DEFAULTS, safeParse(GM_getValue(KEY, '{}')));
+  // v4.34.0 (deep dive row 5): a color setting is a plain #hex value and nothing else. Colors are
+  // written into the page's markup, so anything else (from a tampered settings file) is refused on
+  // import and put back to the default when the settings are read.
+  const COLOR_RE = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+  const COLOR_KEYS = Object.keys(DEFAULTS).filter((k) => typeof DEFAULTS[k] === 'string' && COLOR_RE.test(DEFAULTS[k]));
+  function cfgCleanColors() { let n = 0; for (const k of COLOR_KEYS) if (typeof cfg[k] !== 'string' || !COLOR_RE.test(cfg[k])) { cfg[k] = DEFAULTS[k]; n++; } return n; }
+  cfgCleanColors();
   // v3.86.0: the one-time moves below are a function. Reset marks them all as done (it used to
   // drop the marks, so the next study ran them again over whatever was changed after the Reset,
   // e.g. the ring went back to the default list once more), and a backup made by an older
@@ -337,50 +345,53 @@
   const MIGRATIONS = { colors379: '3.79', ellipseR333: '3.33', lungOrder347: '3.47', wlScope31: '3.1', rotRing327: '3.27', mapH3541: '3.54.1', aw375: '3.75', pfXray374: '3.74', ellipseE367: '3.67', ring343: '3.43', ring370: '3.70', cobbRing387: '3.87', sameModOff421: '4.2.1', histPane410: '4.10.0', ageSize4193: '4.19.3', histW427: '4.27.0' };
   const MIGRATION_FLAGS = Object.keys(MIGRATIONS);
   const verLt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; } return false; };
+  // v4.34.0 (Dec 17 finding 33): the one-time moves are saved together, once (it was one save for each, 11 on a first run).
   function migrateCfg() {
+  let migDirty = false;
   if (!cfg.viewerPage) cfg.viewerPage = DEFAULTS.viewerPage;
   // Settings saved by older versions only knew the P shortcut: add the new defaults.
   cfg.toolHotkeys = Object.assign({}, DEFAULTS.toolHotkeys, cfg.toolHotkeys || {});
   // v3.33: R (Ellipse) also rotates the image in OnePacs. Drop that old default once; a key set in ⚙ later stays.
   // v3.79: new color defaults move over unless the radiologist had picked their own.
-  if (!cfg.colors379) { if (String(cfg.swTimeColor || '').toLowerCase() === '#64e0c8') cfg.swTimeColor = '#c47f36'; if (String(cfg.swColorCurStudy || '').toLowerCase() === '#30d158') cfg.swColorCurStudy = '#0a84ff'; cfg.colors379 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (er) {} }
-  if (!cfg.ellipseR333) { const e = cfg.toolHotkeys.Ellipse; if (e && (typeof e === 'string' ? e : e.key || '').toLowerCase() === 'r') delete cfg.toolHotkeys.Ellipse; cfg.ellipseR333 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (er) {} }
+  if (!cfg.colors379) { if (String(cfg.swTimeColor || '').toLowerCase() === '#64e0c8') cfg.swTimeColor = '#c47f36'; if (String(cfg.swColorCurStudy || '').toLowerCase() === '#30d158') cfg.swColorCurStudy = '#0a84ff'; cfg.colors379 = true; migDirty = true; }
+  if (!cfg.ellipseR333) { const e = cfg.toolHotkeys.Ellipse; if (e && (typeof e === 'string' ? e : e.key || '').toLowerCase() === 'r') delete cfg.toolHotkeys.Ellipse; cfg.ellipseR333 = true; migDirty = true; }
   // v3.47: lung-window group; the radiologist's order is axial, sagittal, lung windows, then the rest.
-  if (!cfg.lungOrder347) { if (!cfg.swGroupOrder || cfg.swGroupOrder === 'asc') cfg.swGroupOrder = 'aslc'; cfg.lungOrder347 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (er) {} }
+  if (!cfg.lungOrder347) { if (!cfg.swGroupOrder || cfg.swGroupOrder === 'asc') cfg.swGroupOrder = 'aslc'; cfg.lungOrder347 = true; migDirty = true; }
   // v3.0 saved 'priors' as the W/L scope; v3.1 syncs all linked panes by default.
   if (!cfg.wlScope31) { cfg.wlSyncScope = 'all'; cfg.wlScope31 = true; }
   // v3.11.4: icons copied by older versions lost OnePacs's colours; copy them again.
-  if ((cfg.iconsVer || 0) < 3) { cfg.icons = {}; cfg.iconsVer = 3; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  if ((cfg.iconsVer || 0) < 3) { cfg.icons = {}; cfg.iconsVer = 3; migDirty = true; }
   // v2.6 saved Ctrl+Alt+Shift+L as the layout key; the new default is Q.
   { const h = cfg.layoutHotkey || {}; if (h.key === 'L' && h.ctrlKey && h.altKey && h.shiftKey) cfg.layoutHotkey = Object.assign({}, DEFAULTS.layoutHotkey); }
   // v3.27: put the new Rotate tool in a saved ring once (right after Pan); it can be unticked in ⚙.
-  if (!cfg.rotRing327) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Rotate')) { const i = rt.indexOf('Pan'); rt.splice(i >= 0 ? i + 1 : rt.length, 0, 'Rotate'); } cfg.radialTools = rt; cfg.rotRing327 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  if (!cfg.rotRing327) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Rotate')) { const i = rt.indexOf('Pan'); rt.splice(i >= 0 ? i + 1 : rt.length, 0, 'Rotate'); } cfg.radialTools = rt; cfg.rotRing327 = true; migDirty = true; }
   // v3.54.1: the pane map's default height went from 132 to 252 px. A saved 132 is the old default (never resized), so it moves up once; any other saved height stays.
-  if (!cfg.mapH3541) { if (cfg.swMapH === 132 || cfg.swMapH == null) cfg.swMapH = DEFAULTS.swMapH; cfg.mapH3541 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  if (!cfg.mapH3541) { if (cfg.swMapH === 132 || cfg.swMapH == null) cfg.swMapH = DEFAULTS.swMapH; cfg.mapH3541 = true; migDirty = true; }
   // v3.43: new ring layout (measuring tools + Free rotate, rest in More ▾, mouse buttons in the 🖱 menu). Once.
   // v3.67: E is Ellipse in OnePacs now. Move Auto W/L off a plain E and add Ellipse = E (unless he set or cleared it).
-  if (!cfg.aw375) { if (cfg.autoWlHighPct === 1) cfg.autoWlHighPct = 0.5; cfg.aw375 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
-  if (!cfg.pfXray374) { if (cfg.plainFilmModalities === 'CR,DX') cfg.plainFilmModalities = 'XRAY'; cfg.pfXray374 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }   // v3.74: widen plain-film detection
+  if (!cfg.aw375) { if (cfg.autoWlHighPct === 1) cfg.autoWlHighPct = 0.5; cfg.aw375 = true; migDirty = true; }
+  if (!cfg.pfXray374) { if (cfg.plainFilmModalities === 'CR,DX') cfg.plainFilmModalities = 'XRAY'; cfg.pfXray374 = true; migDirty = true; }   // v3.74: widen plain-film detection
   if (!cfg.ellipseE367) {
     const ak = cfg.autoWlKey;
     if (ak && String(ak.key).toLowerCase() === 'e' && !ak.ctrlKey && !ak.altKey && !ak.shiftKey && !ak.metaKey) cfg.autoWlKey = Object.assign({}, DEFAULTS.autoWlKey);
     cfg.toolHotkeys = Object.assign({}, cfg.toolHotkeys || {});
     if (cfg.toolHotkeys.Ellipse === undefined) cfg.toolHotkeys.Ellipse = Object.assign({}, DEFAULTS.toolHotkeys.Ellipse);
-    cfg.ellipseE367 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {}
+    cfg.ellipseE367 = true; migDirty = true;
   }
-  if (!cfg.ring343) { cfg.radialTools = DEFAULTS.radialTools.slice(); cfg.radialMore = DEFAULTS.radialMore.slice(); cfg.ring343 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  if (!cfg.ring343) { cfg.radialTools = DEFAULTS.radialTools.slice(); cfg.radialMore = DEFAULTS.radialMore.slice(); cfg.ring343 = true; migDirty = true; }
   // v3.70.0: Stack back on the ring (first on the arc), once; it can be unticked in ⚙.
-  if (!cfg.ring370) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Stack')) rt.unshift('Stack'); cfg.radialTools = rt; cfg.radialMore = (Array.isArray(cfg.radialMore) ? cfg.radialMore : DEFAULTS.radialMore).filter((t) => t !== 'Stack'); cfg.ring370 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  if (!cfg.ring370) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Stack')) rt.unshift('Stack'); cfg.radialTools = rt; cfg.radialMore = (Array.isArray(cfg.radialMore) ? cfg.radialMore : DEFAULTS.radialMore).filter((t) => t !== 'Stack'); cfg.ring370 = true; migDirty = true; }
   // v3.87: put the new Cobb tool in a saved ring once (right after Angle); it can be unticked in ⚙.
-  if (!cfg.cobbRing387) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Cobb') && !(Array.isArray(cfg.radialMore) && cfg.radialMore.includes('Cobb'))) { const i = rt.indexOf('Angle'); rt.splice(i >= 0 ? i + 1 : rt.length, 0, 'Cobb'); } cfg.radialTools = rt; cfg.cobbRing387 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  if (!cfg.cobbRing387) { const rt = Array.isArray(cfg.radialTools) ? cfg.radialTools.slice() : DEFAULTS.radialTools.slice(); if (!rt.includes('Cobb') && !(Array.isArray(cfg.radialMore) && cfg.radialMore.includes('Cobb'))) { const i = rt.indexOf('Angle'); rt.splice(i >= 0 ? i + 1 : rt.length, 0, 'Cobb'); } cfg.radialTools = rt; cfg.cobbRing387 = true; migDirty = true; }
   // v4.2.1: the pink same-modality cue is off by default now. A saved 'fill' was the old default, so it turns off once; a look picked in ⚙ later stays.
   // v4.10.0 (owner): the History button sits on each pane now; the toolbar chip is off unless switched back on.
   // The red age got its own size, 2 px above the date's. A shared size picked in ⚙ before moves along once.
-  if (!cfg.ageSize4193) { if (cfg.cueFontPx && cfg.cueFontPx !== DEFAULTS.cueFontPx) cfg.ageFontPx = +cfg.cueFontPx + 2; cfg.ageSize4193 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  if (!cfg.ageSize4193) { if (cfg.cueFontPx && cfg.cueFontPx !== DEFAULTS.cueFontPx) cfg.ageFontPx = +cfg.cueFontPx + 2; cfg.ageSize4193 = true; migDirty = true; }
   // v4.27.0: the History box is 10% wider. A saved 480 was the old default, so it moves up once; any other width stays.
-  if (!cfg.histW427) { if (+cfg.historyW === 480) cfg.historyW = DEFAULTS.historyW; cfg.histW427 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
-  if (!cfg.histPane410) { cfg.historyChip = false; cfg.histPane410 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
-  if (!cfg.sameModOff421) { if (cfg.swSameMod === 'fill') cfg.swSameMod = 'off'; cfg.sameModOff421 = true; try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
+  if (!cfg.histW427) { if (+cfg.historyW === 480) cfg.historyW = DEFAULTS.historyW; cfg.histW427 = true; migDirty = true; }
+  if (!cfg.histPane410) { cfg.historyChip = false; cfg.histPane410 = true; migDirty = true; }
+  if (!cfg.sameModOff421) { if (cfg.swSameMod === 'fill') cfg.swSameMod = 'off'; cfg.sameModOff421 = true; migDirty = true; }
+  if (migDirty) { try { GM_setValue(KEY, JSON.stringify(cfg)); } catch (e) {} }
   }
   migrateCfg();
   const RETURN_AFTER_ALL = ['Ellipse', 'ROI', 'Rectangle', 'Angle', 'Probe', 'Arrow', 'Freehand', 'Polygon'];   // v3.98.0
@@ -416,6 +427,7 @@
     if (s === cfgSeen) return false;
     const latest = safeParse(s);
     const changed = cfgAdopt(cfgMerge(cfgCopy(latest), cfgBase, cfg));
+    cfgCleanColors();
     cfgBase = Object.assign(cfgCopy(cfgBase), latest);
     cfgSeen = s;
     return changed;
@@ -1138,7 +1150,7 @@
   //   Toggle: key (cfg.cadKey, K), the "CAD" chip in the toolbar row, the ring chip on an MG pane.
   // ---------------------------------------------------------------------------
   const CAD_SOP = '1.2.840.10008.5.1.4.1.1.88.50';
-  const CAD = { on: !!cfg.cadOnOpen, studies: new Map(), hooked: new WeakSet(), chip: null, lastRef: new WeakMap() };
+  const CAD = { on: !!cfg.cadOnOpen, studies: new Map(), hooked: new WeakSet(), chip: null, lastRef: new WeakMap(), byView: new WeakMap() };
   const cadMods = () => String(cfg.cadModalities || 'MG').toUpperCase().split(/[^A-Z*]+/).filter(Boolean);
   function cadIsMammo(pane) {
     if (!pane || !cs()) return false;
@@ -1469,12 +1481,22 @@
     const listed = e.listed || new Set();
     const pv = cadPaneView(el, ref);
     if (!pv.lat || !pv.view) return { list: [], how: '' };
+    // v4.34.0 (deep dive row 15): two different images of this side and view on screen (a repeat,
+    // an implant-displaced view): the marks cannot be tied to one of them, so neither gets them.
+    try {
+      for (const o of cadPanes()) {
+        if (o === el) continue;
+        const r2 = cadImageRef(o); if (!r2 || !r2.sop || r2.sop === ref.sop || r2.study !== ref.study || /^stack/.test(r2.how)) continue;
+        const v2 = cadPaneView(o, r2);
+        if (v2.lat === pv.lat && v2.view === pv.view) return { list: [], how: '', twin: pv.lat + ' ' + pv.view };
+      }
+    } catch (er) {}
     const list = e.marks.filter((m) => !m.frames.length && !listed.has(m.sop) && m.lat === pv.lat && m.view === pv.view).map((m) => {
       const kx = isFinite(m.spH) && m.spH > 0 && isFinite(pv.spH) && pv.spH > 0 ? m.spH / pv.spH : 1;
       const ky = isFinite(m.spV) && m.spV > 0 && isFinite(pv.spV) && pv.spV > 0 ? m.spV / pv.spV : kx;
       return kx === 1 && ky === 1 ? m : Object.assign({}, m, { pts: m.pts.map((q) => [q[0] * kx, q[1] * ky]) });
     });
-    return { list, how: list.length ? 'same view (' + pv.lat + ' ' + pv.view + ')' : '' };
+    return { list, how: list.length ? 'same view (' + pv.lat + ' ' + pv.view + ')' : '', byView: list.length > 0 };
   }
   function cadDraw(el, det) {
     if (!CAD.on || !cfg.enabled || !det || !det.canvasContext || !cadIsMammo(el)) return;
@@ -1482,7 +1504,9 @@
     CAD.lastRef.set(el, ref);
     const e = cadStudy(ref.study); if (!e || e.state !== 'ok') return;
     const near = Math.max(0, +cfg.cadTomoNear || 0);
-    const mine = cadMarksFor(el, ref, e).list.map((m) => {
+    const mf = cadMarksFor(el, ref, e);
+    CAD.byView.set(el, mf.byView ? 'view' : mf.twin ? 'twin' : '');
+    const mine = mf.list.map((m) => {
       if (!m.frames.length || m.sop !== ref.sop) return { m, d: 0 };
       const d = Math.min(...m.frames.map((f) => Math.abs(f - ref.frame)));
       return d <= near ? { m, d } : null;
@@ -1500,7 +1524,9 @@
       for (const list of byF.values()) {
         const solid = list[0].d === 0;
         ctx.globalAlpha = solid ? 1 : 0.6;
-        ctx.setLineDash(solid ? [] : [5, 4]);
+        // v4.34.0 (deep dive row 15): marks placed by side and view, not on the image the CAD read,
+        // are drawn dash-dot and labelled, so they are not taken for exact positions.
+        ctx.setLineDash(mf.byView ? [9, 3, 2, 3] : solid ? [] : [5, 4]);
         ctx.lineWidth = solid ? 1.75 : 1.25;
         let box = null, centre = null;
         const grow = (q) => { box = box ? { x0: Math.min(box.x0, q.x), y0: Math.min(box.y0, q.y), x1: Math.max(box.x1, q.x), y1: Math.max(box.y1, q.y) } : { x0: q.x, y0: q.y, x1: q.x, y1: q.y }; };
@@ -1532,6 +1558,7 @@
         if (calc) { ctx.moveTo(at.x, at.y - R); ctx.lineTo(at.x + R * 0.87, at.y + R * 0.5); ctx.lineTo(at.x - R * 0.87, at.y + R * 0.5); ctx.closePath(); }
         else for (let i = 0; i < 3; i++) { const a = (Math.PI / 3) * i + Math.PI / 2; ctx.moveTo(at.x + R * Math.cos(a), at.y + R * Math.sin(a)); ctx.lineTo(at.x - R * Math.cos(a), at.y - R * Math.sin(a)); }
         ctx.stroke();
+        if (mf.byView) { ctx.font = '600 10px system-ui, sans-serif'; ctx.fillStyle = color; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.fillText('by view', at.x + R + 3, at.y); }
       }
     } finally { ctx.restore(); }
   }
@@ -1556,8 +1583,11 @@
     }
     const key = ((cfg.cadKey && cfg.cadKey.key) || '').toUpperCase();
     const col = cfg.cadColor || '#ffd60a';
-    c.textContent = st === 'ok' ? (CAD.on ? '◎ CAD on · ' + n : '◎ CAD off') : st === 'loading' ? '◎ CAD …' : st === 'err' ? '◎ CAD ⚠' : '◎ CAD: none';
+    const bv = CAD.on && st === 'ok' ? panes.map((el) => CAD.byView.get(el) || '') : [];
+    const bvNote = bv.includes('view') ? ' · by view' : bv.includes('twin') ? ' · some hidden' : '';
+    c.textContent = st === 'ok' ? (CAD.on ? '◎ CAD on · ' + n + bvNote : '◎ CAD off') : st === 'loading' ? '◎ CAD …' : st === 'err' ? '◎ CAD ⚠' : '◎ CAD: none';
     c.title = (st === 'ok' ? 'Mammography CAD marks from this study’s CAD SR (read only). ' + n + ' finding' + (n === 1 ? '' : 's') + ': ' + kinds.join('; ') + '.\nClick: CAD ' + (CAD.on ? 'off' : 'on') + '.'
+        + (bvNote === ' · by view' ? '\nBy view: the CAD read an image the viewer does not show. Its marks are drawn dash-dot on the shown image of the same side and view, scaled by pixel size. Positions are approximate.' : bvNote ? '\nSome hidden: two different images of one side and view are on screen, so marks for that view are not drawn on either.' : '')
       : st === 'loading' ? 'Reading the CAD SR…' : st === 'err' ? 'Could not read the CAD SR: ' + why : 'No CAD marks for this study (' + (why || 'no CAD SR') + ').') + (key ? '  Key: ' + key : '');
     const on = CAD.on && st === 'ok';
     c.style.cssText = UI_BASE + 'position:fixed;z-index:2147483646;display:block;padding:3px 10px;border-radius:10px;cursor:pointer;white-space:nowrap;font:600 12px/1.4 system-ui,sans-serif;' +
@@ -1630,8 +1660,17 @@
       const panes = cadPanes();
       for (const el of panes) { cadHookPane(el); const r = cadImageRef(el); if (r && r.study) cadStudy(r.study); }
       cadChipRender();
+      // v4.34.0 (deep dive row 4): the two pane-button parts are timed under their own names in the
+      // performance check (their time is also part of this job's total).
+      let t1 = performance.now();
+      COV.hold = true;
       try { histTick(); } catch (e) {}   // v4.9.0: same job, placed right of the CAD chip (no new timer)
+      perfNote('History button (part of CAD chip)', performance.now() - t1); t1 = performance.now();
       try { navTick(); } catch (e) {}    // v4.23.0: same job
+      perfNote('series arrows (part of CAD chip)', performance.now() - t1); t1 = performance.now();
+      COV.hold = false;
+      try { coverCheck(); } catch (e) {}
+      perfNote('covered check (part of CAD chip)', performance.now() - t1);
     });
     try { PAGE.__panRevertCadCheck = () => { const t = cadCheck(); console.log(t); return t; }; } catch (e) {}
   }
@@ -1867,6 +1906,7 @@
   // (minimized / another tab), runs 3x less often in ⚙ Light mode, and records how
   // long each job takes (⚙ "Copy performance check").
   const PERF = { since: Date.now(), t: {} };
+  function perfNote(name, ms) { const r = PERF.t[name] || (PERF.t[name] = { n: 0, ms: 0, max: 0 }); r.n++; r.ms += ms; if (ms > r.max) r.max = ms; }   // a part of a job: not added to the slowdown record again
   function perfAdd(name, ms) { const r = PERF.t[name] || (PERF.t[name] = { n: 0, ms: 0, max: 0 }); r.n++; r.ms += ms; if (ms > r.max) r.max = ms; if (slowMonitor.api) slowMonitor.api.add(ms); }
   // v3.89.0 speed pass: every viewer job runs on ONE shared clock (it was one browser timer per job,
   // about 25 of them). Each job keeps its own interval; their first runs are spread out so they don't
@@ -1910,6 +1950,32 @@
     if (wasIdle) { const now = performance.now(); for (const j of JOBS) if (j.due > now) j.due = now; }
   }
   for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel']) window.addEventListener(ev, touched, { capture: true, passive: true });
+  // v4.34.0 (deep dive row 24): the one list of OnePacs's own parts that this script calls, wraps or
+  // replaces, with a look at whether each is still there. Looked at once, a while after the viewer
+  // starts (logged to the console), and printed in the performance check. It changes nothing.
+  //   wraps:    cornerstoneTools.Synchronizer (to see which panes are linked), the Next / Previous
+  //             Series commands (so OnePacs does not step too), each pane's size measurement while
+  //             it has a frame, and XMLHttpRequest / fetch / WebSocket only while the download
+  //             counter is switched on
+  //   calls:    cornerstone (images, viewports), cornerstoneTools (stack state, scrolling),
+  //             OHIF's layout manager, study list and shortcut list, OnePacs's Link
+  //   settings: tomo prefetch and cache limit, only while the tomo options are switched on
+  function intCheck() {
+    const has = (f) => { try { return !!f(); } catch (e) { return false; } };
+    const C = (() => { try { return cs(); } catch (e) { return null; } })(), T = PAGE.cornerstoneTools, O = PAGE.OHIF;
+    const rows = [
+      ['cornerstone: images and viewports', has(() => ['getEnabledElement', 'getViewport', 'setViewport', 'loadAndCacheImage', 'pixelToCanvas', 'updateImage'].every((k) => typeof C[k] === 'function') && typeof C.metaData.get === 'function')],
+      ['cornerstoneTools: stack state and scrolling', has(() => typeof T.getToolState === 'function' && typeof T.scrollToIndex === 'function')],
+      ['cornerstoneTools.Synchronizer (wrapped)', has(() => typeof T.Synchronizer === 'function')],
+      ['layout manager: put a series in a pane', has(() => typeof O.viewerbase.layoutManager.rerenderViewportWithNewDisplaySet === 'function' && Array.isArray(O.viewerbase.layoutManager.viewportData))],
+      ['study list', has(() => ohifStudies().length > 0)],
+      ['shortcut list', has(() => cfg.opKeysSync === false || !!opLive())],
+      ['Next / Previous Series commands (wrapped)', has(() => cfg.priorSeriesKeys === false || NSG.hooked.length > 0)],
+      ['OnePacs Link', has(() => linkIsOn() !== null || !!ohifLink())],
+    ];
+    const gone = rows.filter((r) => !r[1]).map((r) => r[0]);
+    return { rows, gone, text: 'OnePacs parts this script uses: ' + (gone.length ? rows.length - gone.length + ' of ' + rows.length + ' found. NOT FOUND: ' + gone.join('; ') : 'all ' + rows.length + ' found') + (cfg.netWatch === true ? '. Download counter on: XMLHttpRequest, fetch and WebSocket are wrapped' : '') };
+  }
   function perfReport() {
     const mins = Math.max(0.1, (Date.now() - PERF.since) / 60000);
     const L = ['v' + (scriptVersion() || '?') + ' performance, ' + mins.toFixed(1) + ' min, light mode ' + (cfg.lightMode ? 'ON' : 'off') + ', page ' + (document.hidden ? 'hidden' : 'visible') + ', ' + (isIdle() ? 'idle (jobs 4x slower)' : 'in use') + ', ' + JOBS.length + ' jobs on one clock',
@@ -1917,6 +1983,7 @@
       'watchers: list ' + (swObs ? 'on' : 'off') + ', right-click menu ' + (nativeWatch ? 'ON (should be off)' : 'off') + ', tool row ' + (hideObs ? 'ON' : 'off') + ', shifted overlays ' + shifted.size,
       'job: runs, avg ms, max ms, ms per minute'];
     for (const [k, r] of Object.entries(PERF.t).sort((a, b) => b[1].ms - a[1].ms)) L.push('  ' + k + ': ' + r.n + ', ' + (r.ms / r.n).toFixed(1) + ', ' + r.max.toFixed(1) + ', ' + (r.ms / mins).toFixed(0));
+    try { L.push(intCheck().text); } catch (e) {}
     // v4.4.0: how long a study picked in the pop-out took to show its series (newest last)
     try {
       const c = SWE.clicks.filter((x) => !x.had);
@@ -2199,7 +2266,29 @@
     }
     return any;
   }
-  function opRemember(now) { cfg.opSeen = { d: Object.assign({}, now) }; }
+  // v4.34.0 (deep dive row 17): the list last seen is kept per OnePacs user, because the settings
+  // belong to the Chrome profile and two radiologists can share one. Only a short hash of the
+  // viewer's own user id is stored. '' = the viewer does not say who is signed in (old behavior).
+  function opUser() {
+    try {
+      const M = PAGE.Meteor; let u = M && typeof M.userId === 'function' ? M.userId() : '';
+      if (!u) { const O = pkg('OHIF'), us = O && O.user; u = us && typeof us.getUserId === 'function' ? us.getUserId() : ''; }
+      u = String(u || ''); if (!u) return '';
+      let h = 0; for (let i = 0; i < u.length; i++) h = (h * 31 + u.charCodeAt(i)) >>> 0;
+      return 'u' + h.toString(36);
+    } catch (e) { return ''; }
+  }
+  function opSeenFor(u) {
+    const S = cfg.opSeen; if (!S) return null;
+    if (!u) return S.d || null;
+    if (S.by && S.by[u]) return S.by[u];
+    return S.u && S.u !== u ? null : (S.d || null);     // another user's list is not this user's "before"
+  }
+  function opRemember(now) {
+    const u = opUser(), by = Object.assign({}, cfg.opSeen && cfg.opSeen.by);
+    if (u) { delete by[u]; by[u] = Object.assign({}, now); for (const k of Object.keys(by).slice(0, -6)) delete by[k]; }
+    cfg.opSeen = { d: Object.assign({}, now), u, by };
+  }
   // Every 2 s: follow the user's list.
   function opTick() {
     if (!cfg.enabled || cfg.opKeysSync === false) return;
@@ -2211,7 +2300,7 @@
       // The viewer starts with OnePacs's default list and swaps in the user's own a moment later.
       // Wait until an image is up and two looks in a row agree before taking the list as the user's.
       if (!enabledEls().length || !OPK.first || !sameVal(OPK.first, now)) { OPK.first = now; return; }
-      const seen = cfg.opSeen && cfg.opSeen.d;
+      const seen = opSeenFor(opUser());
       if (seen && !sameVal(seen, now)) dirty = opChanged(seen, now, L) || dirty;      // changed in Preferences since this viewer was last open
       OPK.prev = now;
       if (!seen || !sameVal(seen, now)) { opRemember(now); dirty = true; }
@@ -2330,6 +2419,7 @@
     if (L) R.push('No key: ' + (Object.keys(L.defs).filter((id) => !L.defs[id] || (Array.isArray(L.defs[id]) && !L.defs[id].length)).join(', ') || 'none'));
     const cl = opClashes();
     R.push('Set twice: ' + (cl.length ? cl.map((c) => keyName(c.h) + ' = ' + c.nm + ' + ' + c.ops.map((o) => o.name).join('/') + (c.yields ? ' (OnePacs keeps it)' : ' (script uses it)')).join('; ') : 'none'));
+    R.push('OnePacs user for the shortcut memory: ' + (opUser() ? 'known' : 'not readable on this page, so one memory is shared by everyone on this Chrome profile'));
     R.push('Script keys: ' + SCRIPT_KEYS.map(([ck, nm]) => nm + ' ' + keyName(cfg[ck])).join('; '));
     R.push('Tool keys followed: ' + (Object.entries(cfg.opFollowed || {}).map(([t, s]) => t + '=' + (s || 'none')).join(', ') || 'none yet'));
     if (FV.presetNote) R.push('Floating viewer, last preset key: ' + FV.presetNote);
@@ -2369,7 +2459,6 @@
   const recolor = () => { refreshPanes(); try { const d = swDoc(); if (d) { swColorVars(d); swRender(); swMapRender(true); } } catch (e) {} };
   const relayout = () => { try { if (cfg.customLayout) { removeLayout(); layoutTick(); } } catch (e) {} };
   const SCREENS_LAST = [['last', 'Remember where I leave it'], ['primary', 'Main monitor'], ['leftmost', 'Left-most'], ['rightmost', 'Right-most'], ['1', 'Monitor 1 (from left)'], ['2', 'Monitor 2'], ['3', 'Monitor 3']];   // v4.32: the two window drop-downs
-  const SCREENS = [['primary', 'Main monitor'], ['leftmost', 'Left-most'], ['rightmost', 'Right-most'], ['1', 'Monitor 1 (from left)'], ['2', 'Monitor 2'], ['3', 'Monitor 3']];
   const chordItem = (name, label) => ({
     label, type: 'select', help: 'Hold both buttons on an image and drag.',
     opts: () => [['', 'Off']].concat(cfg.rightTools.map((t) => [t, t])),
@@ -2391,9 +2480,6 @@
   };
   const swGroups = () => SW_GROUP_ORDERS[cfg.swGroupOrder] || SW_GROUP_ORDERS.aslc;
   const SW_GROUP_NAMES = { SCOUT: 'scouts', AX: 'axial', COR: 'coronal', SAG: 'sagittal', LUNG: 'lung windows', MISC: 'MIPs and other', DOC: 'paperwork' };
-  // v3.44: layouts a study can open in (⚙ > Layout > When a study opens).
-  const OPEN_LAYOUTS = { off: null, '1x1': [1, 1, false], '1x2': [1, 2, false], '2x1': [2, 1, false], '2x2': [2, 2, false], split: [2, 2, true], '2x3': [2, 3, false], '3x3': [3, 3, false] };
-  const OPEN_LAYOUT_OPTS = [['2x2', '2 × 2'], ['1x2', '1 × 2 (two side by side)'], ['1x1', '1 × 1'], ['2x1', '2 × 1 (one above the other)'], ['split', 'Split (stacked left, two tall right)'], ['2x3', '2 × 3'], ['3x3', '3 × 3'], ['off', 'Leave OnePacs’s layout']];
   // v3.92: hanging protocol rules (⚙ > Hanging protocols). A rule says which studies it
   // fits (modalities and/or body-part / description words), the layout, and what goes in
   // each pane. The first rule that fits wins; the last one ("Everything else") fits every
@@ -2432,13 +2518,22 @@
   }
   // The first rule that fits: a modality of the study (any, if none picked) and a word of the
   // study's description or body part (any, if none typed).
+  // v4.34.0 (deep dive row 19): a rule word no longer fits the inside of a longer word ("pe" fitted
+  // "spine"). One or two letters must be a whole word ("pe" does not fit "pelvis"); a longer word
+  // fits from the start of a word, so short forms keep working ("abd" fits "abdomen").
+  function hpHasWord(text, w) {
+    w = String(w || '').toLowerCase().trim().replace(/\*+$/, ''); if (!w) return false;
+    const star = w.replace(/[^a-z0-9]/g, '').length > 2;
+    const re = new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[^a-z0-9]+') + (star ? '' : '(?![a-z0-9])'));
+    return re.test(text);
+  }
   function hpMatch(mods, text, rules) {
     rules = rules || hpRules();
     text = String(text || '').toLowerCase();
     const fits = (r) => {
       if (r.fb) return true;
       const ws = hpWords(r.words);
-      return (!r.mods.length || r.mods.some((m) => mods.has(m))) && (!ws.length || ws.some((w) => text.includes(w)));
+      return (!r.mods.length || r.mods.some((m) => mods.has(m))) && (!ws.length || ws.some((w) => hpHasWord(text, w)));
     };
     return rules.find(fits) || rules[rules.length - 1];
   }
@@ -2591,6 +2686,7 @@
       { h: 'Plain films: Auto W/L (display only)' },
       { k: 'plainFilmModalities', label: 'Plain films are', type: 'select', opts: [['XRAY', 'Every X-ray (anything but CT, MR, PET, NM, US; incl. color/scanned)'], ['CR,DX', 'CR and DX'], ['CR,DX,MG', 'CR, DX and MG'], ['CR,DX,RF,XA', 'CR, DX, RF and XA'], ['*', 'Any grayscale image']] },
       { k: 'plainFilmRing', label: 'Ring on a plain film: Auto / Original circle', type: 'bool' },
+      { k: 'autoWlTag', label: 'Show a small “Auto W/L” tag on the pane while Auto is applied', type: 'bool', apply: () => { try { flipBadges(); } catch (e) {} }, help: 'So the window is not taken for the image’s own. It goes away when the W/L is changed or Original is picked.' },
       { k: 'autoWlRemember', label: 'Remember Auto W/L for each image while scrolling', type: 'bool', help: 'Auto on one image covers its whole series: each image gets its own Auto as it shows, and keeps it (and any tweak) when you scroll back. Original undoes it for the series. This viewer window only.' },
       { k: 'autoWlOnOpen', label: 'Auto W/L every plain film when it opens', type: 'bool', help: 'Otherwise only when you ask (ring or key).', apply: () => { try { pfHook(); } catch (e) {} } },
       { k: 'autoWlLowPct', label: 'Auto W/L: pixels left black', type: 'num', min: 0, max: 5, step: 0.5, unit: '%' },
@@ -2802,7 +2898,7 @@
       { t: 'Study date on each pane', d: 'How the date and time in each pane look.', ids: ['paneDatePill', 'dateStyle', 'cueFontPx', 'paneDateFallback'] },
     ] },
     { id: 'exam', icon: '☢', name: 'X-ray, mammo, PET', desc: 'Extras for one kind of exam. Each is a display aid that you check yourself.', sections: [
-      { t: 'X-rays (plain films)', d: 'One-click Auto brightness/contrast (Auto W/L).', ids: ['autoWlOnOpen', 'plainFilmRing', 'autoWlKey', 'autoWlRemember'], more: ['plainFilmModalities', 'autoWlLowPct', 'autoWlHighPct'] },
+      { t: 'X-rays (plain films)', d: 'One-click Auto brightness/contrast (Auto W/L).', ids: ['autoWlOnOpen', 'plainFilmRing', 'autoWlKey', 'autoWlRemember', 'autoWlTag'], more: ['plainFilmModalities', 'autoWlLowPct', 'autoWlHighPct'] },
       { t: 'Mammograms: CAD marks', d: 'Show or hide the marks from the study’s CAD report (key, toolbar chip or ring).', ids: ['cadOnOpen', 'cadChip', 'cadRing', 'cadKey', 'cadColor'], more: ['cadTomoNear', 'cadMatchView', 'cadModalities', 'L:Copy the CAD check (mammograms)'] },
       { t: 'Mammograms: tomo loading and memory', d: 'Make tomosynthesis load faster and use less memory. Off until you switch them on.', ids: ['tomoNearOnly', 'tomoNearSlices', 'tomoAhead', 'tomoFreeHidden', 'tomoCacheMB'], more: ['L:Copy the tomo memory check', 'L:Free images and measure (10 s test)'] },
       { t: 'PET: volume SUVmax', d: 'The highest SUV in a sphere round an ellipse. Test studies only until it is validated.', master: 'suvVolume', ids: ['suvShowSphere', 'suvLabelLine'], more: ['L:Copy the SUV check (send it if the number looks wrong)', 'L:Copy the last SUV details'] },
@@ -3085,9 +3181,13 @@
       el.style.left = l + 'px'; el.style.top = t + 'px'; el.style.right = 'auto';
       el.style.maxWidth = (innerWidth - l - 8) + 'px'; el.style.maxHeight = (innerHeight - t - 8) + 'px';   // the corner can't be dragged off screen
     };
+    // v4.34.0 (Dec 17 finding 31): compared with the size last saved, not with the size the panel
+    // opened at. After one resize, every later click in the panel saved the settings again.
+    let savedW = W;
     el.addEventListener('pointerup', () => {
       const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
-      if (Math.abs(w - W) > 2 || Math.abs(h - (+cfg.panelH || Math.min(innerHeight - 40, 640))) > 2) { if (Math.abs(w - W) > 2) cfg.panelW = w; if (Math.abs(h - (+cfg.panelH || Math.min(innerHeight - 40, 640))) > 2) cfg.panelH = h; save(); }
+      const dw = Math.abs(w - savedW) > 2, dh = Math.abs(h - (+cfg.panelH || Math.min(innerHeight - 40, 640))) > 2;
+      if (dw || dh) { if (dw) { cfg.panelW = w; savedW = w; } if (dh) cfg.panelH = h; save(); }
     });
     place();
     // Keys typed in the panel stay in the panel (OnePacs uses digits, arrows, letters).
@@ -3705,6 +3805,7 @@
       const a = typeOf(ref), b = typeOf(st[k]);
       const fits = a === b || ref === null || ref === undefined || (b === 'null' && (a === 'object' || a === 'array'));
       if (!fits) { skipped++; continue; }
+      if (COLOR_KEYS.includes(k) && !COLOR_RE.test(String(st[k]))) { skipped++; continue; }   // v4.34.0: colors are #hex only
       cfg[k] = st[k]; ok++;
     }
     // v3.86.0: a file saved by an older version has none of the one-time moves made since (e.g. Auto
@@ -4852,7 +4953,7 @@
     if (!ct || !ct.Synchronizer || ct.Synchronizer.__panRevertHooked) return;
     const Orig = ct.Synchronizer;
     try {
-      const Wrapped = function (...args) { const s = new Orig(...args); syncGroups.push(s); return s; };
+      const Wrapped = function (...args) { const s = new Orig(...args); syncGroups.push(s); if (syncGroups.length > 40) syncGroups.splice(0, syncGroups.length - 40); return s; };   // v4.34.0 (Dec 17 finding 34): only the newest 40 are kept
       Wrapped.prototype = Orig.prototype;
       Wrapped.__panRevertHooked = true;
       ct.Synchronizer = Wrapped;
@@ -5047,6 +5148,25 @@
   const SW_TOKEN = Math.random().toString(36).slice(2);
   let swWin = null, swObs = null, swObsRoot = null, swRoot = null, swClosedNative = false;
   let swRenderTimer = null, swTick = null, swBadge = null, swBusy = false, swRenderFirst = 0;
+  // v4.34.0 (Dec 17 finding 32): "busy" is counted, so a load that ends (priors follow, the put-back
+  // after a step) no longer clears it while a load started by hand is still running.
+  let swBusyN = 0;
+  const swBusyOn = () => { swBusyN++; swBusy = true; };
+  const swBusyOff = () => { swBusyN = Math.max(0, swBusyN - 1); swBusy = swBusyN > 0; };
+  // v4.34.0 (deep dive, usage 1 and 8): a step asked for while the last series is still loading is
+  // no longer dropped. One step waits (the newest) and runs when the load ends, within 4 s.
+  let swWaitStep = null, swWaitOn = false;
+  function swStepLater(fn) {
+    swWaitStep = { fn, t: Date.now() };
+    if (swWaitOn) return; swWaitOn = true;
+    const tick = () => {
+      const w = swWaitStep;
+      if (!w || Date.now() - w.t > 4000) { swWaitStep = null; swWaitOn = false; return; }
+      if (!swBusy) { swWaitStep = null; swWaitOn = false; try { w.fn(); } catch (e) {} return; }
+      setTimeout(tick, 40);
+    };
+    setTimeout(tick, 40);
+  }
   const swStudiesMemo = { t: 0, v: null };
 
   // v3.21.0: numeric dates must use ONE separator throughout (12/13/2026, 2026-12-13,
@@ -5612,7 +5732,13 @@
     const tick = () => {
       if (!apOn()) { if (AP.state === 'asking') AP.state = 'off'; return; }
       if (AP.state === 'listed') { if (Date.now() - (AP.listedAsk || 0) > 60000) { AP.listedAsk = Date.now(); apAsk(); } return; }   // refresh now and then (cheap: asks the reporting window only)
-      if (AP.asked > 120) { AP.state = 'waiting'; AP.why = 'no reporting window with this case answered'; return; }
+      // v4.34.0 (deep dive row 7): after 10 minutes without an answer it asked no more, so a report
+      // opened later never filled the list. Now it keeps asking, once a minute.
+      if (AP.asked > 120) {
+        AP.why = 'no reporting window with this case answered yet (still asking once a minute)';
+        if (Date.now() - (AP.slowAsk || 0) < 60000) { if (AP.state === 'asking') AP.state = 'waiting'; return; }
+        AP.slowAsk = Date.now();
+      }
       if (apViewerStudies().length) apAsk();
     };
     setTimeout(tick, 1500);
@@ -7441,14 +7567,14 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (p.j < 0 || p.j >= p.list.length) { const m = (p.j < 0 ? 'First' : 'Last') + ' series of this ' + (p.current ? 'study' : 'prior'); swToast(m); toast(m, 900); return 'at the end of the list'; }
     if (swBusy) return 'busy';
     const x = p.list[p.j];
-    swBusy = true;
+    swBusyOn();
     let how = null;
     try {
       if (p.ohif) {
         const O = pkg('OHIF'); const lm = O && O.viewerbase && O.viewerbase.layoutManager;
         if (lm && typeof lm.rerenderViewportWithNewDisplaySet === 'function') { lgSwap(lm, p.idx, x.ds, 'series step', 'user'); how = 'OHIF'; }
       } else how = await swLoad(x.entry, p.idx);
-    } finally { swBusy = false; }
+    } finally { swBusyOff(); }
     console.log('[Pan-revert] series step: ' + x.desc + ' -> pane ' + (p.idx + 1) + ' via ' + (how || 'NOTHING (load failed)'));
     if (how) nsgWatch(p, x);
     toast((how ? '' : 'Could not load: ') + x.desc + '  (' + (p.j + 1) + '/' + p.list.length + ')', 900);
@@ -7534,12 +7660,12 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       if (!m || m.k === f.i) { console.log('[Pan-revert] priors follow: pane ' + (i + 1) + ' stays on ' + f.list[f.i].desc); continue; }
       if (!lgAllow('swap', 'priors follow', 'auto')) { console.log('[Pan-revert] priors follow: held back by the image-load guard'); return; }   // v4.14.0
       const x = f.list[m.k];
-      swBusy = true;
+      swBusyOn();
       let how = null;
       try {
         if (f.ohif) { const O = pkg('OHIF'); O.viewerbase.layoutManager.rerenderViewportWithNewDisplaySet(i, x.ds); how = 'OHIF'; }
         else { swLoadCounted = true; try { how = await swLoad(x.entry, i); } finally { swLoadCounted = false; } }
-      } catch (e) { log('priors follow load failed: ' + e.message); } finally { swBusy = false; }
+      } catch (e) { log('priors follow load failed: ' + e.message); } finally { swBusyOff(); }
       console.log('[Pan-revert] priors follow: pane ' + (i + 1) + ' -> ' + x.desc + ' (' + m.why + ' for ' + desc + ') via ' + (how || 'NOTHING'));
       if (run !== followRun) return;
     }
@@ -7562,11 +7688,15 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       e.preventDefault(); e.stopImmediatePropagation();
       nsgClaim();   // v4.5.0: OnePacs's own Next/Previous Series must not run too
       if (e.repeat && swBusy) return;
-      if (p.current) {
-        // The script steps the current pane in the series window order; priors follow it as before.
-        const before = paneIds(swPanes()[p.idx], p.idx).series.filter(swNotImg).join();
-        seriesStepRun(p).then((r) => { if (/^loaded/.test(r || '')) priorsFollow(p.idx, before, dir); });
-      } else seriesStepRun(p);
+      const go = (q) => {
+        if (q.current) {
+          // The script steps the current pane in the series window order; priors follow it as before.
+          const before = paneIds(swPanes()[q.idx], q.idx).series.filter(swNotImg).join();
+          seriesStepRun(q).then((r) => { if (/^loaded/.test(r || '')) priorsFollow(q.idx, before, dir); });
+        } else seriesStepRun(q);
+      };
+      if (swBusy) { swStepLater(() => { const q = seriesStepPlan(dir); if (q) go(q); }); return; }   // v4.34.0: one press waits for the load
+      go(p);
     }, true);
     // v4.5.0: the key's keyup/keypress belong to the step too (OnePacs may listen to those).
     for (const t of ['keyup', 'keypress']) window.addEventListener(t, (e) => {
@@ -7656,11 +7786,11 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       if (put || swBusy) return;
       put = true; NSG.putBack++;
       console.log('[Pan-revert] pane ' + (p.idx + 1) + ' was moved off ' + x.desc + ' right after the step (OnePacs stepped too): putting it back');
-      swBusy = true;
+      swBusyOn();
       try {
         if (p.ohif) lgSwap(PAGE.OHIF.viewerbase.layoutManager, p.idx, x.ds, 'put back', 'auto');
         else await swLoad(x.entry, p.idx, true);
-      } catch (e) { console.log('[Pan-revert] put back failed: ' + e.message); } finally { swBusy = false; }
+      } catch (e) { console.log('[Pan-revert] put back failed: ' + e.message); } finally { swBusyOff(); }
       if (seq !== nsgSeq) return;
       swMapRender();
     }
@@ -7699,7 +7829,8 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (Math.abs(wheelAcc) < 40) return;      // trackpads send many tiny deltas: wait for a notch's worth
     const dir = wheelAcc > 0 ? 1 : -1;
     wheelAcc = 0;
-    if (swBusy || now - wheelLast < 200) return;
+    if (now - wheelLast < 200) return;
+    if (swBusy) { const i2 = swPanes().indexOf(pane); swStepLater(() => { wheelLast = performance.now(); swStep(dir, i2 >= 0 ? i2 : undefined); }); return; }   // v4.34.0: one notch waits for the load
     wheelLast = now;
     const panes = swPanes(); const idx = panes.indexOf(pane);
     console.log('[Pan-revert] wheel ' + (dir > 0 ? 'down' : 'up') + ' = Page ' + (dir > 0 ? 'Down' : 'Up') + ' on pane ' + (idx + 1) + (modDown ? ' (' + mod + ' held)' : ' (one-image series)'));
@@ -7932,9 +8063,25 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     return out;
   }
   const swOrderMemo = () => (cfg.swOrders && typeof cfg.swOrders === 'object' ? cfg.swOrders : (cfg.swOrders = {}));
+  // v4.34.0 (deep dive row 20): a hand-made order is kept under the study's own id. An older entry,
+  // kept under date + description + modality, still counts only when it names a series of this very
+  // study by its id, so another patient's same-day exam with the same name cannot pick it up.
+  function swOrderUid(s) {
+    let uid = s && s.uid || '';
+    if (!uid && s) { try { uid = SWIMP.uids.get(s.key) || ohifUidOf(s, ohifStudies()) || ''; } catch (e) {} }
+    return uid ? 'u:' + uid : '';
+  }
+  function swOrderOf(s) {
+    const memo = swOrderMemo(), k = swOrderUid(s);
+    if (k && memo[k]) return memo[k];
+    const old = memo[s.key];
+    if (!old) return undefined;
+    const own = new Set((s.series || []).map((x) => x.key));
+    return old.some((x) => !/^d:/.test(String(x)) && own.has(x)) ? old : undefined;
+  }
   function swOrdered(s) {
     const list = s.series.slice();
-    const manual = swOrderMemo()[s.key];
+    const manual = swOrderOf(s);
     if (cfg.swAlign !== false) {
       // His own drag order for this study always wins (a coronal dragged before the
       // axial stays there, and Page Up/Down follows it). Series he hasn't placed in
@@ -7977,7 +8124,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       swToast('Your order is kept for this study (Page Up/Down follows it)');
     }
     const memo = Object.assign({}, swOrderMemo());   // v3.86.0: a copy (the saved-nothing-yet object is the shared default)
-    memo[studyKey] = keys;
+    const ok = swOrderUid(s);
+    memo[ok || studyKey] = keys;
+    if (ok) delete memo[studyKey];
     const ks = Object.keys(memo);
     if (ks.length > 100) delete memo[ks[0]];
     cfg.swOrders = memo;
@@ -8013,17 +8162,18 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (vwTrack.on) return; vwTrack.on = true;
     window.addEventListener('mousemove', (e) => {
       if (!e.isTrusted) return;
-      vwOff = { x: e.screenX - e.clientX, y: e.screenY - e.clientY, wx: window.screenX, wy: window.screenY };
+      const z = monZoom();   // v4.34.0 (deep dive row 23): at a browser zoom, one page pixel is z screen pixels
+      vwOff = { x: e.screenX - e.clientX * z, y: e.screenY - e.clientY * z, wx: window.screenX, wy: window.screenY };
     }, { capture: true, passive: true });
   }
   function vwPoint(sx, sy) {
     let ox, oy;
     if (vwOff) { ox = vwOff.x + (window.screenX - vwOff.wx); oy = vwOff.y + (window.screenY - vwOff.wy); }
     else {
-      const side = Math.max(0, (window.outerWidth - window.innerWidth) / 2);
-      ox = window.screenX + side; oy = window.screenY + Math.max(0, window.outerHeight - window.innerHeight - side);
+      const z0 = monZoom(), side = z0 !== 1 ? 0 : Math.max(0, (window.outerWidth - window.innerWidth) / 2);
+      ox = window.screenX + side; oy = window.screenY + Math.max(0, window.outerHeight - window.innerHeight * z0 - side);
     }
-    const x = sx - ox, y = sy - oy;
+    const z = monZoom(), x = (sx - ox) / z, y = (sy - oy) / z;
     if (document.hidden || x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return null;
     return { x, y };
   }
@@ -8303,14 +8453,15 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
   }
   // Move pane `from`'s series into pane `to` (swap or copy), keeping slice, zoom and W/L.
   async function swPaneMove(from, to, mode) {
-    if (swBusy || from === to) return false;
+    if (from === to) return false;
+    if (swBusy) { swToast('The last series is still loading. Try again in a moment.'); return false; }   // v4.34.0: said, not dropped
     const doc = swDoc();
     const cells = [to, mode === 'swap' ? from : -1].map((i) => doc && doc.querySelector('#map .cell[data-i="' + i + '"]')).filter(Boolean);
     try { cmpUsePane(from); } catch (e) {}   // v4.19.2: this pane was picked up by hand
     const snap = layoutSnapshot();
     const plan = [];
     let how = '';
-    swBusy = true;
+    swBusyOn();
     cells.forEach((c) => c.classList.add('loading'));
     try {
       if (snap[from]) {
@@ -8332,7 +8483,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
         if (how && b) await swLoad(b.entry, from);
       }
     } catch (e) { log('pane move failed: ' + e.message); how = ''; }
-    finally { swBusy = false; }
+    finally { swBusyOff(); }
     cells.forEach((c) => { c.classList.remove('loading'); const k = how ? 'done' : 'fail'; c.classList.add(k); setTimeout(() => c.classList.remove(k), 700); });
     log('pane ' + (from + 1) + ' -> pane ' + (to + 1) + ' (' + mode + ') via ' + (how || 'NOTHING'));
     swToast(how ? (mode === 'swap' ? 'Swapped panes ' + (from + 1) + ' and ' + (to + 1) : 'Pane ' + (from + 1) + ' copied to pane ' + (to + 1)) : 'Could not move that pane.');
@@ -8394,6 +8545,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
 html,body{margin:0;height:100%;background:#000;color:#f2f2f7;font:13px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none}
 #app{display:grid;grid-template-rows:auto 1fr auto;height:100%}
 header{display:flex;align-items:center;gap:10px;padding:7px 12px;background:#1c1c1e;border-bottom:.5px solid rgba(255,255,255,.1);white-space:nowrap;min-width:0}
+header .p{flex:none;color:#fff;font-weight:700;border:1px solid #636366;border-radius:6px;padding:0 6px}header .p:empty{display:none}
 header .d{color:var(--date,#ff9f0a);font-weight:800}
 header .d .yr{color:var(--yr,#8fd0ff)}
 header .n{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
@@ -8405,6 +8557,7 @@ header .i.busy::after{content:' \\2022 loading';color:#ff9f0a}
 #mid{display:grid;grid-template-columns:1fr 12px;min-height:0}
 #cv{position:relative;min-width:0;min-height:0;cursor:crosshair}
 #cv canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#cv.ld canvas{opacity:.45}
 #bar{position:relative;background:#111;cursor:pointer}
 #bar i{position:absolute;left:2px;right:2px;border-radius:4px;background:#0a84ff;min-height:6px}
 footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-top:.5px solid rgba(255,255,255,.08)}
@@ -8455,7 +8608,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (ch['left+right']) L.push('Left+Right: ' + ch['left+right']);
     L.push('Right-click: menu', 'Dbl-click: ' + (s.rotOn && cfg.rotateDblReset ? '0\u00b0' : 'fit'), 'Esc: close');
     f.textContent = L.join(' \u00b7 ');
-    f.title = 'The mouse buttons follow the viewer\u2019s toolbar. Wheel, arrow keys, Page Up/Down: images. Middle drag or Shift + left drag: pan. Your OnePacs W/L preset keys work here. R: reset. I: invert.';
+    f.title = 'The mouse buttons follow the viewer\u2019s toolbar. Wheel, arrow keys, Page Up/Down: images. Middle drag or Shift + left drag: pan. Your OnePacs keys for W/L presets, tools, Link, invert, reset, flip and rotate work here. R: reset and I: invert, unless your OnePacs list gives those letters another job.';
   }
   function fvFlipKey(s) {
     if (!s.img) return '';
@@ -8666,8 +8819,25 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (tl) { fvPick(tl.tool, 0); return true; }
     const lk = hits.find((x) => /^link/i.test(x.id) || /^link\b/i.test(x.name));
     if (lk) { fvLinkKey(lk); return true; }
-    if (hits.some((x) => x.id === 'invert')) { const s = FV.st; s.invert = !s.invert; fvRebase(); fvDraw(); return true; }
+    const s = FV.st, is = (re) => hits.some((x) => re.test(x.id) || re.test(x.name));
+    if (hits.some((x) => x.id === 'invert') || is(/^invert/i)) { s.invert = !s.invert; fvRebase(); fvDraw(); return true; }
+    // v4.34.0 (deep dive): reset, flip and quarter turns on the user's own OnePacs keys.
+    if (is(/reset/i)) { fvReset(); return true; }
+    if (!OPK.live) return false;                       // the built-in list only guesses what the letters do
+    if (is(/flip\s*-?_?h|flip.*horiz/i)) { s.hflip = !s.hflip; fvDraw(); return true; }
+    if (is(/flip\s*-?_?v|flip.*vert/i)) { s.vflip = !s.vflip; fvDraw(); return true; }
+    if (is(/rotate\s*-?_?(r|cw)|rotate.*(right|clock)/i) && !is(/counter|anti|ccw/i)) { s.rot = normDeg((s.rot || 0) + 90); fvDraw(); return true; }
+    if (is(/rotate\s*-?_?(l|ccw)|rotate.*(left|counter|anti)/i)) { s.rot = normDeg((s.rot || 0) - 90); fvDraw(); return true; }
+    if (is(/^rotate/i)) { s.rot = normDeg((s.rot || 0) + 90); fvDraw(); return true; }
+    // A plain letter that has another job in the user's OnePacs list keeps that meaning: this
+    // window does not have that function, and its own R and I must not act in its place.
+    if (hits.length && /^[a-z]$/i.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) { fvFooter(keyName({ key: e.key }) + ' is \u201c' + hits[0].name + '\u201d in your OnePacs shortcuts. This window does not have that function.'); return true; }
     return false;
+  }
+  function fvReset() {
+    const s = FV.st; if (!s) return;
+    s.zoom = 1; s.panX = 0; s.panY = 0; const wl0 = s.wl; s.wl = null; s.invert = false; s.rot = 0; s.hflip = false; s.vflip = false;
+    fvRebase(); fvDraw(); if (wl0) fvWlPush();
   }
   // Wheel on a one-image series (plain films) steps to the next series of that study, as in the viewer.
   function fvStepSeries(dir) {
@@ -8717,9 +8887,54 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (g || ds) { fvGeoMemo.set(id, g); capMap(fvGeoMemo, 8000); }   // unknown before the image is loaded: ask again later
     return g;
   }
+  // v4.34.0 (deep dive row 1): which way the picture's rows and columns run in the patient, so the
+  // window can show side and orientation letters. From the image's orientation vectors, else from
+  // its Patient Orientation text ("L\\F" on plain films). null = the image does not say.
+  const FV_DIR = { L: [1, 0, 0], R: [-1, 0, 0], P: [0, 1, 0], A: [0, -1, 0], H: [0, 0, 1], S: [0, 0, 1], F: [0, 0, -1], I: [0, 0, -1] };
+  const fvOrientMemo = new Map();
+  function fvOrientOf(id, inst, img) {
+    if (fvOrientMemo.has(id)) return fvOrientMemo.get(id);
+    const md = (t) => { try { return cs().metaData.get(t, id); } catch (e) { return null; } };
+    const d = inst && (inst._data || inst.data || inst);
+    const pl = md('imagePlaneModule') || {};
+    const ds = img && img.data && img.data.string ? img.data : null;
+    const raw = (k, tag) => { let v = null; try { v = d && d[k]; } catch (e) {}
+      if (v == null) try { v = inst && typeof inst.getRawValue === 'function' ? inst.getRawValue(tag) : null; } catch (e) {}
+      if (v == null) try { v = ds ? ds.string(tag) : null; } catch (e) {}
+      return v; };
+    let row = suvVec(pl.rowCosines, 3), col = suvVec(pl.columnCosines, 3);
+    if (!row || !col) { let o = null; try { o = suvVec(pl.imageOrientationPatient, 6) || suvVec(raw('imageOrientationPatient', 'x00200037'), 6); } catch (e) {} if (o) { row = o.slice(0, 3); col = o.slice(3); } }
+    if (row && col && !(Math.hypot(...row) > 0.5 && Math.hypot(...col) > 0.5)) { row = col = null; }
+    let from = row && col ? 'vectors' : '';
+    if (!from) {
+      let po = raw('patientOrientation', 'x00200020');
+      if (Array.isArray(po)) po = po.join('\\');
+      const parts = String(po || '').toUpperCase().split('\\').map((x) => x.trim());
+      const vec = (t) => { if (!/^[LRAPHFSI]{1,3}$/.test(t)) return null; const v = [0, 0, 0]; [...t].forEach((ch, k) => { const u = FV_DIR[ch]; for (let j = 0; j < 3; j++) v[j] += u[j] / (k + 1); }); const n = Math.hypot(...v); return n ? v.map((x) => x / n) : null; };
+      if (parts.length === 2) { row = vec(parts[0]); col = vec(parts[1]); if (row && col) from = 'text'; }
+    }
+    const o = from ? { row, col, from } : null;
+    if (o || ds) { fvOrientMemo.set(id, o); capMap(fvOrientMemo, 2000); }   // unknown before the image is loaded: ask again later
+    return o;
+  }
+  // The letters for a direction in the patient: the main axis first, a second one when the picture is oblique.
+  function fvDirLetters(v) {
+    const ax = [[v[0], 'L', 'R'], [v[1], 'P', 'A'], [v[2], 'H', 'F']].sort((a, b) => Math.abs(b[0]) - Math.abs(a[0]));
+    let t = '';
+    ax.forEach((a, k) => { if (Math.abs(a[0]) > (k ? 0.38 : 0.2)) t += a[0] > 0 ? a[1] : a[2]; });
+    return t.slice(0, 2);
+  }
+  // Letters at the window's right, bottom, left and top edge for the picture as it is turned and flipped now.
+  function fvEdgeLetters(s) {
+    const o = s && s.img ? fvOrientOf(s.img.imageId, s.insts && s.insts[s.i], s.img) : null;
+    if (!o) return null;
+    const a = (s.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), fx = s.hflip ? -1 : 1, fy = s.vflip ? -1 : 1;
+    // image x axis on screen = (ca, sa) * fx; image y axis on screen = (-sa, ca) * fy
+    const at = (sx, sy) => { const u = (ca * sx + sa * sy) * fx, w = (-sa * sx + ca * sy) * fy; return fvDirLetters([0, 1, 2].map((k) => o.row[k] * u + o.col[k] * w)); };
+    return { right: at(1, 0), bottom: at(0, 1), left: at(-1, 0), top: at(0, -1), from: o.from };
+  }
   const fvDot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const fvStackOf = (el) => { try { const d = PAGE.cornerstoneTools.getToolState(el, 'stack').data[0]; return d && d.imageIds && d.imageIds.length ? d : null; } catch (e) { return null; } };
-  const fvGeoAt = (i) => { const s = FV.st; return fvGeoOf(s.ids[i], s.insts && s.insts[i]); };
   // The index whose position along the normal n is nearest to `at`, or -1.
   function fvNearest(count, geo, n, at) {
     if (!geo) return -1;
@@ -8737,6 +8952,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (had && (had.full || (had.size === fvGeoMemo.size && Date.now() - had.t < 1000))) return had.fn;
     const known = []; for (let i = 0; i < n; i++) { const g = fvGeoOf(ids[i], insts && insts[i], null, true); if (g) known.push({ i, g }); }
     const full = known.length === n, fn = full ? (i) => fvGeoOf(ids[i], insts && insts[i]) || known[i].g : fvFill(known, n);
+    if (fn && !full) fn.approx = true;                  // v4.34.0 (deep dive row 2): positions in between are estimated
     fvLines.set(key, { fn, full, size: fvGeoMemo.size, t: Date.now() }); capMap(fvLines, 60);
     return fn;
   }
@@ -8756,7 +8972,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const key = ids[0] + '|' + ids.length;
     if (ids.length < 2 || fvLine(ids, insts) || Date.now() - (fvFetched.get(key) || 0) < 30000) return;
     fvFetched.set(key, Date.now()); capMap(fvFetched, 60);
-    for (const i of [0, ids.length - 1]) {
+    // v4.34.0 (deep dive row 2): three images in between as well, so uneven spacing or a second pass shows.
+    const at = ids.length >= 9 ? [0, ids.length - 1, ids.length >> 1, ids.length >> 2, (3 * ids.length) >> 2] : [0, ids.length - 1];
+    for (const i of at) {
       if (fvGeoOf(ids[i], insts && insts[i])) continue;
       try { const p = lgLoad(ids[i], 'floating viewer, position', 'user'); if (p) p.then((img) => { fvGeoOf(ids[i], null, img); if (fvDoc()) fvLinkTick(); }, () => {}); } catch (e) {}
     }
@@ -8819,9 +9037,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function fvLinkChip(on) {
     const doc = fvDoc(), b = doc && doc.getElementById('lk'); if (!b) return;
     const L = FV.link, k = !on ? '' : L.ref ? 'on' : 'none';
+    let approx = false;
+    if (k === 'on') try { const sd = fvStackOf(L.ref), a = fvLine(FV.st.ids, FV.st.insts), p = sd && fvLine(sd.imageIds); approx = !!((a && a.approx) || (p && p.approx)); } catch (e) {}
+    L.approx = approx;
     b.style.display = FV.st.ids.length > 1 ? '' : 'none';
-    b.className = k; b.textContent = '\ud83d\udd17 ' + (k === 'on' ? 'Linked' : k ? 'No match' : 'Link');
-    b.title = (k === 'on' ? 'Scrolls together with the viewer\u2019s linked pane.' : k ? 'Link is on, but no pane shows this plane (or the images carry no position).' : 'Not linked: scrolls on its own.')
+    b.className = k; b.textContent = '\ud83d\udd17 ' + (k === 'on' ? (approx ? 'Linked (approx.)' : 'Linked') : k ? 'No match' : 'Link');
+    b.title = (k === 'on' ? 'Scrolls together with the viewer\u2019s linked pane.' + (approx ? ' Approximate for now: not every image of this series has been loaded, so the levels in between are estimated. It becomes exact as the images load.' : '') : k ? 'Link is on, but no pane shows this plane (or the images carry no position).' : 'Not linked: scrolls on its own.')
       + ' Click to ' + (on ? 'unlink' : 'link') + ' only this window. It also follows OnePacs\u2019s Link button. For another exam, first bring both to the same level, then link.';
   }
   function fvLinkToggle() {
@@ -8842,7 +9063,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const k = fvNearest(sd.imageIds.length, fvLine(sd.imageIds), L.n, fvDot(g.c, L.n) - L.off);
     if (k < 0 || k === sd.currentImageIdIndex) return;
     L.sent.set(sd.imageIds[k], Date.now());
-    CMPU.actAt = Date.now();
+    CMPU.actAt = Date.now(); try { CMPU.actPane = swPanes().findIndex((p) => p === L.ref || p.contains(L.ref) || L.ref.contains(p)); } catch (e) {}
     PAGE.cornerstoneTools.scrollToIndex(L.ref, k);
   }
   function fvLinkNewImage(el) {   // a pane of the viewer shows another image
@@ -8903,10 +9124,16 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       try { w = window.open('', FV_NAME, feat); } catch (e) {}
       if (!w) { swToast('Chrome blocked the floating viewer window. Allow pop-ups for this site.'); return false; }
       fvAttach(w);
-    }
+    } else if (!(fvDoc() && fvDoc().getElementById('app') && FV.st)) fvAttach(w);   // v4.34.0 (deep dive row 10): the window was refreshed and lost its content
     const s = fvStudyOf(studyKey);
     const st = FV.st;
-    Object.assign(st, { ids, insts: fvInstances(set, ids), seriesKey: series.key, modality: String((set && set.modality) || (s && s.mod) || '').toUpperCase().split(/[^A-Z]/)[0], studyUid: String((set && set.studyInstanceUid) || ''), desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, rot: 0, rotOn: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
+    Object.assign(st, { ids, insts: fvInstances(set, ids), seriesKey: series.key, modality: String((set && set.modality) || (s && s.mod) || '').toUpperCase().split(/[^A-Z]/)[0], studyUid: String((set && set.studyInstanceUid) || ''), desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, rot: 0, rotOn: false, hflip: false, vflip: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
+    // v4.34.0 (deep dive row 1): a flip or quarter turn set on the pane that shows this series comes along.
+    try {
+      const pane = enabledEls().find((el) => { const sd = fvStackOf(el); return sd && sd.imageIds[0] === ids[0] && sd.imageIds.length === ids.length; });
+      const vp = pane && cs().getViewport(pane);
+      if (vp) { st.hflip = !!vp.hflip; st.vflip = !!vp.vflip; st.rot = normDeg(Number(vp.rotation) || 0); }
+    } catch (e) {}
     if (ids.length > 1 && /^(CR|DX|MG|XA|RF|US|OT)$/i.test(String((set && set.modality) || ''))) st.i = 0;
     FV.opens++;
     FV.link.ref = null; FV.link.sig = ''; fvLinkTick(true); if (!fvNoPos(st.modality)) fvGeoFetch(st.ids, st.insts);   // v4.29.0: starts where the linked pane is
@@ -8929,7 +9156,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       s.textContent = "setInterval(function(){try{var o=window.opener;if(!o||o.closed)window.close();}catch(e){}},1500);";
       doc.head.appendChild(s);
     } catch (e) {}
-    doc.body.innerHTML = '<div id="app"><header><span class="d" id="fd"></span><span class="n" id="fn"></span><button type="button" id="lk"></button><span class="i" id="fi"></span></header>' +
+    doc.body.innerHTML = '<div id="app"><header><span class="p" id="fp"></span><span class="d" id="fd"></span><span class="n" id="fn"></span><button type="button" id="lk"></button><span class="i" id="fi"></span></header>' +
       '<div id="mid"><div id="cv"><canvas></canvas><div id="msg"></div></div><div id="bar" title="Drag to move through the images"><i></i></div></div>' +
       '<footer></footer></div>';
     FV.st = { gen: 0, ids: [], i: 0, imgs: new Map(), wl: null, zoom: 1, panX: 0, panY: 0, invert: false, wheel: 0 };
@@ -8945,10 +9172,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const d0 = e.deltaY || (e.shiftKey ? e.deltaX : 0);   // Chrome on Windows turns Shift+wheel into deltaX
       s.wheel += d0;
       if (Math.abs(d0) < 50 && Math.abs(s.wheel) < 50) return;
-      const d = Math.sign(s.wheel); s.wheel = 0;
+      const d = Math.sign(s.wheel), big = Math.min(8, Math.max(1, Math.round(Math.abs(s.wheel) / 100))); s.wheel = 0;   // v4.34.0: a fast spin moves several images
       if (!d) return;
       if (modDown || (s.ids.length === 1 && cfg.wheelSeries !== false)) fvStepSeries(d);
-      else fvShow(s.i + (fvFlipped(s) ? -d : d));
+      else fvShow(s.i + (fvFlipped(s) ? -d : d) * big);
     }, { passive: false });
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
     cv.addEventListener('dblclick', () => { const s = st(); if (s.rotOn && cfg.rotateDblReset) { s.rot = 0; fvDraw(); fvFooter('\u27f3 0\u00b0'); return; } s.zoom = 1; s.panX = 0; s.panY = 0; fvDraw(); });
@@ -9004,7 +9231,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       else if (k === 'ArrowDown' || k === 'PageDown' || k === 'ArrowRight') fvShow(s.i + 1);
       else if (k === 'Home') fvShow(0);
       else if (k === 'End') fvShow(s.ids.length - 1);
-      else if (k === 'r' || k === 'R') { s.zoom = 1; s.panX = 0; s.panY = 0; const wl0 = s.wl; s.wl = null; s.invert = false; s.rot = 0; fvRebase(); fvDraw(); if (wl0) fvWlPush(); }
+      else if (k === 'r' || k === 'R') fvReset();
       else if (k === 'i' || k === 'I') { s.invert = !s.invert; fvRebase(); fvDraw(); }
       else if (k === 'Escape') { fvSavePos(); try { w.close(); } catch (er) {} }
       else return;
@@ -9015,8 +9242,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     w.addEventListener('pagehide', fvSavePos);
     w.addEventListener('beforeunload', fvSavePos);
     // A move by hand fires no event: look every 2 s while the window is open (a one-off timer, not a shared job).
-    const watch = () => { if (FV.win !== w || w.closed) return; fvSavePos(); setTimeout(watch, 2000); };
-    setTimeout(watch, 2000);
+    const watch = () => { if (FV.win !== w || w.closed) { if (FV.watchWin === w) FV.watchWin = null; return; } fvSavePos(); setTimeout(watch, 2000); };
+    if (FV.watchWin !== w) { FV.watchWin = w; setTimeout(watch, 2000); }
     if (!FV.hooked) { FV.hooked = true; window.addEventListener('pagehide', () => { try { fvSavePos(); if (FV.win && !FV.win.closed) FV.win.close(); } catch (e) {} }); }
   }
   function fvSavePos() {
@@ -9024,9 +9251,24 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     try { const p = { x: w.screenX, y: w.screenY, w: w.outerWidth, h: w.outerHeight }; const o = cfg.swFloatPos || {}; if (p.w > 200 && (p.x !== o.x || p.y !== o.y || p.w !== o.w || p.h !== o.h)) { cfg.swFloatPos = p; save(); } } catch (e) {}
   }
   function fvDoc() { try { return FV.win && !FV.win.closed ? FV.win.document : null; } catch (e) { return null; } }
+  // v4.34.0 (deep dive): the patient's initials (and age or sex when the study gives them) in the
+  // header, so two patients' floating windows can be told apart. Read from the viewer's own data.
+  function fvPatient(s) {
+    try {
+      const st = ohifStudies().find((x) => String(x.studyInstanceUid || x.studyInstanceUID || '') === String(s.studyUid || '')) || {};
+      let pm = null; try { pm = s.ids[0] ? cs().metaData.get('patientModule', s.ids[0]) : null; } catch (e) {}
+      let nm = st.patientName || (pm && pm.patientName) || '';
+      if (nm && typeof nm === 'object') nm = nm.Alphabetic || nm.alphabetic || '';
+      const parts = String(nm).split(/[\^,\s]+/).filter((x) => /[A-Za-z]/.test(x));
+      const ini = parts.slice(0, 2).map((x) => x[0].toUpperCase()).join('');
+      const age = String(st.patientAge || (pm && pm.patientAge) || '').replace(/^0+(?=\d)/, ''), sex = String(st.patientSex || (pm && pm.patientSex) || '').slice(0, 1).toUpperCase();
+      return [ini, [/^\d{1,3}[YMWD]?$/i.test(age) ? age : '', /^[MFO]$/.test(sex) ? sex : ''].filter(Boolean).join(' ')].filter(Boolean).join(' \u00b7 ');
+    } catch (e) { return ''; }
+  }
   function fvHeader() {
     const doc = fvDoc(); const s = FV.st; if (!doc || !s) return;
     const S = s.study;
+    { const fp = doc.getElementById('fp'); if (fp) { fp.textContent = fvPatient(s); fp.title = 'Patient initials' + (/\d/.test(fp.textContent) ? ', age and sex' : '') + ' of the exam in this window'; } }
     doc.getElementById('fd').innerHTML = S && S.dateText ? yearHtml(S.dateText, !S.current && !S.recent) : '';
     doc.getElementById('fn').innerHTML = (S ? esc((S.mod ? S.mod + ' \u00b7 ' : '') + (S.desc || 'Study')) + ' \u00b7 ' : '') + '<b>' + esc(s.desc) + '</b>';
     try { doc.title = (S && S.dateText ? S.dateText + ' \u00b7 ' : '') + s.desc + ' \u2014 Floating viewer'; } catch (e) {}
@@ -9050,10 +9292,20 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (moved && !linked) { FV.link.fresh = false; try { fvLinkPush(); } catch (e) { log('floating viewer: link: ' + e.message); } }
     const gen = s.gen, id = s.ids[i];
     fvInfo(true);
+    // v4.34.0 (deep dive): the old picture is dimmed while a new image is on its way, so it is not
+    // read under the new image number. A cached image arrives before the dimming starts.
+    const cvEl = fvDoc() && fvDoc().getElementById('cv');
+    const dimT = s.imgs.has(id) ? 0 : setTimeout(() => { if (FV.st === s && s.gen === gen && s.i === i && cvEl) cvEl.classList.add('ld'); }, 120);
     const img = await fvLoad(id);
+    clearTimeout(dimT);
     if (FV.st !== s || s.gen !== gen || s.i !== i) return;   // moved on meanwhile
+    if (cvEl) cvEl.classList.remove('ld');
     const msg = fvDoc() && fvDoc().getElementById('msg');
-    if (!img) { if (msg) msg.textContent = 'This image could not be loaded.'; fvInfo(false); return; }
+    if (!img) {   // v4.34.0 (deep dive row 3): no old picture under the new image number
+      s.img = null; s.base = null; s.baseKey = '';
+      fvDraw();
+      if (msg) msg.textContent = 'This image could not be loaded.'; fvInfo(false); return;
+    }
     if (msg) msg.textContent = '';
     s.img = img;
     fvRebase(); fvDraw(); fvInfo(false);
@@ -9100,7 +9352,11 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function fvRebase() {
     const s = FV.st; const im = s && s.img; const doc = fvDoc(); if (!im || !doc) return;
     const wl = fvWl(s);
-    const key = im.imageId + '|' + (im.color ? '' : Math.round(wl.ww * 100) + '/' + Math.round(wl.wc * 100)) + '|' + s.invert;
+    // v4.34.0 (deep dive row 9): an image that carries its own brightness table (VOI LUT) is shown
+    // with it, like the pane does, until the W/L is changed here.
+    const vl = !im.color && !s.wl && im.voiLUT && im.voiLUT.lut && im.voiLUT.lut.length > 1 ? im.voiLUT : null;
+    const ml = !im.color && im.modalityLUT && im.modalityLUT.lut && im.modalityLUT.lut.length > 1 ? im.modalityLUT : null;
+    const key = im.imageId + '|' + (im.color ? '' : Math.round(wl.ww * 100) + '/' + Math.round(wl.wc * 100)) + '|' + s.invert + (vl ? '|lut' : '');
     if (s.baseKey === key && s.base) return;
     const W = im.columns || im.width, H = im.rows || im.height;
     let c = s.base; if (!c || c.width !== W || c.height !== H) { c = doc.createElement('canvas'); c.width = W; c.height = H; }
@@ -9121,10 +9377,16 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       let lo = Number(im.minPixelValue), hi = Number(im.maxPixelValue);
       if (!isFinite(lo) || !isFinite(hi) || hi < lo) { lo = Infinity; hi = -Infinity; for (let p = 0; p < n; p++) { const v = pd[p]; if (v < lo) lo = v; if (v > hi) hi = v; } }
       const span = hi - lo + 1;
-      const lv = (sv) => { const mv = sv * sl + icp; let y = ((mv - (wl.wc - 0.5)) / (wl.ww - 1 || 1) + 0.5) * 255; y = y < 0 ? 0 : y > 255 ? 255 : y; return inv ? 255 - y : y; };
+      const tab = (t, v) => { const k = Math.round(v) - (Number(t.firstValueMapped) || 0); return Number(t.lut[k < 0 ? 0 : k >= t.lut.length ? t.lut.length - 1 : k]); };
+      const vmax = vl ? Math.max(1, Math.pow(2, Number(vl.numBitsPerEntry) || 8) - 1) : 0;
+      const lv = (sv) => {
+        const mv = ml ? tab(ml, sv) : sv * sl + icp;
+        let y = vl ? tab(vl, mv) / vmax * 255 : ((mv - (wl.wc - 0.5)) / (wl.ww - 1 || 1) + 0.5) * 255;
+        y = y < 0 ? 0 : y > 255 ? 255 : y; return inv ? 255 - y : y; };
       if (span > 0 && span <= 1 << 20) {
+        // A pixel outside the range the image declares takes the nearest end of it (it was drawn black).
         const lut = new Uint8ClampedArray(span); for (let v = 0; v < span; v++) lut[v] = lv(v + lo);
-        for (let p = 0, j = 0; p < n; p++, j += 4) { const y = lut[pd[p] - lo] || 0; o[j] = o[j + 1] = o[j + 2] = y; o[j + 3] = 255; }
+        for (let p = 0, j = 0; p < n; p++, j += 4) { let k = pd[p] - lo; k = k < 0 ? 0 : k >= span ? span - 1 : k; const y = lut[k]; o[j] = o[j + 1] = o[j + 2] = y; o[j + 3] = 255; }
       } else for (let p = 0, j = 0; p < n; p++, j += 4) { const y = lv(pd[p]); o[j] = o[j + 1] = o[j + 2] = y; o[j + 3] = 255; }
     }
     ctx.putImageData(out, 0, 0);
@@ -9146,6 +9408,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     ctx.setTransform(1, 0, 0, 1, cw / 2 + s.panX * dpr, ch / 2 + s.panY * dpr);
     if (s.rot) ctx.rotate(s.rot * Math.PI / 180);
+    if (s.hflip || s.vflip) ctx.scale(s.hflip ? -1 : 1, s.vflip ? -1 : 1);
     ctx.transform(z, 0, 0, z * ay, -(W * z) / 2, -(H * z * ay) / 2);
     ctx.drawImage(s.base, 0, 0);
     if (s.mag) {   // Mag tool: a square at twice the size under the pointer, while the button is held
@@ -9154,23 +9417,35 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       ctx.setTransform(2 * m.a, 2 * m.b, 2 * m.c, 2 * m.d, 2 * m.e - mx, 2 * m.f - my); ctx.drawImage(s.base, 0, 0);
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.strokeStyle = '#8a8a8e'; ctx.lineWidth = 2 * dpr; ctx.strokeRect(mx - h, my - h, 2 * h, 2 * h); ctx.restore();
     }
+    // v4.34.0 (deep dive row 1): side and orientation letters at the four edges, as in the panes.
+    let el = null; try { el = fvEdgeLetters(s); } catch (e) {}
+    s.letters = el;
+    if (el) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const px = Math.round(15 * dpr), pad = Math.round(9 * dpr);
+      ctx.font = '700 ' + px + 'px system-ui, sans-serif'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+      const put = (t, x, y, al) => { if (!t) return; ctx.textAlign = al; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.strokeText(t, x, y); ctx.fillStyle = '#ffd60a'; ctx.fillText(t, x, y); };
+      put(el.left, pad, ch / 2, 'left'); put(el.right, cw - pad, ch / 2, 'right');
+      put(el.top, cw / 2, pad + px / 2, 'center'); put(el.bottom, cw / 2, ch - pad - px / 2, 'center');
+    }
     fvInfo();
   }
   try { PAGE.__panRevertFloat = (desc) => { const all = swStudies() || []; for (const s of all) for (const x of s.series || []) if (!desc || String(x.desc).toLowerCase().includes(String(desc).toLowerCase())) return fvOpen(x, s.key); return false; }; } catch (e) {}
 
   async function swLoadUi(series, idx) {
-    if (!series || swBusy) return;
+    if (!series) return;
+    if (swBusy) { swToast('The last series is still loading. Try again in a moment.'); return; }   // v4.34.0: said, not dropped
     const root = swFindRoot();
     if (!root || !(series.entry.__apDs || series.entry.isConnected)) { swRender(); swToast('The list changed, try again.'); return; }
     const panes = swPanes();
     if (idx == null) idx = swActiveIndex(panes);
     const doc = swDoc();
     const cell = doc && doc.querySelector('#map .cell[data-i="' + idx + '"]');
-    swBusy = true;
+    swBusyOn();
     if (cell) cell.classList.add('loading');
     try { const ds = series.entry.__apDs; cmpPick(idx, ds ? [ds.displaySetInstanceUid, ds.seriesInstanceUid].filter(Boolean).map(String) : entryIds(series)); } catch (e) {}   // v4.19.2: loaded by hand
     let how = null;
-    try { how = await swLoad(series.entry, idx); } catch (e) { log('series window load failed: ' + e.message); } finally { swBusy = false; }   // v3.86.0: never left "busy" by an error
+    try { how = await swLoad(series.entry, idx); } catch (e) { log('series window load failed: ' + e.message); } finally { swBusyOff(); }   // v3.86.0: never left "busy" by an error
     if (cell) {
       cell.classList.remove('loading');
       const cls = how ? 'done' : 'fail';
@@ -9641,7 +9916,33 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       tag.style.top = Math.round(r.top + 4) + 'px';
       mountPane(tag);
     }
-    if (flipTags.size) coverCheck();
+    // v4.34.0 (deep dive, usage 9): a pane whose window is the script's Auto W/L says so (same job,
+    // same kind of tag; under the "scroll reversed" tag when both show).
+    const auto = new Set(cfg.autoWlTag !== false && cfg.enabled && PF.mem.size ? bigPanes().filter(pfIsAuto) : []);
+    for (const [p, tag] of autoTags) if (!auto.has(p) || !p.isConnected) { tag.remove(); autoTags.delete(p); }
+    for (const p of auto) {
+      let tag = autoTags.get(p);
+      if (!tag) {
+        tag = document.createElement('div');
+        tag.textContent = 'Auto W/L'; tag.setAttribute('data-auto-wl-tag', '1');
+        tag.title = 'This window was set by Auto W/L, not by the image. Original W/L (right-click ring) puts the image’s own back.';
+        tag.style.cssText = UI_BASE + 'position:fixed;z-index:' + PANE_Z + ';padding:1px 7px;border:0;border-radius:9px;background:rgba(10,132,255,.85);color:#fff;font:600 10.5px/16px system-ui,sans-serif;pointer-events:none;';
+        autoTags.set(p, tag);
+      }
+      const r = outerRect(p);
+      tag.style.left = Math.round(r.left + r.width / 2 - 30) + 'px';
+      tag.style.top = Math.round(r.top + 4 + (flipTags.has(p) ? 20 : 0)) + 'px';
+      mountPane(tag);
+    }
+    if (flipTags.size || autoTags.size) coverCheckRound();
+  }
+  const autoTags = new Map();
+  function pfIsAuto(pane) {
+    try {
+      const el = enabledEls().find((x) => x === pane || pane.contains(x) || x.contains(pane)); if (!el) return false;
+      const en = cs().getEnabledElement(el), img = en && en.image, vp = img && cs().getViewport(el), m = img && PF.mem.get(img.imageId);
+      return !!(m && !m.tweaked && vp && vp.voi && !vp.voiLUT && Math.abs(vp.voi.windowWidth - m.ww) < 0.51 && Math.abs(vp.voi.windowCenter - m.wc) < 0.51);
+    } catch (e) { return false; }
   }
   function activateFlip() {
     window.addEventListener('wheel', flipWheel, { capture: true, passive: false });
@@ -10356,7 +10657,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const prev = PF.lastId.get(el), id = img.imageId;
       if (prev !== id) {
         PF.lastId.set(el, id);
-        if (prev && PF.mem.has(prev) && PF.lastVoi.get(el)) PF.mem.set(prev, Object.assign({}, PF.mem.get(prev), PF.lastVoi.get(el)));
+        if (prev && PF.mem.has(prev) && PF.lastVoi.get(el)) { const m0 = PF.mem.get(prev), lv = PF.lastVoi.get(el); PF.mem.set(prev, Object.assign({}, m0, lv, Math.abs(lv.ww - m0.ww) > 0.51 || Math.abs(lv.wc - m0.wc) > 0.51 ? { tweaked: true } : {})); }   // v4.34.0: a window changed by hand is no longer "Auto" 
         let m = PF.mem.get(id);
         if (!m && PF.series.size) {
           const sk = pfSeriesKey(el, img);
@@ -10537,6 +10838,17 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     CMPU.picks.set(i, { want: known ? want : null, was: p ? cmpSeriesOf(paneIds(p, i)) : '', until: Date.now() + 20000 });
     cmpSoon();
   }
+  function cmpActOn(i, p, panes) {
+    const a = CMPU.actPane;
+    if (a == null || a < 0) return false;
+    if (a === i) return true;
+    let on = false; try { on = linkIsOn() === true; } catch (e) {}
+    if (!on) return false;
+    const o = ohifLink();
+    if (!o || o.els.length < 2) return true;                     // linked, but OnePacs does not say which panes
+    const has = (el) => !!el && o.els.some((x) => x === el || x.contains(el) || el.contains(x));
+    return has(p) && has(panes[a]);
+  }
   function cmpUseCheck(panes) {
     panes.forEach((p, i) => {
       const ids = paneIds(p, i), ser = cmpSeriesOf(ids), img = imageIdOf(p);
@@ -10546,15 +10858,17 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         else if (k.want ? k.want.some((v) => ids.series.includes(v)) : ser && ser !== k.was) { CMPU.picks.delete(i); cmpUsePane(i); }
       }
       // Same series, another slice, right after a wheel, drag or scroll key: it was scrolled (Link included).
+      // v4.34.0 (deep dive row 8): only on the pane the wheel or key was on, or on a pane linked to
+      // it. A prior that plays a clip or is still loading while another pane is scrolled is not "used".
       const s = CMPU.seen.get(i);
-      if (s && s.ser === ser && s.img && img && s.img !== img && Date.now() - CMPU.actAt < 6000) cmpUsePane(i);
+      if (s && s.ser === ser && s.img && img && s.img !== img && Date.now() - CMPU.actAt < 6000 && cmpActOn(i, p, panes)) cmpUsePane(i);
       CMPU.seen.set(i, { ser, img });
     });
   }
   function cmpUseWatch() {
     const on = (t, fn) => window.addEventListener(t, (e) => { if (!e.isTrusted || !cfg.enabled || cfg.reportCompare === false) return; try { fn(e); } catch (er) {} }, { capture: true, passive: true });
     on('wheel', (e) => {
-      CMPU.actAt = Date.now();
+      CMPU.actAt = Date.now(); CMPU.actPane = cmpPaneAt(e.target);
       if (CMPU.last.el === e.target && Date.now() - CMPU.last.t < 1000) return;   // one look a second is enough
       CMPU.last = { el: e.target, t: Date.now() };
       cmpUsePane(cmpPaneAt(e.target));
@@ -10563,7 +10877,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     on('pointerup', (e) => {
       const d = CMPU.down; CMPU.down = null;
       if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
-      if (d.i >= 0) { CMPU.actAt = Date.now(); cmpUsePane(d.i); }
+      if (d.i >= 0) { CMPU.actAt = Date.now(); CMPU.actPane = d.i; cmpUsePane(d.i); }
       else if (d.thumb) { const i = cmpPaneAt(document.elementFromPoint(e.clientX, e.clientY)); if (i >= 0) cmpPick(i); }   // OnePacs's side list, dragged onto a pane
     });
     on('drop', (e) => { const i = cmpPaneAt(e.target); if (i >= 0) cmpPick(i); });
@@ -10574,7 +10888,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     });
     on('keydown', (e) => {
       if (!/^(Arrow|Page|Home|End)/.test(e.key) || isTyping(e.target)) return;
-      CMPU.actAt = Date.now();
+      CMPU.actAt = Date.now(); CMPU.actPane = swActiveIndex(swPanes());
       if (/^Page/.test(e.key)) cmpPick(swActiveIndex(swPanes()));
     });
   }
@@ -10927,6 +11241,14 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (r.loading) { bd.textContent = 'Reading the report…'; bd.style.color = '#999'; if (addRow(null)) ft.style.display = 'flex'; return; }
     if (r.error) { bd.textContent = r.error; bd.style.color = '#ffb4a8'; if (addRow(null)) ft.style.display = 'flex'; return; }
     bd.textContent = r.impression || '(No report text found.)';
+    if (r.addendumText) {   // v4.34.0 (deep dive row 22): the addendum's text, labelled, above the impression
+      const ad = D.createElement('div'); ad.setAttribute('data-imp-addendum', '1');
+      ad.style.cssText = 'border-left:3px solid #ff9f0a;padding:1px 0 1px 7px;margin:0 0 7px 0;white-space:pre-wrap;';
+      const lb = D.createElement('div'); lb.textContent = 'ADDENDUM'; lb.style.cssText = 'font-size:10.5px;font-weight:700;color:#ff9f0a;letter-spacing:.04em;';
+      const tx = D.createElement('div'); tx.textContent = r.addendumText;
+      ad.append(lb, tx);
+      bd.insertBefore(ad, bd.firstChild);
+    }
     const ttl = E.querySelector('[data-imp-title]');   // v3.58.0: which section is shown
     if (ttl) {
       const sec = r.section || 'IMPRESSION';
@@ -10938,7 +11260,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const tag = (txt, color) => { const t = document.createElement('span'); t.textContent = txt; t.style.cssText = 'font-size:10.5px;font-weight:700;color:' + color + ';border:1px solid ' + color + ';border-radius:6px;padding:0 5px;'; ft.appendChild(t); };
     if (r.status) tag(String(r.status).toUpperCase(), /final/i.test(r.status) ? '#30d158' : '#ff9f0a');
     if (r.addendum) tag('ADDENDUM', '#ff9f0a');
-    if (r.source === 'sr') { tag('SR', '#64d2ff'); const t = ft.lastChild; t.title = 'Read from the SR report object in the viewer (' + (r.how || '') + ')'; }
+    if (r.source === 'sr') { tag('SR', '#64d2ff'); const t = ft.lastChild; t.title = 'Read from the SR report object in the viewer (' + (r.how || '') + ')';
+      // v4.34.0 (deep dive row 14): a report tied to this exam only by date and name says so on the box.
+      if (r.basis) { const b = document.createElement('span'); b.setAttribute('data-imp-basis', '1'); b.textContent = 'matched by ' + r.basis; b.style.cssText = 'font-size:11px;color:#ffd60a;'; b.title = 'This report is a separate SR study. It was matched to this exam by ' + r.basis + ', not by a study id.'; ft.appendChild(b); } }
     const sg = document.createElement('span');
     if (r.signedAt || r.signer) {
       sg.append((r.sigKind === 'dictated' ? 'Dictated ' : 'Signed ') + (r.signedAt ? r.signedAt + ' ' : ''));
@@ -11192,7 +11516,22 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   const histK = () => sizePct(cfg.historySize, 60, 180);
   function histTallSpot(pane, r) { const k = histK(); return sideSpot(pane, r, r.left, r.left + HIST_TALL.gap + HIST_TALL.w * k + 2, [HIST_TALL.h, 116, 84].map((h) => Math.round(h * k))); }
   // The free place nearest to mid-height in the strip x0..x1 of a pane, for the first height that fits.
+  // v4.34.0 (deep dive row 4): the free spot is worked out again only when the pane's place, its
+  // corner text or the Impression buttons changed (or after 5 s). Before, every pane's corner text
+  // was measured piece by piece on every round, for the History button and again for the arrows.
+  const SIDE_MEMO = new WeakMap();
   function sideSpot(pane, r, x0, x1, heights) {
+    let root0 = pane; for (let k = 0; k < 5 && root0.parentElement && !root0.querySelector('.imageViewerViewportOverlay'); k++) root0 = root0.parentElement;
+    let imp = ''; for (const x of document.querySelectorAll('[data-imp-btn]')) if (x.style.display !== 'none') imp += x.style.left + ',' + x.style.top + ',' + x.offsetWidth + ';';
+    const sig = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), Math.round(x0), Math.round(x1), heights.join('/'), (root0.textContent || '').length, root0.getElementsByTagName('*').length, imp].join('|');
+    let memo = SIDE_MEMO.get(pane); if (!memo) SIDE_MEMO.set(pane, memo = new Map());
+    const key = Math.round(x0 - r.left) + '|' + heights.join('/'), had = memo.get(key), now = Date.now();
+    if (had && had.sig === sig && now - had.t < 5000) return had.out;
+    const out = sideSpotFind(pane, r, x0, x1, heights);
+    memo.set(key, { sig, out, t: now });
+    return out;
+  }
+  function sideSpotFind(pane, r, x0, x1, heights) {
     const busy = [];
     const add = (q) => { if (q.width > 0 && q.height > 0 && q.left < x1 && q.right > x0 && q.bottom > r.top && q.top < r.bottom) busy.push([q.top - 4, q.bottom + 4]); };
     let root = pane; for (let k = 0; k < 5 && root.parentElement && !root.querySelector('.imageViewerViewportOverlay'); k++) root = root.parentElement;
@@ -11263,7 +11602,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       });
     }
     for (const [p, b] of HIST.btns) if (!keep.has(p)) { if (HIST.anchor === b) histClose(); b.remove(); HIST.btns.delete(p); }
-    coverCheck();
+    coverCheckRound();
     // A box opened from a pane closes when that pane shows another study now.
     if (HIST.el && HIST.from === 'pane' && HIST.anchor && (!HIST.anchor.isConnected || HIST.anchor.dataset.uid !== HIST.elUid)) histClose();
   }
@@ -11414,7 +11753,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (i < 0 || !cfg.enabled) return;
     if (swActiveIndex(swPanes()) !== i) swSelectPane(i);
     console.log('[Pan-revert] series arrow ' + (dir > 0 ? 'next' : 'previous') + ' on pane ' + (i + 1));
-    if (swBusy) return;                      // the last step is still loading (same as the keys)
+    if (swBusy) { swStepLater(() => navStep(el, dir)); return; }   // the last step is still loading: this one waits for it
     try { cmpPick(i); } catch (e) {}         // a prior stepped by hand counts as used, as with Page Up/Down
     swStep(dir, i);
   }
@@ -11427,7 +11766,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     (pane.querySelector('canvas') || pane).dispatchEvent(ev);
     const ct = PAGE.cornerstoneTools;
     if (e.deltaY && i0 != null && stackIndex(pane) === i0 && ct && typeof ct.scroll === 'function') { try { ct.scroll(pane, e.deltaY * f > 0 ? 1 : -1); } catch (er) {} }
-    try { CMPU.actAt = Date.now(); cmpUsePane(swPanes().indexOf(pane)); } catch (er) {}
+    try { CMPU.actAt = Date.now(); CMPU.actPane = swPanes().indexOf(pane); cmpUsePane(CMPU.actPane); } catch (er) {}
   }
   function navFor(i) {
     let n = SNV.els.get(i);
@@ -11485,7 +11824,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       });
     }
     for (const [i, n] of SNV.els) if (!keep.has(i)) { n.remove(); SNV.els.delete(i); }
-    coverCheck();
+    coverCheckRound();
   }
   // ---------------------------------------------------------------------------
   // Documents, dialogs and menus come in front of our buttons (the owner). The buttons on the panes
@@ -11552,7 +11891,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function coverCheck() {
     try {
       if (BEAD.btn && !BEAD.drag && (!BEAD.btn.isConnected || BEAD.btn.hasAttribute('data-prv-covered'))) beadHide();
-      const all = [...HIST.btns, ...IMP.btns, ...flipTags, ...ownPills];
+      const all = [...HIST.btns, ...IMP.btns, ...flipTags, ...autoTags, ...ownPills];
       if (SNV.els.size) { const panes = swPanes(); for (const [i, n] of SNV.els) all.push([panes[i], n]); }
       if (all.length) coverWatch();
       const now = all.map(([p, n]) => [n, n.isConnected && coverOver(p, n)]);   // read everything first, then write
@@ -11564,6 +11903,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (HIST.el && HIST.from === 'pane' && HIST.anchor && coverOver(HIST.pane, HIST.anchor, true)) histClose();
     } catch (e) {}
   }
+  // v4.34.0 (deep dive row 4): the History button and the arrows run in one round and share one
+  // check at its end (it ran once for each). Clicks, keys and new windows still check at once.
+  function coverCheckRound() { if (!COV.hold) coverCheck(); }
   function coverSoon() {   // a click or key may open or close something: look now and as it fades in
     COV.timers.forEach(clearTimeout);
     COV.timers = [30, 200, 600].map((ms) => setTimeout(coverCheck, ms));
@@ -12025,7 +12367,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       }
     }
     for (const [p, b] of IMP.btns) if (!keep.has(p)) { b.remove(); IMP.btns.delete(p); }
-    coverCheck();
+    coverCheckRound();
   }
   function activatePriorImpression() {
     window.addEventListener('keydown', impKeyDown, true);
@@ -12138,6 +12480,30 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       return i;
     };
     let i = find('IMPRESSIONS?|CONCLUSIONS?');
+    // v4.34.0 (deep dive row 22): an addendum's own text is kept apart and shown with its label.
+    // When the addendum sits on top with an IMPRESSION of its own, the report's impression is the
+    // next one below it.
+    {
+      const ai = lines.findIndex((l) => /^\*{0,3}\s*ADDEND(?:UM|A)\b/i.test(l));
+      if (ai >= 0) {
+        const BODY_HEAD = /^(ORIGINAL\s+REPORT|EXAM(?:INATION)?|PROCEDURE|STUDY|CLINICAL\b.*|HISTORY|INDICATIONS?|REASON\s+FOR\s+EXAM|TECHNIQUE|COMPARISONS?|FINDINGS?)\s*:/i;
+        let ae = ai + 1, sawSig = false;
+        for (; ae < lines.length; ae++) {
+          const l = lines[ae];
+          if (BODY_HEAD.test(l) || /^-{5,}|^={5,}|^_{5,}/.test(l)) break;
+          if (sawSig && l) break;                               // the first line after the addendum's own signature
+          if (SIG_RE.test(l) || /electronically\s+signed/i.test(l)) sawSig = true;
+        }
+        const first = lines[ai].replace(/^\*{0,3}\s*ADDEND(?:UM|A)\b[^:]*:?\s*\**\s*/i, '');
+        const body = (first ? [first] : []).concat(lines.slice(ai + 1, ae).filter((l) => !(SIG_RE.test(l) || /electronically\s+signed/i.test(l))));
+        out.addendumText = body.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '').slice(0, 1500);
+        if (i > ai && i < ae) {
+          const rest = lines.slice(ae).findIndex((l) => /^(IMPRESSIONS?|CONCLUSIONS?)\b\s*:?/i.test(l));
+          i = rest >= 0 ? ae + rest : -1;
+          if (i < 0) out.addendumOnly = true;                   // the addendum carries the only impression
+        }
+      }
+    }
     if (i >= 0) { out.impression = grab(i, 'IMPRESSIONS?|CONCLUSIONS?', 2500); out.section = /CONCLUSION/i.test(lines[i]) && !/IMPRESSION/i.test(lines[i]) ? 'CONCLUSION' : 'IMPRESSION'; }
     if (!out.impression) {
       const f = find('FINDINGS?');
@@ -12207,7 +12573,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       for (let k = lines.length - 1; k >= 0 && !out.signer; k--) { const mm = BY_WEAK.exec(lines[k]); if (mm && rptOkName(mm[1])) { out.signer = mm[1].trim().slice(0, 80); out.signedAt = (mm[2] || out.signedAt || '').slice(0, 60); out.sigKind = 'dictated'; } }
     }
     { const so = /^(.+?)\s+on\s+(\d[\d\/.-]+(?:\s+\d{1,2}:\d{2}.*)?)$/i.exec(out.signer || ''); if (so) { out.signer = so[1]; if (!out.signedAt) out.signedAt = so[2].slice(0, 60); } }   // "LAST, FIRST on 04/20/2026 10:00" on the name line
-    out.addendum = lines.some((l) => /^ADDENDUM\b/i.test(l));
+    out.addendum = lines.some((l) => /^ADDENDUM\b/i.test(l)) || !!out.addendumText;
+    if (out.addendumText) out.addendumText = tidyReportText(out.addendumText);
     const stl = lines.map((l) => /^(?:report\s+)?(?:status\s*:?\s*)?(preliminary|final|amended|corrected|wet read)(?:\s+report)?$/i.exec(l.replace(/^\*+\s*|\s*\*+$/g, ''))).find(Boolean);   // also "***** FINAL *****"
     out.status = stl ? stl[1].toLowerCase() : (sig ? 'final' : '');
     { const bl = /^(IMPRESSION|CONCLUSION)$/.test(out.section || '') && (typeof cfg === 'undefined' || cfg.impressionBullets !== false) ? bulletReportText(out.impression) : null;
@@ -12246,20 +12613,28 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const want = normDesc((own && own.studyDescription) || prior.desc);
     const sameDesc = (d) => { const x = normDesc(d); return !want || !x || x === want || want.endsWith(' ' + x) || x.endsWith(' ' + want); };
     const out = [];
+    const dateOf = (st) => String(st.studyDate || '').replace(/\D/g, '').slice(0, 8);
+    const sameDay = (st) => { const d = dateOf(st); return !!ymd && (prior.stamp.y ? d === ymd : d.slice(4) === ymd); };
+    // v4.34.0 (deep dive row 14): two same-named exams on one day (two portable chests) and one
+    // SR-only report: date and description cannot say which exam the report is for. Then only a
+    // matching time counts, and with no matching time nothing is shown.
+    const twins = all.filter((st) => !srOnlyStudy(st) && (st.seriesList || []).length && sameDay(st) && sameDesc(st.studyDescription)).length;
+    let skipped = 0;
     for (const st of all) {
       const srs = (st.seriesList || []).filter(srIsReport);
       if (!srs.length) continue;
       const uid = String(st.studyInstanceUid || st.studyInstanceUID || '');
       if (prior.uid && uid === String(prior.uid)) { srs.slice().reverse().forEach((se, k) => out.push({ st, se, score: 100 - k, how: 'SR inside the prior’s own study' })); continue; }
       if (!srOnlyStudy(st)) continue;                                   // an SR inside ANOTHER image study belongs to that study
-      const d = String(st.studyDate || '').replace(/\D/g, '').slice(0, 8);
-      if (!ymd || (prior.stamp.y ? d !== ymd : d.slice(4) !== ymd)) continue;
+      if (!sameDay(st)) continue;
       if (!sameDesc(st.studyDescription)) continue;
       const t = String(st.studyTime || '').replace(/\D/g, '').slice(0, 4);
-      out.push({ st, se: srs[srs.length - 1], score: 50 + (hm && t && t !== '0000' && t === hm ? 20 : 0), how: 'SR study with the same date and description' + (hm && t === hm ? ' and time' : '') });
+      const timed = !!(hm && t && t !== '0000' && t === hm);
+      if (twins > 1 && !timed) { skipped++; continue; }
+      out.push({ st, se: srs[srs.length - 1], score: 50 + (timed ? 20 : 0), basis: timed ? 'date, name and time' : 'date and name', how: 'SR study with the same date and description' + (timed ? ' and time' : '') });
     }
     out.sort((a, b) => b.score - a.score);
-    if (!out.length) return null;
+    if (!out.length) return skipped ? { ambiguous: skipped, twins } : null;
     if (out.length > 1 && out[0].score === out[1].score && out[0].score < 90) return { ambiguous: out.length };
     const list = out.filter((x) => x.score >= 90 || x === out[0] || x.score > (out[1] ? out[1].score : -1));
     return Object.assign({}, out[0], { all: out[0].score >= 90 ? out.filter((x) => x.score >= 90).concat(out.filter((x) => x.score < 90).slice(0, 1)) : list.slice(0, 1) });
@@ -12346,7 +12721,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   async function srImpression(prior) {
     const m = srFindFor(prior);
     if (!m) return { ok: false, why: 'no SR report for this prior in the viewer' };
-    if (m.ambiguous) return { ok: false, why: m.ambiguous + ' SR reports match this prior’s date and description' };
+    if (m.ambiguous) return { ok: false, why: m.twins ? m.twins + ' exams share this prior’s date and name, so the SR report cannot be tied to one of them' : m.ambiguous + ' SR reports match this prior’s date and description' };
     let best = null;
     for (const c of (m.all || [m]).slice(0, 4)) {
       for (const inst of (c.se.instances || []).slice().reverse().slice(0, 3)) {
@@ -12365,7 +12740,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   async function srReadOne(inst, m) {
     const key = inst && (inst.sopInstanceUid || inst.sopInstanceUID) || '';
-    if (key && SR_CACHE.has(key)) return SR_CACHE.get(key);
+    if (key && SR_CACHE.has(key)) { const c = SR_CACHE.get(key); return c.ok ? Object.assign({}, c, { how: m.how || c.how, basis: m.basis || '' }) : c; }
     const f = await srFetch(inst);
     let p = f.ds ? srToReport(f.ds) : null;
     if (f.html && (!p || !p.impression || !/^(IMPRESSION|CONCLUSION)$/.test(p.section || ''))) {
@@ -12389,7 +12764,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     // v4.23.x (owner: "Why is there no view full report button?"): an SR's Full report opens the
     // viewer's own HTML page of that SR (the WADO-URI address the text was read from), read only.
     if (p.impression && !p.url) { try { const u = srUrlOf(inst); if (u && /^(https?:\/\/|\/)/.test(u)) p = Object.assign({}, p, { url: new URL(u, location.href).href, urlKind: 'sr' }); } catch (e) {} }
-    const r = p.impression ? Object.assign({ ok: true, source: 'sr', how: m.how + (f.ds ? '' : ', HTML page') }, p) : { ok: false, why: 'the SR has no report text' + (f.html ? ' (HTML page, ' + f.html.length + ' chars)' : '') };
+    const r = p.impression ? Object.assign({ ok: true, source: 'sr', how: m.how + (f.ds ? '' : ', HTML page'), basis: m.basis || '' }, p) : { ok: false, why: 'the SR has no report text' + (f.html ? ' (HTML page, ' + f.html.length + ' chars)' : '') };
     if (key) { SR_CACHE.set(key, r); capMap(SR_CACHE, 150); }
     return r;
   }
@@ -12679,7 +13054,11 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // ---- Report side: tick the matching comparison toggle --------------------
   function reportBridge() {
     const RPAGE = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
-    const done = new Set();          // report + prior, clicked (or found on) already
+    // v4.34.0 (Dec 17 finding 27): kept for this tab, so a reload of the reporting window does not
+    // tick again a prior that was ticked once and then unticked by hand.
+    const DONE_SS = 'onepacs-helper-compare-done';
+    const done = new Set((() => { try { const l = JSON.parse(sessionStorage.getItem(DONE_SS) || '[]'); return Array.isArray(l) ? l.filter((x) => typeof x === 'string') : []; } catch (e) { return []; } })());          // report + prior, clicked (or found on) already
+    { const add0 = done.add.bind(done); done.add = (k) => { add0(k); try { sessionStorage.setItem(DONE_SS, JSON.stringify([...done].slice(-300))); } catch (e) {} return done; }; }
     let pending = [];
     const say = (m) => console.log('[Pan-revert] comparison: ' + m);
     const TIP = /comparing the current study/i;
@@ -12995,7 +13374,18 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     function callState() { const c = callRead(); return c ? { type: 'call-state', host: location.host, wid: LINK_WID, items: c.items.map((x) => ({ uid: x.uid, on: x.on })) } : null; }
     // One study. Resolves true only when OnePacs's own function reports that the server took it.
+    // v4.34.0 (deep dive row 6): for a linked study the function is run with that study's key in
+    // place of the report's. That is only right while the function reads the study through
+    // getStudyPk() and reports back through reloadReportEntryDetails(), as seen on Dec 23. If a
+    // OnePacs update changes that, linked studies are no longer flagged from here.
+    let callCanary = '';
+    function callFnAsSeen(ctl) {
+      let src = ''; try { src = Function.prototype.toString.call(ctl[CR_FN]); } catch (e) { return true; }
+      if (!src || /\[native code\]/.test(src)) return true;        // cannot be read: as before
+      return /getStudyPk/.test(src) && /reloadReportEntryDetails/.test(src);
+    }
     function callSetOne(c, x, want) {
+      if (!x.own && !callFnAsSeen(c.ctl)) { callCanary = 'OnePacs changed how its results flag works, so linked studies are not flagged from here. Flag them in the reporting window.'; say('results flag: ' + callCanary); return Promise.resolve(false); }
       return new Promise((res) => {
         const t = setTimeout(() => res(false), 10000);
         const own = (v) => ({ value: v, writable: true, configurable: true });
@@ -13016,7 +13406,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       if (!c || !c.items.some((x) => x.uid === q.cur)) return rep('no', 'The open report is for another study, so nothing was changed.');
       if (c.items.map((x) => x.uid).sort().join() !== [...(q.uids || [])].sort().join()) { const s = callState(); if (s) post(s); return rep('no', 'The linked studies just changed, so nothing was done. Check the button and click again.'); }
       const todo = c.items.filter((x) => x.on !== q.want).sort((a, b) => a.own - b.own);   // the report's own study last: OnePacs re-reads the report after it
-      callBusy = true; rep('working');
+      callBusy = true; rep('working'); callCanary = '';
       let ok = 0, moved = false;
       try {
         for (const x of todo) {
@@ -13028,6 +13418,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       } finally { callBusy = false; }
       const s = callState(); if (s) post(s);
       if (ok === todo.length) rep('done', '', c.items.length);
+      else if (callCanary) rep('no', callCanary + ' (' + ok + ' of ' + todo.length + (q.want ? ' flagged' : ' removed') + '.)');
       else rep('no', (moved ? 'The report changed before OnePacs finished: ' : 'OnePacs did not confirm it: ') + ok + ' of ' + todo.length + (q.want ? ' flagged' : ' removed') + '. Check the phone icon in the reporting window.');
     }
     function callTick(post) {   // tell the series window about a change made in this window
@@ -13106,15 +13497,21 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     function diag() {
       const rs = rows();
+      // v4.34.0 (deep dive row 11): this text is pasted into a chat, so the rows go out as their
+      // structure only. Text between the tags becomes its length, and a tooltip or label that
+      // holds a number (a date, an accession number) is masked too.
+      const bare = (h) => String(h || '').replace(/\s+/g, ' ')
+        .replace(/>([^<>]+)</g, (m, t) => (t.trim() ? '>(' + t.trim().length + ' chars)<' : '><'))
+        .replace(/\b(title|data-qtip|data-qtitle|alt|aria-label|value|placeholder)="([^"]*)"/g, (m, k, v) => (/\d/.test(v) ? k + '="(' + v.length + ' chars)"' : m));
       return JSON.stringify({
         script: scriptVersion() || '?', page: location.pathname + location.hash.replace(/\d{4,}/g, '#'),
         frame: window.top === window ? 'top' : 'frame', on: cfg.reportCompare !== false, lastNote,
         rowsFound: rs.length,
-        rows: rs.slice(0, 6).map((r) => { const tg = findToggle(r.row); return { stamp: r.stamp, text: r.text.slice(0, 60), toggle: tg ? tg.outerHTML.slice(0, 400) : null, on: tg ? isOn(tg) : null, html: r.row.outerHTML.replace(/\s+/g, ' ').slice(0, 900) }; }),
+        rows: rs.slice(0, 6).map((r) => { const tg = findToggle(r.row); return { stamp: r.stamp, text: r.text.replace(/\d{5,}/g, '#').slice(0, 60), toggle: tg ? bare(tg.outerHTML).slice(0, 400) : null, on: tg ? isOn(tg) : null, html: bare(r.row.outerHTML).slice(0, 900) }; }),
         recentFromViewer: (() => { try { return JSON.parse(localStorage.getItem(CMP_STORE_()) || '[]').slice(-3).map((m) => ({ current: m.current, prior: m.prior, ageMin: Math.round((Date.now() - m.t) / 60000) })); } catch (e) { return 'unreadable'; } })(),
         pending: pending.map((p) => ({ prior: p.msg.prior, last: p.last })),
         slowdown: slowMonitor.api ? slowMonitor.api.text().split('\n') : null,   // v3.81.0
-        linked: (() => { try { const x = linkedRows(); return { info: lnkInfo, rows: [...x.cur, ...x.marked].map((r) => ({ stamp: r.stamp, text: r.text.slice(0, 50) })), currentRowHtml: x.cur[0] ? x.cur[0].row.outerHTML.replace(/\s+/g, ' ').slice(0, 900) : null, linkedRowHtml: x.marked[0] ? x.marked[0].row.outerHTML.replace(/\s+/g, ' ').slice(0, 900) : null, plainRowHtml: (() => { const p = x.rs.find((r) => !x.cur.includes(r) && !x.marked.includes(r)); return p ? p.row.outerHTML.replace(/\s+/g, ' ').slice(0, 900) : null; })() }; } catch (e) { return 'err ' + e.message; } })(),
+        linked: (() => { try { const x = linkedRows(); return { info: lnkInfo, rows: [...x.cur, ...x.marked].map((r) => ({ stamp: r.stamp, text: r.text.replace(/\d{5,}/g, '#').slice(0, 50) })), currentRowHtml: x.cur[0] ? bare(x.cur[0].row.outerHTML).slice(0, 900) : null, linkedRowHtml: x.marked[0] ? bare(x.marked[0].row.outerHTML).slice(0, 900) : null, plainRowHtml: (() => { const p = x.rs.find((r) => !x.cur.includes(r) && !x.marked.includes(r)); return p ? bare(p.row.outerHTML).slice(0, 900) : null; })() }; } catch (e) { return 'err ' + e.message; } })(),
       }, null, 1);
     }
     // v3.55.0: prior IMPRESSION for the viewer's box. Read only: finds the prior's row,
@@ -13309,7 +13706,6 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   //   (overlay drawn on the canvas), the script adds its own small pill with the
   //   study date at the top right. ⚙ "Orange study date on the panes" turns it off.
   // ---------------------------------------------------------------------------
-  const PANE_DATE_RE = /^(?:[A-Z][a-z]{2,8}\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\/\d{1,2}\/\d{2,4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?(?:\s+[A-Z]{2,5})?)?$/;
   const hexRgba = (hex, a) => { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return hex; const n = parseInt(m[1], 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
   const pillFill = () => hexRgba(cfg.colorPillFill || '#ff9500', 0.48);
   const dateIsText = () => (cfg.dateStyle || 'text') !== 'pill';   // v3.51.0
@@ -13436,6 +13832,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (on) { if (pane.getBoundingClientRect !== imageAreaRect) pane.getBoundingClientRect = imageAreaRect; }
     else if (pane.getBoundingClientRect === imageAreaRect) delete pane.getBoundingClientRect;
   };
+  function sameDayTwin() {
+    try {
+      const day = (t) => Date.parse(String(t || '').replace(/\s+\d{1,2}:\d{2}.*$/, '')), b = day(priorMemo.curDate);
+      return !isNaN(b) && (swStudies() || []).filter((s) => day(s.dateText) === b).length > 1;
+    } catch (e) { return false; }
+  }
   function paneBorderTick() {
     const restore = (h) => { h.style.borderColor = paneBorderEls.get(h) || ''; if (hostRadius.has(h)) { h.style.borderRadius = hostRadius.get(h); hostRadius.delete(h); } delete h.dataset.prvBorder; paneBorderEls.delete(h); };
     const unframe = (p) => { const f = paneFrames.get(p); if (!f) return; p.style.border = f.b; p.style.boxSizing = f.bs; p.style.borderRadius = f.br; p.style.overflow = f.ov; p.style.background = f.bg; p.style.backgroundBlendMode = f.bb; delete p.dataset.prvFrame; paneFrames.delete(p); frameAim(p, false); csResize(p); };
@@ -13445,7 +13847,11 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const seen = new Set();
     panes.forEach((pane, i) => {
       const prior = paneIsPrior(pane, paneStudyDate(pane));
-      const col = prior ? (i === act ? cfg.paneColorPriorSel || '#e2b3ff' : cfg.paneColorPrior || '#bf5af2') : (i === act ? cfg.paneColorCurSel || '#7cc0ff' : cfg.paneColorCur || '#0a84ff');
+      // v4.34.0 (deep dive row 21): when the study ids cannot be read, "current" comes from an equal
+      // date. With a prior of the same day in the list that is only a guess: the frame is then gray.
+      const guess = !prior && paneKindWhy.get(pane) === 'date compare' && sameDayTwin();
+      pane.dataset.prvKind = guess ? 'guess' : prior ? 'prior' : 'cur';
+      const col = guess ? (i === act ? '#c7c7cc' : '#8e8e93') : prior ? (i === act ? cfg.paneColorPriorSel || '#e2b3ff' : cfg.paneColorPrior || '#bf5af2') : (i === act ? cfg.paneColorCurSel || '#7cc0ff' : cfg.paneColorCur || '#0a84ff');
       // OnePacs's own 1 px line round the pane is black, so two neighboring frames never touch
       // (v4.22.0, the radiologist, Dec 22: "one pixel of black between these"; it had the frame's color).
       const h = paneBorderHost(pane, panes);
@@ -13508,7 +13914,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     SETTLE.obs = null; SETTLE.root = root; SETTLE.until = 0;
     if (!root) return;
     SETTLE.obs = new MutationObserver(settleSeen);
-    SETTLE.obs.observe(root, { childList: true, subtree: true });
+    SETTLE.obs.observe(root, { childList: true, subtree: true, characterData: true });   // v4.34.0 (deep dive row 18): text rewritten in place is seen too
   }
   // Something the script had put on a pane is gone.
   function settleLost() {
@@ -14080,7 +14486,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function suvFactorOf(ds) {
     if (!ds || !ds.string) return { err: 'no DICOM header on the image (viewer loader not supported yet)' };
     const units = suvStr(ds, 'x00541001').toUpperCase();
-    if (units === 'GML') return { f: 1, how: 'pixels are already SUVbw (units GML)' };
+    if (units === 'GML') {
+      // v4.34.0 (deep dive row 16): g/ml values are SUV by body weight only when SUV Type says BW or is absent.
+      const type = suvStr(ds, 'x00541006').toUpperCase();
+      if (type && type !== 'BW') return { err: 'the images hold SUV of type ' + type + ', not body-weight SUV (SUVbw)' };
+      return { f: 1, how: 'pixels are already SUVbw (units GML' + (type ? ', SUV type BW' : ', no SUV type given') + ')' };
+    }
     const w = suvNum(ds, 'x00101030');
     const seq = ds.elements && ds.elements.x00540016;
     const it = seq && seq.items && seq.items[0] && seq.items[0].dataSet;
@@ -14196,6 +14607,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (e.a < 0.5 || e.b < 0.5) return { err: 'ellipse too small' };
     // v3.29: a true sphere. Radius = the mean of the ellipse's two radii (mm), same in every direction.
     const rz = (e.a * p0.colSp + e.b * p0.rowSp) / 2;
+    const oval = Math.abs(e.a * p0.colSp - e.b * p0.rowSp) > 0.06 * rz;   // v4.34.0 (deep dive row 16): the drawn ellipse is not the measured circle
     e.a = rz / p0.colSp; e.b = rz / p0.rowSp;
     const ds0 = suvDs(img0);
     const fac0 = suvFactorOf(ds0);
@@ -14233,7 +14645,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     let series = suvStr(ds0, 'x00200011');   // v3.38: series number, for the Copy text
     if (!series) { try { const g = c.metaData.get('generalSeriesModule', img0.imageId); series = g && g.seriesNumber != null ? String(g.seriesNumber) : ''; } catch (e) {} }
     const dzMap = {}; for (const sl of slices) if (sl.dz * sl.dz <= rz * rz) dzMap[sl.index] = sl.dz;   // v3.50: for the sphere outline
-    return { ...r, series, ell: { ...e }, rz, dzMap, of: ids.length, current: cur, diameterMm: 2 * rz, how: fac0.how + (bare ? '; ' + bare + ' slice(s) placed by stack order x ' + gap + ' mm' : ''), warn, factor: fac0.f, el, imageIds: ids };
+    return { ...r, series, ell: { ...e }, rz, oval, dzMap, of: ids.length, current: cur, diameterMm: 2 * rz, how: fac0.how + (bare ? '; ' + bare + ' slice(s) placed by stack order x ' + gap + ' mm' : ''), warn, factor: fac0.f, el, imageIds: ids };
   }
 
   // v3.35: one numbered chip per ellipse, in the toolbar row just right of OnePacs's last
@@ -14283,7 +14695,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
           'SUVmax ' + r.suv.toFixed(3) + ', SUVmean ' + r.mean.toFixed(3) + ' (' + r.voxels + ' voxels) at ' + (r.series ? 'series ' + r.series + ', ' : '') + 'image ' + (r.index + 1) + ' of ' + r.of + ' (' + r.dz.toFixed(1) + ' mm from the drawn image), sphere ' + r.diameterMm.toFixed(1) + ' mm.' + (r.warn ? '\nWARNING: ' + r.warn : '') + '\nHover: highlight the ellipse. Click: copy this one for the report and go to the slice with the max.', r.warn ? '#ff453a' : null);
         b.addEventListener('click', () => {
           // v3.64: copy just this one, report style, then go to the slice with the max.
-          const t = 'SUVmax ' + r.suv.toFixed(1) + ' ('   /* v3.66: SUVmean stays on screen only (owner) */ + (r.series ? 'series ' + r.series + ', ' : '') + 'image ' + (r.index + 1) + ')';
+          const t = 'SUVmax ' + r.suv.toFixed(1) + ' ('   /* v3.66: SUVmean stays on screen only (owner) */ + (r.series ? 'series ' + r.series + ', ' : '') + 'image ' + (r.index + 1) + '; TEST, not validated)';   // v4.34.0: the same TEST mark as "Copy"
           copyText(t, 'Copied: ' + t, 2500, t + NOT_COPIED);
           try { PAGE.cornerstoneTools.scrollToIndex(it.el, r.index); } catch (e) {}
         });
@@ -14380,7 +14792,10 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const r = it.r;
       if (!r || r.err || !r.ell || !r.imageIds) continue;
       const k = r.imageIds.indexOf(id);
-      if (k < 0 || k === r.current || !(k in r.dzMap)) continue;
+      // v4.34.0 (deep dive row 16): on the drawn slice too when the ellipse was drawn oval, because the
+      // measured region is the circle of its average radius, not the oval OnePacs shows.
+      const here = k === r.current;
+      if (k < 0 || (here && !r.oval) || !(k in r.dzMap)) continue;
       const dz = r.dzMap[k], k2 = 1 - (dz * dz) / (r.rz * r.rz);
       if (k2 <= 0) continue;
       const s = Math.sqrt(k2), A = r.ell.a * s, B = r.ell.b * s;
@@ -14401,7 +14816,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       ctx.setLineDash([]);
       ctx.font = font; ctx.textBaseline = 'bottom'; ctx.shadowColor = '#000'; ctx.shadowBlur = 3;
       ctx.fillStyle = isMax ? '#ff9f0a' : color;
-      ctx.fillText(it.n + (isMax ? ' · max ' + r.suv.toFixed(2) : ''), lab.x + 4, lab.y - 2);
+      ctx.fillText(here ? 'measured' : it.n + (isMax ? ' · max ' + r.suv.toFixed(2) : ''), lab.x + 4, lab.y - 2);
       ctx.restore();
     }
   }
@@ -14815,7 +15230,6 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // documents, SR/KO/PR) is skipped. Panes left over when the current study has
   // fewer series than panes are emptied (cfg.openExtraPanes) when OHIF allows it.
   // It runs once per study and stops as soon as the radiologist clicks or types.
-  const OPEN_BIG_MODS = /^(CT|MR|PT|NM)$/;   // cross-sectional: the 2x2 group (PET-CT and NM follow CT)
   let openWhy = 'not run yet', openHref = '', openUserAt = 0, openSince = 0;
   function openDsAttr(ds, k) { try { return typeof ds.getAttribute === 'function' ? ds.getAttribute(k) : ds[k]; } catch (e) { return ds && ds[k]; } }
   function openCurrentStudy() {
@@ -14880,10 +15294,6 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     for (const ds of (sets || []).slice(0, 40)) bits.push(openDsAttr(ds, 'bodyPartExamined'), openDsAttr(ds, 'BodyPartExamined'));
     try { const c = (swStudies() || []).find((s) => s.current); if (c) bits.push(c.desc); } catch (e) {}
     return bits.filter((b) => b && typeof b !== 'object').map(String).join(' | ').toLowerCase();
-  }
-  function openLayoutFor(mods) {
-    const big = [...mods].some((m) => OPEN_BIG_MODS.test(m));
-    return { key: big ? cfg.openLayoutCtMr : cfg.openLayoutOther, big };
   }
   function openClearPane(lm, i) {
     // OHIF v1 shows an empty pane when its viewportData has no display set.
@@ -14959,6 +15369,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // Start (after everything above is defined).
   if (onViewerPage()) activate();
   if (active) try { openDefaultsStart(); } catch (e) { log('open defaults: ' + e.message); }
+  if (active) setTimeout(() => { try { const c = intCheck(); console.log('[Pan-revert] ' + c.text); } catch (e) {} }, 20000);   // v4.34.0: one look, a while after the start
   else menu('Not the viewer page (inactive)', togglePanel);
 
   // Always logged (F12 → Console, filter "Pan-revert") to help troubleshooting.

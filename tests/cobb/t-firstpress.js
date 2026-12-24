@@ -73,7 +73,9 @@ const { open, check, summary } = require('./harness');
   await page.evaluate(() => { document.getElementById('lt').textContent = 'Pan'; }); await page.waitForTimeout(1300);   // Pan noted as his default
   await page.keyboard.press('d'); await page.waitForTimeout(100);
   check('D: Length on', (await tool()) === 'Length');
-  await measure(); await page.waitForTimeout(900);
+  // The switch back runs on the script's own clock, so wait for it (up to 4 s), not a fixed time.
+  const toolBecomes = async (name, ms) => { const t0 = Date.now(); while (Date.now() - t0 < (ms || 4000)) { if ((await tool()) === name) return true; await page.waitForTimeout(60); } return false; };
+  await measure(); await toolBecomes('Pan');
   check('a measurement still goes back to Pan by itself', (await tool()) === 'Pan', await tool());
   await page.keyboard.press('d'); await page.waitForTimeout(100);
   await measure(); await page.waitForTimeout(40); await page.keyboard.press('d'); await page.waitForTimeout(900);
@@ -81,7 +83,7 @@ const { open, check, summary } = require('./harness');
   await measure(); await page.waitForTimeout(40); await page.keyboard.press('z'); await page.waitForTimeout(900);
   check('Z pressed right after a measurement gives Zoom', (await tool()) === 'Zoom', await tool());
   await page.keyboard.press('d'); await page.waitForTimeout(100);
-  await measure(); await page.waitForTimeout(40); await page.keyboard.press('i'); await page.waitForTimeout(900);
+  await measure(); await page.waitForTimeout(40); await page.keyboard.press('i'); await toolBecomes('Pan');
   check('a non-tool key (I = invert) does not stop the switch back', (await tool()) === 'Pan', await tool());
 
   // ---- 5) the switch can be turned off, and the key check reports it ---------------------------
