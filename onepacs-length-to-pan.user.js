@@ -6142,6 +6142,7 @@ aside{border-right:.5px solid var(--line);display:flex;flex-direction:column;min
 .mbtn{flex:1 1 0;min-width:0;border:0;border-radius:7px;padding:5px 0;text-align:center;background:rgba(118,118,128,.24);color:var(--txt);font:600 11px/1.2 inherit;font-family:inherit;cursor:pointer}
 .mbtn:hover{background:rgba(118,118,128,.4)}.mbtn.nil{opacity:.45}.mbtn.on{background:var(--blue);color:#fff;opacity:1}
 .ah .mrow{display:flex;gap:4px;flex:1 0 100%}
+.ah>span{letter-spacing:.06em;text-transform:uppercase;color:var(--sub)}
 .ah #rbtn{margin-left:auto}
 #hidn{display:none;flex:none;margin:4px 12px 10px;border:0;border-radius:7px;padding:6px 8px;background:rgba(118,118,128,.24);color:var(--txt);font:600 11.5px/1.2 inherit;font-family:inherit;cursor:pointer}
 #hidn.on{display:block}#hidn:hover{background:rgba(118,118,128,.4)}
