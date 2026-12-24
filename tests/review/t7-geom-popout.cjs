@@ -44,6 +44,7 @@ const KEY = 'gm:onepacs-pan-revert-config';
       R.check('T7b moving the viewer is remembered', !!sv && sv.w === now.w && sv.h === now.h && sv.x === now.x && sv.y === now.y, { sv, now });
       await vp.evaluate(() => window.__T.togglePanel()); await sleep(300);
       await vp.evaluate(() => document.querySelectorAll('[data-prv-panel] .prv-nv')[1].click()); await sleep(200);
+      await vp.evaluate(() => { const P = '[data-prv-panel] '; const oa = document.querySelector(P + '.prv-oa'); if (oa && /Open all/.test(oa.textContent)) oa.click(); for (let i = 0; i < 20; i++) { const m = [...document.querySelectorAll(P + '.prv-mo')].find((b) => /More options/.test(b.textContent)); if (!m) break; m.click(); } }); await sleep(200);   // v4.33.0: the page is a list of cards
       await vp.evaluate(() => [...document.querySelectorAll('[data-prv-panel] button')].find((b) => /Forget the remembered viewer size/.test(b.textContent)).click());
       await sleep(400);
       R.check('T7b right after Forget nothing is remembered', (await geomSaved(vp)) === null, await geomSaved(vp));

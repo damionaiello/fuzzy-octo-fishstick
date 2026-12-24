@@ -47,6 +47,7 @@ const KEY = 'gm:onepacs-pan-revert-config';
     const pages = [];
     for (let i = 0; i < n; i++) {
       await vp.evaluate((i) => document.querySelectorAll('[data-prv-panel] .prv-nv')[i].click(), i); await sleep(200);
+      await vp.evaluate(() => { const P = '[data-prv-panel] '; const oa = document.querySelector(P + '.prv-oa'); if (oa && /Open all/.test(oa.textContent)) oa.click(); for (let i = 0; i < 20; i++) { const m = [...document.querySelectorAll(P + '.prv-mo')].find((b) => /More options/.test(b.textContent)); if (!m) break; m.click(); } }); await sleep(200);   // v4.33.0: the page is a list of cards
       pages.push(await vp.evaluate(() => document.querySelectorAll('[data-prv-panel] .prv-row').length));
     }
     R.check('T12b the panel has its pages (8 or more)', n >= 8, n);
