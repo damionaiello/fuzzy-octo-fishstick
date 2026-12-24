@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.26.2
+// @version      4.27.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.26.2';
+  const SCRIPT_VERSION = '4.27.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -221,6 +221,7 @@
     paneDateFallback: true,     // v4.3.0: only when the viewer shows no date line of its own, add a small one at the top right
     swDragToViewer: true,       // v3.73: drag a thumbnail out of the series window onto a viewer pane
     swFloatDbl: false,          // v4.6.0: double-click a thumbnail opens it in a floating viewer window (owner, Dec 20)
+    swFloatLink: true,          // v4.27.0: the floating viewer scrolls along with the panes while OnePacs's Link is on
     swFloatPos: null,           // v4.6.0: where the floating viewer was left {x,y,w,h}
     swQBtn1: '1', swQBtn2: '2', swQBtn3: '8', swQBtn4: 'c',   // v4.1.0: what each of the four layout-button spaces left of the pop-out map shows ('' = blank space)
     swPaneDrag: 'swap',         // v3.82: drag one map pane onto another: 'swap' (the two trade places), 'copy' (both show it) or 'off'
@@ -2657,6 +2658,7 @@
       { k: 'swRaise', label: 'Clicking an image brings the window to the front', type: 'bool', help: 'Only clicks on an image, so toolbar menus aren\u2019t interrupted.' },
       { k: 'swPaneDrag', label: 'Drag one map pane onto another', type: 'select', opts: [['swap', 'Swap the two panes'], ['copy', 'Copy (both panes show it)'], ['off', 'Off']], help: 'Drag a pane in the map at the top of the series window onto another pane. Swap: the two series trade places, keeping slice, zoom and W/L. Copy: the target shows the same series and the source keeps it. Hold Shift as you let go to do the other one.' },
       { k: 'swDragToViewer', label: 'Drag thumbnails out of the window onto viewer panes', type: 'bool', help: 'Hold the button and drag a thumbnail across into the viewer; the pane under the pointer lights up. The map still works too.' },
+      { k: 'swFloatLink', label: 'Scroll the floating viewer together with linked panes', type: 'bool', help: 'While OnePacs\u2019s Link is on, the floating viewer scrolls with the pane that shows the same plane, and scrolling in it moves that pane (OnePacs moves the panes linked to it). Series of the same exam meet at the same position; for another exam, the images on screen when Link goes on stay matched. \ud83d\udd17 at the top of the window links or unlinks only that window.' },
       { k: 'swFloatDbl', label: 'Double-click a thumbnail to open it in a floating viewer', type: 'bool', help: 'Look at a prior in its own small window without changing the viewer\u2019s panes. Your mouse buttons, two-button drags and W/L presets work there as in the viewer; the next double-click shows its series in the same window. A single click still loads into the selected pane, after a short wait (about a third of a second) to tell it from a double-click.' },
       { h: 'Study list and thumbnails' },
       { k: 'swMaxStudies', label: 'Studies shown side by side (most)', type: 'num', min: 1, max: 10, step: 1, unit: '', apply: swRefresh },
@@ -2785,7 +2787,7 @@
     ] },
     { id: 'colors', icon: '●', name: 'Colors', desc: 'Every color the script uses. Changes show at once.', fromGroup: 'colors' },
     { id: 'sw', icon: '⧉', name: 'Series window', desc: 'The pop-out window that lists the studies and their series.', sections: [
-      { t: 'The window', ids: ['L:Series window', 'swButton', 'swHideInViewer', 'swRaise', 'swDragToViewer', 'swFloatDbl'] },
+      { t: 'The window', ids: ['L:Series window', 'swButton', 'swHideInViewer', 'swRaise', 'swDragToViewer', 'swFloatDbl', 'swFloatLink'] },
       { t: 'Which studies are shown', ids: ['swMaxStudies', 'swAutoPrior', 'swPriorRows', 'swSameMod', 'swOpenedLinked'] },
       { t: 'Order of the series', d: 'Line up the same views across studies.', ids: ['swAlign', 'swGroupOrder', 'L:Learned view order'] },
       { t: 'Thumbnails', d: 'Series shown right away, and the number in each thumbnail\u2019s corner.', ids: ['swEarlyTiles', 'swThumbNum'] },
@@ -8110,6 +8112,8 @@ header .n{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
 header .n b{font-weight:600}
 header .i{color:#98989d;font-variant-numeric:tabular-nums}
 header .i.busy::after{content:' \\2022 loading';color:#ff9f0a}
+#lk{flex:none;height:22px;padding:0 9px;border-radius:11px;border:1px solid #636366;background:none;color:#98989d;font:600 11px/1 system-ui,sans-serif;cursor:pointer}
+#lk.on{background:#0a84ff;border-color:#0a84ff;color:#fff}#lk.none{border-color:#f0a030;color:#f0a030}
 #mid{display:grid;grid-template-columns:1fr 12px;min-height:0}
 #cv{position:relative;min-width:0;min-height:0;cursor:crosshair}
 #cv canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
@@ -8372,6 +8376,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (pre) { fvPresetKey(pre); return true; }
     const tl = hits.find((x) => fvTool(x.tool));       // Pan, Zoom, W/L, Stack, Mag: the left button, here and in the viewer
     if (tl) { fvPick(tl.tool, 0); return true; }
+    const lk = hits.find((x) => /^link/i.test(x.id) || /^link\b/i.test(x.name));
+    if (lk) { fvLinkKey(lk); return true; }
     if (hits.some((x) => x.id === 'invert')) { const s = FV.st; s.invert = !s.invert; fvRebase(); fvDraw(); return true; }
     return false;
   }
@@ -8383,6 +8389,154 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const list = swStepList(S).filter((x) => { try { return fvImageIds(swDisplaySetOf(x)).length; } catch (e) { return false; } });
     const i = list.findIndex((x) => x.key === s.seriesKey), nx = i < 0 ? null : list[i + dir];
     if (nx) fvOpen(nx, S.key);
+  }
+  // --- v4.27.0: the floating viewer scrolls together with the panes (the radiologist's request) ---
+  // On while OnePacs's Link is on; 🔗 in the window's header switches just this window, until
+  // OnePacs's Link is next switched. One pane is the partner: it shows the same plane, and OnePacs's
+  // Link moves the others with it. Matching is by position in the patient, like OnePacs's Link: the
+  // same frame of reference meets at the same place; otherwise the two images on screen when the
+  // link starts stay matched. No positions (ultrasound, plain films) or no parallel pane = no link.
+  function fvInstances(set, ids) {
+    try { const im = set && set.images && Array.from(set.images); return im && im.length === ids.length ? im : null; } catch (e) { return null; }
+  }
+  const fvGeoMemo = new Map();
+  // Middle of an image in the patient (mm), its normal and frame of reference; null if unknown.
+  function fvGeoOf(id, inst) {
+    if (fvGeoMemo.has(id)) return fvGeoMemo.get(id);
+    const md = (t) => { try { return cs().metaData.get(t, id); } catch (e) { return null; } };
+    const d = inst && (inst._data || inst.data || inst);
+    const pl = md('imagePlaneModule') || {};
+    let img = null; const s = FV.st; if (s && s.imgs) img = s.imgs.get(id);
+    if (!img) for (const el of enabledEls()) if (imageIdOf(el) === id) { try { img = cs().getEnabledElement(el).image; } catch (e) {} break; }
+    const ds = img && img.data && img.data.string ? img.data : null;
+    const get = (k, tag, n) => { let v = null; try { v = suvVec(d && d[k], n); } catch (e) {}
+      if (!v) try { v = inst && typeof inst.getRawValue === 'function' ? suvVec(inst.getRawValue(tag), n) : null; } catch (e) {}
+      if (!v) try { v = ds ? suvVec(ds.string(tag), n) : null; } catch (e) {}
+      return v; };
+    const ipp = suvVec(pl.imagePositionPatient, 3) || get('imagePositionPatient', 'x00200032', 3);
+    let row = suvVec(pl.rowCosines, 3), col = suvVec(pl.columnCosines, 3);
+    if (!row || !col) { const o = suvVec(pl.imageOrientationPatient, 6) || get('imageOrientationPatient', 'x00200037', 6); if (o) { row = o.slice(0, 3); col = o.slice(3); } }
+    let g = null;
+    if (ipp && row && col) {
+      const n = [row[1] * col[2] - row[2] * col[1], row[2] * col[0] - row[0] * col[2], row[0] * col[1] - row[1] * col[0]];
+      const ps = suvVec(pl.pixelSpacing, 2) || get('pixelSpacing', 'x00280030', 2) || [0, 0];
+      const w = Number(pl.columns || (d && d.columns) || (img && img.columns)) || 0, h = Number(pl.rows || (d && d.rows) || (img && img.rows)) || 0;
+      const a = w * (Number(pl.columnPixelSpacing) || ps[1]) / 2, b = h * (Number(pl.rowPixelSpacing) || ps[0]) / 2;
+      let fr = pl.frameOfReferenceUID || pl.frameOfReferenceUid || (d && (d.frameOfReferenceUID || d.frameOfReferenceUid)) || '';
+      if (!fr && ds) try { fr = ds.string('x00200052') || ''; } catch (e) {}
+      if (Math.hypot(...n) > 0.5) g = { c: ipp.map((v, k) => v + row[k] * a + col[k] * b), n, fr: String(fr) };
+    }
+    if (g || ds) { fvGeoMemo.set(id, g); capMap(fvGeoMemo, 8000); }   // unknown before the image is loaded: ask again later
+    return g;
+  }
+  const fvDot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const fvStackOf = (el) => { try { const d = PAGE.cornerstoneTools.getToolState(el, 'stack').data[0]; return d && d.imageIds && d.imageIds.length ? d : null; } catch (e) { return null; } };
+  const fvGeoAt = (i) => { const s = FV.st; return fvGeoOf(s.ids[i], s.insts && s.insts[i]); };
+  // The index whose position along the normal n is nearest to `at`, or -1.
+  function fvNearest(count, geo, n, at) {
+    let best = -1, d0 = Infinity;
+    for (let i = 0; i < count; i++) { const g = geo(i); if (!g) continue; const d = Math.abs(fvDot(g.c, n) - at); if (d < d0) { d0 = d; best = i; } }
+    return best;
+  }
+  // Positions must be known for the whole series, not only for the images already loaded.
+  const fvGeoAll = (count, geo) => !!(geo(0) && geo(count - 1) && geo(count >> 1) && geo(count >> 2));
+  function fvLinkOn() {
+    const L = FV.link, now = Date.now();
+    // Read from the button's look (no OHIF record), Link costs a walk through the page: not more than every 2 s.
+    if (L.op == null || linkSource !== 'look' || now - L.opAt > 2000) {
+      const op = linkIsOn() === true; L.opAt = now;
+      if (L.op != null && L.op !== op) L.own = null;
+      L.op = op;
+    }
+    return L.own != null ? L.own : cfg.swFloatLink !== false && L.op;
+  }
+  function fvLinkRef() {
+    const s = FV.st, L = FV.link; if (s.ids.length < 2) return null;
+    const mine = fvGeoAt(s.i); if (!mine || !fvGeoAll(s.ids.length, fvGeoAt)) return null;
+    const ok = enabledEls().filter((el) => {
+      const sd = visible(el) && fvStackOf(el); if (!sd || sd.imageIds.length < 2 || !fvGeoAll(sd.imageIds.length, (i) => fvGeoOf(sd.imageIds[i]))) return false;
+      const g = fvGeoOf(imageIdOf(el) || sd.imageIds[0]);
+      return !!g && Math.abs(fvDot(g.n, mine.n)) / (Math.hypot(...g.n) * Math.hypot(...mine.n)) > 0.9;   // within about 25 degrees
+    });
+    if (!ok.length) return null;
+    const sel = (() => { const p = swPanes(), a = p[swActiveIndex(p)]; return ok.find((el) => a && (el === a || a.contains(el) || el.contains(a))); })();
+    if (!L.op) return sel || (ok.includes(L.ref) ? L.ref : ok[0]);       // only this window is linked: the selected pane
+    const o = ohifLink(), group = o ? ok.filter((el) => o.els.includes(el)) : [], pool = group.length ? group : ok;
+    if (pool.includes(L.ref)) return L.ref;
+    const twin = mine.fr && pool.find((el) => { const g = fvGeoOf(imageIdOf(el)); return g && g.fr === mine.fr; });   // a pane with the same exam: exact positions
+    return twin || (pool.includes(sel) ? sel : pool[0]);
+  }
+  // Is the link on, with which pane, and what matches what. first = a series was just opened here.
+  function fvLinkTick(first) {
+    const s = FV.st, L = FV.link; if (!s || !L || !s.ids.length) return;
+    const on = fvLinkOn(), ref = on ? fvLinkRef() : null, sd = ref && fvStackOf(ref);
+    const sig = sd ? sd.imageIds[0] + '|' + sd.imageIds.length : '';
+    if (ref !== L.ref || sig !== L.sig) {
+      L.ref = ref; L.sig = sig; L.sent.clear();
+      const a = ref && fvGeoOf(imageIdOf(ref) || sd.imageIds[sd.currentImageIdIndex || 0]), b = ref && fvGeoAt(s.i);
+      if (!a || !b) L.ref = null;
+      else {
+        L.n = a.n;
+        const at = fvDot(a.c, L.n), same = !!(a.fr && a.fr === b.fr);
+        if (first && !same) {   // another exam, just opened: begin at the same relative height
+          const ends = (n, geo) => { const g0 = geo(0), g1 = geo(n - 1); return g0 && g1 ? [fvDot(g0.c, L.n), fvDot(g1.c, L.n)].sort((x, y) => x - y) : null; };
+          const p = ends(sd.imageIds.length, (i) => fvGeoOf(sd.imageIds[i])), f = ends(s.ids.length, fvGeoAt);
+          if (p && f && p[1] > p[0]) { const k = fvNearest(s.ids.length, fvGeoAt, L.n, f[0] + (f[1] - f[0]) * Math.min(1, Math.max(0, (at - p[0]) / (p[1] - p[0])))); if (k >= 0) s.i = k; }
+        }
+        L.off = same ? 0 : fvDot(fvGeoAt(s.i).c, L.n) - at;
+        if (same) { const k = fvNearest(s.ids.length, fvGeoAt, L.n, at); if (k >= 0) { if (first) s.i = k; else if (k !== s.i) fvShow(k, true); } }
+      }
+    }
+    fvLinkChip(on);
+  }
+  function fvLinkChip(on) {
+    const doc = fvDoc(), b = doc && doc.getElementById('lk'); if (!b) return;
+    const L = FV.link, k = !on ? '' : L.ref ? 'on' : 'none';
+    b.style.display = FV.st.ids.length > 1 ? '' : 'none';
+    b.className = k; b.textContent = '\ud83d\udd17 ' + (k === 'on' ? 'Linked' : k ? 'No match' : 'Link');
+    b.title = (k === 'on' ? 'Scrolls together with the viewer\u2019s linked pane.' : k ? 'Link is on, but no pane shows this plane (or the images carry no position).' : 'Not linked: scrolls on its own.')
+      + ' Click to ' + (on ? 'unlink' : 'link') + ' only this window. It also follows OnePacs\u2019s Link button. For another exam, first bring both to the same level, then link.';
+  }
+  function fvLinkToggle() {
+    FV.link.own = !fvLinkOn(); FV.link.ref = null; FV.link.sig = '';
+    fvLinkTick();
+    fvFooter(!FV.link.own ? 'This window now scrolls on its own.' : FV.link.ref ? 'This window now scrolls together with the viewer.' : 'No pane in the viewer shows this plane, so there is nothing to scroll with yet.');
+  }
+  // The user's OnePacs Link key, pressed in this window: OnePacs's Link, or (nothing to link there) this window's.
+  function fvLinkKey(x) {
+    const was = linkIsOn() === true, L = opLive(), cmd = L && L.cmds[x.id], btn = document.getElementById('linkStackScroll');
+    try { if (cmd && typeof cmd.action === 'function') cmd.action(cmd.params); else if (btn) btn.click(); } catch (e) { log('floating viewer: Link: ' + e.message); }
+    setTimeout(() => { if (!fvDoc()) return; if ((linkIsOn() === true) === was) fvLinkToggle(); else { FV.link.opAt = 0; fvLinkTick(); fvFooter(was ? 'OnePacs\u2019s Link is off.' : 'OnePacs\u2019s Link is on.'); } }, 150);
+  }
+  // Scrolled here: bring the partner pane along. OnePacs's own Link moves the panes linked to it.
+  function fvLinkPush() {
+    fvLinkTick();
+    const L = FV.link, sd = L.ref && fvStackOf(L.ref), g = L.ref && fvGeoAt(FV.st.i); if (!sd || !g) return;
+    const k = fvNearest(sd.imageIds.length, (i) => fvGeoOf(sd.imageIds[i]), L.n, fvDot(g.c, L.n) - L.off);
+    if (k < 0 || k === sd.currentImageIdIndex) return;
+    L.sent.set(sd.imageIds[k], Date.now());
+    CMPU.actAt = Date.now();
+    PAGE.cornerstoneTools.scrollToIndex(L.ref, k);
+  }
+  function fvLinkNewImage(el) {   // a pane of the viewer shows another image
+    const s = FV.st, L = FV.link; if (!fvDoc() || !s || !L || el !== L.ref) return;
+    const id = imageIdOf(el), sd = fvStackOf(el); if (!id || !sd) return;
+    const t = L.sent.get(id); L.sent.delete(id);
+    if (t && Date.now() - t < 10000) return;          // our own scroll arriving
+    if (L.sig !== sd.imageIds[0] + '|' + sd.imageIds.length || !fvLinkOn()) { fvLinkTick(); return; }
+    L.sent.clear();                                   // the pane is being scrolled itself: older sends no longer count
+    const g = fvGeoOf(id); if (!g) return;
+    const k = fvNearest(s.ids.length, fvGeoAt, L.n, fvDot(g.c, L.n) + L.off);
+    if (k >= 0 && k !== s.i) fvShow(k, true);
+  }
+  function fvLinkWatch(w) {
+    if (!FV.linkHooked) {
+      FV.linkHooked = true;   // the event does not bubble, but it can be seen on its way down
+      window.addEventListener((cs() && cs().EVENTS && cs().EVENTS.NEW_IMAGE) || 'cornerstonenewimage', (e) => { try { fvLinkNewImage(e.target); } catch (er) {} }, true);
+    }
+    // Link going on must be seen before the next scroll: looked at often, only while the window is open.
+    const look = () => { if (FV.win !== w || w.closed) return; try { fvLinkTick(); } catch (e) {} setTimeout(look, 400); };
+    setTimeout(look, 400);
   }
   function fvStudyOf(key) {
     try { return (swStudies() || []).find((s) => s.key === key) || null; } catch (e) { return null; }
@@ -8405,10 +8559,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     }
     const s = fvStudyOf(studyKey);
     const st = FV.st;
-    Object.assign(st, { ids, seriesKey: series.key, modality: String((set && set.modality) || (s && s.mod) || '').toUpperCase().split(/[^A-Z]/)[0], studyUid: String((set && set.studyInstanceUid) || ''), desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, rot: 0, rotOn: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
+    Object.assign(st, { ids, insts: fvInstances(set, ids), seriesKey: series.key, modality: String((set && set.modality) || (s && s.mod) || '').toUpperCase().split(/[^A-Z]/)[0], studyUid: String((set && set.studyInstanceUid) || ''), desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, rot: 0, rotOn: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
     if (ids.length > 1 && /^(CR|DX|MG|XA|RF|US|OT)$/i.test(String((set && set.modality) || ''))) st.i = 0;
     FV.opens++;
-    fvMenuClose(); fvHeader(); fvFooter(); fvShow(st.i);
+    FV.link.ref = null; FV.link.sig = ''; fvLinkTick(true);   // v4.27.0: starts where the linked pane is
+    fvMenuClose(); fvHeader(); fvFooter(); fvShow(st.i, true);
+    try { cmpUseStudy(s, st.studyUid); } catch (e) {}        // v4.27.0: a prior opened here counts as used
     try { w.focus(); } catch (e) {}
     log('floating viewer: ' + st.desc + ' (' + ids.length + ' images)');
     return true;
@@ -8426,10 +8582,13 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       s.textContent = "setInterval(function(){try{var o=window.opener;if(!o||o.closed)window.close();}catch(e){}},1500);";
       doc.head.appendChild(s);
     } catch (e) {}
-    doc.body.innerHTML = '<div id="app"><header><span class="d" id="fd"></span><span class="n" id="fn"></span><span class="i" id="fi"></span></header>' +
+    doc.body.innerHTML = '<div id="app"><header><span class="d" id="fd"></span><span class="n" id="fn"></span><button type="button" id="lk"></button><span class="i" id="fi"></span></header>' +
       '<div id="mid"><div id="cv"><canvas></canvas><div id="msg"></div></div><div id="bar" title="Drag to move through the images"><i></i></div></div>' +
       '<footer></footer></div>';
     FV.st = { gen: 0, ids: [], i: 0, imgs: new Map(), wl: null, zoom: 1, panX: 0, panY: 0, invert: false, wheel: 0 };
+    FV.link = { own: null, op: null, ref: null, sig: '', off: 0, sent: new Map() };
+    fvLinkWatch(w);
+    doc.getElementById('lk').addEventListener('click', (e) => { fvLinkToggle(); e.currentTarget.blur(); });
     const cv = doc.getElementById('cv'), bar = doc.getElementById('bar');
     const st = () => FV.st;
     cv.addEventListener('wheel', (e) => {
@@ -8536,10 +8695,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const h = Math.max(6, bar.clientHeight / Math.max(1, n));
     th.style.height = h + 'px'; th.style.top = (n > 1 ? (s.i / (n - 1)) * (bar.clientHeight - h) : 0) + 'px';
   }
-  async function fvShow(i) {
+  async function fvShow(i, linked) {   // linked = moved by the linked pane, so it is not sent back there
     const s = FV.st; if (!s || !s.ids.length || !fvDoc()) return;
     i = Math.max(0, Math.min(s.ids.length - 1, i));
+    const moved = i !== s.i;
     s.i = i;
+    if (moved && !linked) { try { fvLinkPush(); } catch (e) { log('floating viewer: link: ' + e.message); } }
     const gen = s.gen, id = s.ids[i];
     fvInfo(true);
     const img = await fvLoad(id);
@@ -9971,13 +10132,16 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
 
   // ---- Viewer side: say which priors are on screen --------------------------
   let cmpSent = new Set(), cmpBc = null;
+  function studyInfoOf(s, uid) {
+    // v3.96.1: a prior added from Study History has no date in OnePacs's list (its key is 'sh|uid'),
+    // so its date comes from the report's own Study History row, and its UID goes along.
+    if (s.virtual) return { current: false, stamp: stampOf((s.dateText || '') + ' ' + (s.timeText || '')), desc: s.desc, mod: s.mod, uid: s.uid || uid };
+    return { current: !!(s.current || s.linked), stamp: stampOf(s.key), desc: s.desc, mod: s.mod, uid };
+  }
   function studyInfoOfPane(pane, i, studies) {
     const ids = paneIds(pane, i);
     for (const s of studies) if (s.series.some((x) => entryIds(x).some((v) => ids.series.includes(v)))) {
-      // v3.96.1: a prior added from Study History has no date in OnePacs's list (its key is 'sh|uid'),
-      // so its date comes from the report's own Study History row, and its UID goes along.
-      if (s.virtual) return { current: false, stamp: stampOf((s.dateText || '') + ' ' + (s.timeText || '')), desc: s.desc, mod: s.mod, uid: s.uid || ids.study };
-      return { current: !!(s.current || s.linked), stamp: stampOf(s.key), desc: s.desc, mod: s.mod, uid: ids.study };
+      return studyInfoOf(s, ids.study);
     }
     for (const st of ohifStudies()) {
       let sets = null; try { sets = typeof st.getDisplaySets === 'function' ? st.getDisplaySets() : st.displaySets; } catch (e) {}
@@ -9992,7 +10156,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // into a pane by hand, scrolled (also along with the current study by Link), dragged on (W/L, zoom,
   // pan, measure) or double-clicked. A plain click only selects the pane (often just before another
   // series is loaded over it), so it does not count, and neither does hovering anything.
-  const CMPU = { used: new Set(), picks: new Map(), seen: new Map(), actAt: 0, down: null, last: { el: null, t: 0 } };
+  const CMPU = { used: new Set(), picks: new Map(), seen: new Map(), floated: new Map(), actAt: 0, down: null, last: { el: null, t: 0 } };
   const cmpUseKey = (info) => (info.uid ? String(info.uid) : info.desc + '|' + JSON.stringify(info.stamp));
   const cmpSeriesOf = (ids) => ids.series.filter(swNotImg).join();
   function cmpPaneAt(target) {
@@ -10006,6 +10170,16 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const k = cmpUseKey(info);
     if (CMPU.used.has(k)) return;
     CMPU.used.add(k); capMap(CMPU.used, 500);
+    cmpSoon();
+  }
+  // v4.27.0: a prior opened in the floating viewer counts as used, though it is in no pane.
+  function cmpUseStudy(s, uid) {
+    if (!s || cfg.reportCompare === false || !cfg.enabled) return;
+    const info = studyInfoOf(s, uid);
+    if (info.current || !info.stamp) return;
+    const k = cmpUseKey(info);
+    CMPU.used.add(k); capMap(CMPU.used, 500);
+    CMPU.floated.set(k, info); capMap(CMPU.floated, 100);
     cmpSoon();
   }
   // A series is on its way into pane i by the radiologist's hand. It counts once it is there: `want` =
@@ -10068,6 +10242,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const panesNow = swPanes();
     try { cmpUseCheck(panesNow); } catch (e) {}   // v4.19.2
     const infos = panesNow.map((p, i) => studyInfoOfPane(p, i, studies));   // v3.86.0: once per pane (was twice)
+    infos.push(...CMPU.floated.values());   // v4.27.0
     let curUid = '';
     for (const x of infos) if (x && x.current === true && x.uid) curUid = x.uid;
     infos.forEach((info) => {
