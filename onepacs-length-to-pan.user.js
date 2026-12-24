@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.29.0
+// @version      4.29.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.29.0';
+  const SCRIPT_VERSION = '4.29.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -4769,6 +4769,20 @@
     return pool.filter((el) => { const i = imageInfo(el); return i && !i.color && i.modality && i.modality === info.modality; });
   }
 
+  function copyVoi(targets, voi) {
+    const key = Math.round(voi.windowWidth * 100) / 100 + '/' + Math.round(voi.windowCenter * 100) / 100;
+    for (const t of targets) {
+      try {
+        const tv = cs().getViewport(t);
+        if (!tv || !tv.voi || tv.voiLUT) continue;
+        tv.voi.windowWidth = voi.windowWidth;
+        tv.voi.windowCenter = voi.windowCenter;
+        expected.set(t, key); lastVoi.set(t, key);
+        cs().setViewport(t, tv);                                      // display setting only
+      } catch (e) { log('W/L sync failed for a pane: ' + e.message); }
+    }
+  }
+
   function onRendered(ev) {
     if (!cfg.wlSync || !cfg.enabled) return;
     const src = ev.currentTarget;
@@ -4778,7 +4792,7 @@
     const key = Math.round(vp.voi.windowWidth * 100) / 100 + '/' + Math.round(vp.voi.windowCenter * 100) / 100;
     const prev = lastVoi.get(src);
     lastVoi.set(src, key);
-    if (prev === undefined || prev === key) return;                 // first sight or nothing changed
+    if (prev === undefined || prev === key) { if (expected.get(src) === key) expected.delete(src); return; }   // first sight or nothing changed (v4.29.1: an echo is used up here, or a later change back to that W/L was not copied)
     if (expected.get(src) === key) { expected.delete(src); return; } // our own change echoing back
     // Only follow changes the radiologist made in this pane in the last 2 s (not OnePacs loading a new series).
     if (!lastInput.els.includes(src) || Date.now() - lastInput.t > 2000) return;
@@ -4786,16 +4800,8 @@
     const info = imageInfo(src);
     if (!info || !info.modality || info.color) return;
     const targets = linkedTargets(src, info);
-    for (const t of targets) {
-      try {
-        const tv = cs().getViewport(t);
-        if (!tv || !tv.voi || tv.voiLUT) continue;
-        tv.voi.windowWidth = vp.voi.windowWidth;
-        tv.voi.windowCenter = vp.voi.windowCenter;
-        expected.set(t, key); lastVoi.set(t, key);
-        cs().setViewport(t, tv);                                      // display setting only
-      } catch (e) { log('W/L sync failed for a pane: ' + e.message); }
-    }
+    copyVoi(targets, vp.voi);
+    try { fvWlTake(src, vp.voi, info, targets); } catch (e) { log('floating viewer: W/L: ' + e.message); }   // v4.29.1
     if (targets.length) {
       wlSummary = 'W/L ' + Math.round(vp.voi.windowWidth) + ' / ' + Math.round(vp.voi.windowCenter) + ' → ' + targets.length + ' linked ' + info.modality + ' pane' + (targets.length > 1 ? 's' : '');
       clearTimeout(wlToastTimer);
@@ -8189,7 +8195,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // One step of a drag with a tool. g = the drag in progress.
   function fvDrag(s, g, mode, dx, dy, ev) {
     if (mode === 'wl') {
-      const w0 = fvWl(s); s.wl = { ww: Math.max(1, w0.ww + dx * w0.k), wc: w0.wc + dy * w0.k }; fvRebase();
+      const w0 = fvWl(s); s.wl = { ww: Math.max(1, w0.ww + dx * w0.k), wc: w0.wc + dy * w0.k }; fvRebase(); fvWlPush();
     } else if (mode === 'zoom') {
       const z0 = s.zoom; s.zoom = Math.min(20, Math.max(0.1, z0 * Math.pow(1.7, (cfg.invertZoom ? -dy : dy) / 100)));
       s.panX *= s.zoom / z0; s.panY *= s.zoom / z0;     // the middle of the window stays put
@@ -8212,7 +8218,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const s = FV.st; if (!s || !s.img) return;
     if (s.img.color) { fvFooter('W/L presets do not apply to color images.'); return; }
     s.wl = ww == null ? null : { ww: +ww, wc: +wc };
-    fvRebase(); fvDraw(); fvFooter('W/L ' + name + (ww == null ? '' : '  ' + Math.round(ww) + ' / ' + Math.round(wc)));
+    fvRebase(); fvDraw(); fvWlPush(); fvFooter('W/L ' + name + (ww == null ? '' : '  ' + Math.round(ww) + ' / ' + Math.round(wc)));
   }
   // The same presets the right-click ring shows for this kind of image.
   function fvPresets(s) {
@@ -8411,13 +8417,13 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   const fvGeoMemo = new Map();
   // Middle of an image in the patient (mm), its normal and frame of reference; null if unknown.
-  function fvGeoOf(id, inst) {
+  function fvGeoOf(id, inst, loaded, quick) {   // quick: don't look for the loaded image
     if (fvGeoMemo.has(id)) return fvGeoMemo.get(id);
     const md = (t) => { try { return cs().metaData.get(t, id); } catch (e) { return null; } };
     const d = inst && (inst._data || inst.data || inst);
     const pl = md('imagePlaneModule') || {};
-    let img = null; const s = FV.st; if (s && s.imgs) img = s.imgs.get(id);
-    if (!img) for (const el of enabledEls()) if (imageIdOf(el) === id) { try { img = cs().getEnabledElement(el).image; } catch (e) {} break; }
+    let img = loaded || null; const s = FV.st; if (!img && s && s.imgs) img = s.imgs.get(id);
+    if (!img && !quick) for (const el of enabledEls()) if (imageIdOf(el) === id) { try { img = cs().getEnabledElement(el).image; } catch (e) {} break; }
     const ds = img && img.data && img.data.string ? img.data : null;
     const get = (k, tag, n) => { let v = null; try { v = suvVec(d && d[k], n); } catch (e) {}
       if (!v) try { v = inst && typeof inst.getRawValue === 'function' ? suvVec(inst.getRawValue(tag), n) : null; } catch (e) {}
@@ -8444,12 +8450,46 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   const fvGeoAt = (i) => { const s = FV.st; return fvGeoOf(s.ids[i], s.insts && s.insts[i]); };
   // The index whose position along the normal n is nearest to `at`, or -1.
   function fvNearest(count, geo, n, at) {
+    if (!geo) return -1;
     let best = -1, d0 = Infinity;
     for (let i = 0; i < count; i++) { const g = geo(i); if (!g) continue; const d = Math.abs(fvDot(g.c, n) - at); if (d < d0) { d0 = d; best = i; } }
     return best;
   }
-  // Positions must be known for the whole series, not only for the images already loaded.
-  const fvGeoAll = (count, geo) => !!(geo(0) && geo(count - 1) && geo(count >> 1) && geo(count >> 2));
+  // Position of every image of a series, as a function of its index; null if it can't be told.
+  // v4.29.1: the viewer knows no positions for a series that was never in a pane. They then come from
+  // the loaded images themselves (the first and last are fetched, see fvGeoFetch), and the ones in
+  // between are filled in evenly. Before, the link had to wait until enough images had been seen.
+  const fvLines = new Map();
+  function fvLine(ids, insts) {
+    const n = ids.length, key = ids[0] + '|' + n, had = fvLines.get(key);
+    if (had && (had.full || (had.size === fvGeoMemo.size && Date.now() - had.t < 1000))) return had.fn;
+    const known = []; for (let i = 0; i < n; i++) { const g = fvGeoOf(ids[i], insts && insts[i], null, true); if (g) known.push({ i, g }); }
+    const full = known.length === n, fn = full ? (i) => fvGeoOf(ids[i], insts && insts[i]) || known[i].g : fvFill(known, n);
+    fvLines.set(key, { fn, full, size: fvGeoMemo.size, t: Date.now() }); capMap(fvLines, 60);
+    return fn;
+  }
+  function fvFill(known, n) {
+    if (known.length < 2 || known[0].i !== 0 || known[known.length - 1].i !== n - 1) return null;
+    const N = known[0].g.n, z = known.map((k) => fvDot(k.g.c, N)), up = Math.sign(z[z.length - 1] - z[0]);
+    if (!up || z.some((v, j) => j && Math.sign(v - z[j - 1]) !== up)) return null;      // not in order along the body: can't be filled in
+    return (i) => {
+      let j = known.findIndex((k) => k.i >= i); if (known[j].i === i) return known[j].g;
+      const a = known[j - 1], b = known[j], t = (i - a.i) / (b.i - a.i);
+      return { c: a.g.c.map((v, k) => v + (b.g.c[k] - v) * t), n: a.g.n, fr: a.g.fr };
+    };
+  }
+  // Load the first and last image of a series whose positions are unknown, once per series.
+  const fvFetched = new Map();
+  function fvGeoFetch(ids, insts) {
+    const key = ids[0] + '|' + ids.length;
+    if (ids.length < 2 || fvLine(ids, insts) || Date.now() - (fvFetched.get(key) || 0) < 30000) return;
+    fvFetched.set(key, Date.now()); capMap(fvFetched, 60);
+    for (const i of [0, ids.length - 1]) {
+      if (fvGeoOf(ids[i], insts && insts[i])) continue;
+      try { const p = lgLoad(ids[i], 'floating viewer, position', 'user'); if (p) p.then((img) => { fvGeoOf(ids[i], null, img); if (fvDoc()) fvLinkTick(); }, () => {}); } catch (e) {}
+    }
+  }
+  const fvNoPos = (mod) => /^(US|XA|RF|MG|CR|DX)$/.test(String(mod || '').toUpperCase());
   function fvLinkOn() {
     const L = FV.link, now = Date.now();
     // Read from the button's look (no OHIF record), Link costs a walk through the page: not more than every 2 s.
@@ -8462,10 +8502,11 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   }
   function fvLinkRef() {
     const s = FV.st, L = FV.link; if (s.ids.length < 2) return null;
-    const mine = fvGeoAt(s.i); if (!mine || !fvGeoAll(s.ids.length, fvGeoAt)) return null;
+    const line = fvLine(s.ids, s.insts), mine = line && line(s.i); if (!mine) return null;
     const ok = enabledEls().filter((el) => {
-      const sd = visible(el) && fvStackOf(el); if (!sd || sd.imageIds.length < 2 || !fvGeoAll(sd.imageIds.length, (i) => fvGeoOf(sd.imageIds[i]))) return false;
-      const g = fvGeoOf(imageIdOf(el) || sd.imageIds[0]);
+      const sd = visible(el) && fvStackOf(el); if (!sd || sd.imageIds.length < 2) return false;
+      if (!fvLine(sd.imageIds)) { const i = imageInfo(el); if (i && !fvNoPos(i.modality)) fvGeoFetch(sd.imageIds); return false; }
+      const g = fvGeoOf(imageIdOf(el)) || fvLine(sd.imageIds)(sd.currentImageIdIndex || 0);
       return !!g && Math.abs(fvDot(g.n, mine.n)) / (Math.hypot(...g.n) * Math.hypot(...mine.n)) > 0.9;   // within about 25 degrees
     });
     if (!ok.length) return null;
@@ -8480,21 +8521,25 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function fvLinkTick(first) {
     const s = FV.st, L = FV.link; if (!s || !L || !s.ids.length) return;
     const on = fvLinkOn(), ref = on ? fvLinkRef() : null, sd = ref && fvStackOf(ref);
+    if (first) L.fresh = on; else if (!on) L.fresh = false;
     const sig = sd ? sd.imageIds[0] + '|' + sd.imageIds.length : '';
     if (ref !== L.ref || sig !== L.sig) {
       L.ref = ref; L.sig = sig; L.sent.clear();
-      const a = ref && fvGeoOf(imageIdOf(ref) || sd.imageIds[sd.currentImageIdIndex || 0]), b = ref && fvGeoAt(s.i);
+      const mine = ref && fvLine(s.ids, s.insts), pane = ref && fvLine(sd.imageIds);
+      const a = pane && (fvGeoOf(imageIdOf(ref)) || pane(sd.currentImageIdIndex || 0)), b = mine && mine(s.i);
       if (!a || !b) L.ref = null;
       else {
+        const goTo = (k) => { if (k < 0 || k === s.i) return; if (first) s.i = k; else fvShow(k, true); };
         L.n = a.n;
         const at = fvDot(a.c, L.n), same = !!(a.fr && a.fr === b.fr);
-        if (first && !same) {   // another exam, just opened: begin at the same relative height
-          const ends = (n, geo) => { const g0 = geo(0), g1 = geo(n - 1); return g0 && g1 ? [fvDot(g0.c, L.n), fvDot(g1.c, L.n)].sort((x, y) => x - y) : null; };
-          const p = ends(sd.imageIds.length, (i) => fvGeoOf(sd.imageIds[i])), f = ends(s.ids.length, fvGeoAt);
-          if (p && f && p[1] > p[0]) { const k = fvNearest(s.ids.length, fvGeoAt, L.n, f[0] + (f[1] - f[0]) * Math.min(1, Math.max(0, (at - p[0]) / (p[1] - p[0])))); if (k >= 0) s.i = k; }
+        if (L.fresh && !same) {   // another exam, just opened: begin at the same relative height
+          const ends = (n, geo) => [fvDot(geo(0).c, L.n), fvDot(geo(n - 1).c, L.n)].sort((x, y) => x - y);
+          const p = ends(sd.imageIds.length, pane), f = ends(s.ids.length, mine);
+          if (p[1] > p[0]) goTo(fvNearest(s.ids.length, mine, L.n, f[0] + (f[1] - f[0]) * Math.min(1, Math.max(0, (at - p[0]) / (p[1] - p[0])))));
         }
-        L.off = same ? 0 : fvDot(fvGeoAt(s.i).c, L.n) - at;
-        if (same) { const k = fvNearest(s.ids.length, fvGeoAt, L.n, at); if (k >= 0) { if (first) s.i = k; else if (k !== s.i) fvShow(k, true); } }
+        L.off = same ? 0 : fvDot(mine(s.i).c, L.n) - at;
+        if (same) goTo(fvNearest(s.ids.length, mine, L.n, at));
+        L.fresh = false;
       }
     }
     fvLinkChip(on);
@@ -8521,8 +8566,8 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // Scrolled here: bring the partner pane along. OnePacs's own Link moves the panes linked to it.
   function fvLinkPush() {
     fvLinkTick();
-    const L = FV.link, sd = L.ref && fvStackOf(L.ref), g = L.ref && fvGeoAt(FV.st.i); if (!sd || !g) return;
-    const k = fvNearest(sd.imageIds.length, (i) => fvGeoOf(sd.imageIds[i]), L.n, fvDot(g.c, L.n) - L.off);
+    const L = FV.link, sd = L.ref && fvStackOf(L.ref), line = L.ref && fvLine(FV.st.ids, FV.st.insts), g = line && line(FV.st.i); if (!sd || !g) return;
+    const k = fvNearest(sd.imageIds.length, fvLine(sd.imageIds), L.n, fvDot(g.c, L.n) - L.off);
     if (k < 0 || k === sd.currentImageIdIndex) return;
     L.sent.set(sd.imageIds[k], Date.now());
     CMPU.actAt = Date.now();
@@ -8536,17 +8581,37 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     if (L.sig !== sd.imageIds[0] + '|' + sd.imageIds.length || !fvLinkOn()) { fvLinkTick(); return; }
     L.sent.clear();                                   // the pane is being scrolled itself: older sends no longer count
     const g = fvGeoOf(id); if (!g) return;
-    const k = fvNearest(s.ids.length, fvGeoAt, L.n, fvDot(g.c, L.n) + L.off);
+    const k = fvNearest(s.ids.length, fvLine(s.ids, s.insts), L.n, fvDot(g.c, L.n) + L.off);
     if (k >= 0 && k !== s.i) fvShow(k, true);
+  }
+  // v4.29.1 (owner): while linked, W/L goes both ways too, by preset, drag or menu, wherever it is
+  // changed. Same rules as between the panes: the setting is on, same kind of images, no color.
+  const fvWlWith = (info) => { const s = FV.st, L = FV.link; return !!(fvDoc() && s && s.img && !s.img.color && L && L.ref && cfg.wlSync && cfg.enabled && info && !info.color && info.modality && String(info.modality).toUpperCase() === s.modality); };
+  function fvWlPush() {
+    fvLinkTick();
+    const s = FV.st, L = FV.link, info = L && L.ref && imageInfo(L.ref); if (!fvWlWith(info)) return;
+    const wl = fvWl(s);
+    copyVoi([L.ref, ...linkedTargets(L.ref, info)], { windowWidth: wl.ww, windowCenter: wl.wc });
+  }
+  function fvWlTake(src, voi, info, targets) {   // the radiologist changed the W/L of a pane
+    if (!fvWlWith(info) || !(src === FV.link.ref || targets.includes(FV.link.ref))) return;
+    FV.st.wl = { ww: +voi.windowWidth, wc: +voi.windowCenter };
+    fvRebase(); fvDraw();
   }
   function fvLinkWatch(w) {
     if (!FV.linkHooked) {
       FV.linkHooked = true;   // the event does not bubble, but it can be seen on its way down
       window.addEventListener((cs() && cs().EVENTS && cs().EVENTS.NEW_IMAGE) || 'cornerstonenewimage', (e) => { try { fvLinkNewImage(e.target); } catch (er) {} }, true);
     }
-    // Link going on must be seen before the next scroll: looked at often, only while the window is open.
-    const look = () => { if (FV.win !== w || w.closed) return; try { fvLinkTick(); } catch (e) {} setTimeout(look, 400); };
-    setTimeout(look, 400);
+    // Link going on must be seen before the next scroll: looked at right after every click or key in
+    // the viewer, and often anyway while the window is open (on its own clock: Chrome slows the
+    // clock of a viewer page that is covered by other windows).
+    if (!FV.linkSoon) {
+      FV.linkSoon = () => { if (fvDoc()) for (const ms of [30, 150]) setTimeout(() => { try { if (fvDoc()) { FV.link.opAt = 0; fvLinkTick(); } } catch (e) {} }, ms); };
+      for (const t of ['click', 'keyup']) window.addEventListener(t, FV.linkSoon, { capture: true, passive: true });
+    }
+    const look = () => { if (FV.win !== w || w.closed) return; try { fvLinkTick(); } catch (e) {} w.setTimeout(look, 250); };
+    w.setTimeout(look, 250);
   }
   function fvStudyOf(key) {
     try { return (swStudies() || []).find((s) => s.key === key) || null; } catch (e) { return null; }
@@ -8572,7 +8637,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     Object.assign(st, { ids, insts: fvInstances(set, ids), seriesKey: series.key, modality: String((set && set.modality) || (s && s.mod) || '').toUpperCase().split(/[^A-Z]/)[0], studyUid: String((set && set.studyInstanceUid) || ''), desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, rot: 0, rotOn: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
     if (ids.length > 1 && /^(CR|DX|MG|XA|RF|US|OT)$/i.test(String((set && set.modality) || ''))) st.i = 0;
     FV.opens++;
-    FV.link.ref = null; FV.link.sig = ''; fvLinkTick(true);   // v4.29.0: starts where the linked pane is
+    FV.link.ref = null; FV.link.sig = ''; fvLinkTick(true); if (!fvNoPos(st.modality)) fvGeoFetch(st.ids, st.insts);   // v4.29.0: starts where the linked pane is
     fvMenuClose(); fvHeader(); fvFooter(); fvShow(st.i, true);
     try { cmpUseStudy(s, st.studyUid); } catch (e) {}        // v4.29.0: a prior opened here counts as used
     try { w.focus(); } catch (e) {}
@@ -8667,7 +8732,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       else if (k === 'ArrowDown' || k === 'PageDown' || k === 'ArrowRight') fvShow(s.i + 1);
       else if (k === 'Home') fvShow(0);
       else if (k === 'End') fvShow(s.ids.length - 1);
-      else if (k === 'r' || k === 'R') { s.zoom = 1; s.panX = 0; s.panY = 0; s.wl = null; s.invert = false; s.rot = 0; fvRebase(); fvDraw(); }
+      else if (k === 'r' || k === 'R') { s.zoom = 1; s.panX = 0; s.panY = 0; const wl0 = s.wl; s.wl = null; s.invert = false; s.rot = 0; fvRebase(); fvDraw(); if (wl0) fvWlPush(); }
       else if (k === 'i' || k === 'I') { s.invert = !s.invert; fvRebase(); fvDraw(); }
       else if (k === 'Escape') { fvSavePos(); try { w.close(); } catch (er) {} }
       else return;
@@ -8710,7 +8775,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     i = Math.max(0, Math.min(s.ids.length - 1, i));
     const moved = i !== s.i;
     s.i = i;
-    if (moved && !linked) { try { fvLinkPush(); } catch (e) { log('floating viewer: link: ' + e.message); } }
+    if (moved && !linked) { FV.link.fresh = false; try { fvLinkPush(); } catch (e) { log('floating viewer: link: ' + e.message); } }
     const gen = s.gen, id = s.ids[i];
     fvInfo(true);
     const img = await fvLoad(id);
@@ -8729,6 +8794,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     try { img = await lgLoad(id, 'floating viewer', 'user'); } catch (e) { log('floating viewer: load failed: ' + (e && e.message || e)); }
     if (img && FV.st === s) {
       s.imgs.set(id, img);
+      try { fvGeoOf(id, null, img); } catch (e) {}
       while (s.imgs.size > 24) { const k = [...s.imgs.keys()].find((x) => x !== s.ids[s.i]); s.imgs.delete(k); }   // keep only a handful; cornerstone's own cache holds the rest
     }
     return img;
@@ -8743,7 +8809,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const id = s.ids[j];
       try { const ic = cs().imageCache; if (ic && ic.getImageLoadObject && ic.getImageLoadObject(id)) continue; } catch (e) {}
       if (n++ >= 3) break;
-      try { const p = lgLoad(id, 'floating read-ahead', 'bg'); if (!p) break; p.catch(() => {}); } catch (e) {}
+      try { const p = lgLoad(id, 'floating read-ahead', 'bg'); if (!p) break; p.then((img) => { fvGeoOf(id, null, img); }).catch(() => {}); } catch (e) {}
     }
   }
   const fvFirst = (v) => { const x = Array.isArray(v) ? v[0] : v; const n = Number(String(x == null ? '' : x).split('\\')[0]); return isFinite(n) ? n : NaN; };
