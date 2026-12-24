@@ -53,7 +53,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   const i1 = await read();
   const paneOf = (b) => i1.panes.find((p) => b.l >= p.l && b.r <= p.r && b.t >= p.t && b.b <= p.b);
   R.check('T38a four panes, four buttons, each inside its own pane', i1.bs.length === 4 && new Set(i1.bs.map((b) => i1.panes.indexOf(paneOf(b)))).size === 4, i1);
-  R.check('T38a tall and narrow, at the left edge', i1.bs.every((b) => b.h > b.w * 2.3 && b.w <= 36 && b.l - paneOf(b).l <= 6), i1.bs);
+  R.check('T38a tall and narrow, at the left edge', i1.bs.every((b) => b.h > b.w * 2.3 && b.w === 38 && b.h <= 154 && b.l - paneOf(b).l <= 6), i1.bs);
   R.check('T38a see-through, rounded, word sideways', i1.bs.every((b) => b.bg === 'rgba(0, 0, 0, 0)' && b.wm === 'vertical-rl' && parseFloat(b.rad) > 10 && b.text === 'History'), i1.bs);
   const b1 = i1.bs.find((b) => paneOf(b) === i1.panes[0]), rest = i1.bs.filter((b) => b !== b1);
   R.check('T38a centered at mid-height where nothing is in the way', rest.some((b) => { const p = paneOf(b); return Math.abs((b.t + b.b) / 2 - (p.t + p.h / 2)) < 3; }), i1);
@@ -75,7 +75,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   R.check('T38b no tooltip on the buttons or in the box', tips === 0 && bx && bx.titled === 0, { tips, bx });
 
   const sz = await vp.evaluate(() => { const b = document.querySelector('[data-hist-box]'); return { w: b.getBoundingClientRect().width, fs: parseFloat(getComputedStyle(b).fontSize), item: parseFloat(getComputedStyle(b.querySelector('[data-hist-item]')).fontSize) }; });
-  R.check('T38b the box is at least as wide as the Impression box, with 17 px text', sz.w >= 430 && sz.fs === 17 && sz.item === 17, sz);
+  R.check('T38b the box is 10% wider than the Impression box, with 17 px text', sz.w >= 473 && sz.w <= 530 && sz.fs === 17 && sz.item === 17, sz);
   console.log('T38d View full history: the detailed version in the same box');
   const link = () => vp.evaluate(() => { const a = document.querySelector('[data-hist-box] [data-hist-more]'); if (!a) return null; const r = a.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, text: a.textContent, body: document.querySelector('[data-hist-body]').textContent }; });
   const labels = /FROM THE ORDER.*Reason for study.*Old prior reason.*FROM THE IMAGES/;
