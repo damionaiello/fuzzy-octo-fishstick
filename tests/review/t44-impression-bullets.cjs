@@ -41,6 +41,11 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   t = await imp(['Mild cardiomegaly with small bilateral pleural effusions, likely related to fluid overload, and', 'Superimposed infection cannot be excluded.']);
   R.check('T44e a full-width line without a full stop is joined even if the next starts with a capital', !/\u2022/.test(t) && /fluid overload, and Superimposed/.test(t), t);
 
+  // v4.26.3: SR pages put a blank line after every line; a sentence that wraps stays one bullet.
+  t = await imp(['No acute hemorrhage.', '', 'The ventricles are mildly prominent and asymmetric,', '', 'follow-up imaging with contrast is suggested to', '', 'exclude an underlying lesion.']);
+  R.check('T44g blank lines between wrapped lines do not split a sentence', t === '\u2022 No acute hemorrhage.\n\u2022 The ventricles are mildly prominent and asymmetric, follow-up imaging with contrast is suggested to exclude an underlying lesion.', t);
+  t = await imp(['Mild degenerative change of the lumbar spine with', '', 'Grade 1 anterolisthesis at L4-5.', '', 'No acute fracture.']);
+  R.check('T44g a line ending in a joining word continues, even before a capital', t === '\u2022 Mild degenerative change of the lumbar spine with Grade 1 anterolisthesis at L4-5.\n\u2022 No acute fracture.', t);
   await vp.evaluate(() => { window.__T.cfg.impressionBullets = false; });
   t = await imp(['No acute hemorrhage.', 'Mild chronic small vessel change.']);
   R.check('T44f the setting turns bullets off', !/\u2022/.test(t), t);

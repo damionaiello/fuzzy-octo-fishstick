@@ -11835,7 +11835,12 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       const prev = out[out.length - 1];
       const ends = prev != null && /[.!?]["')\]]?$/.test(prev.split('\u0001').pop());
       const lastPiece = prev == null ? '' : prev.split('\u0001').pop();
-      if (prev == null || blank || (/^["'(]?[A-Z0-9]/.test(l) && (ends || lastPiece.length < 0.7 * W))) out.push(l);
+      // v4.26.3 (owner: "if it's a continuous sentence it should all be one bullet"): SR pages put a
+      // blank line after every line, so a blank line alone is no longer a split. A line that starts in
+      // lower case, or follows a comma, colon, dash or a joining word ("to", "and", "with"…), always
+      // continues the sentence before it.
+      const cont = prev != null && (/^["'(]?[a-z]/.test(l) || /[,;:\-–]$/.test(lastPiece) || /\b(and|or|to|of|the|with|for|in|a|an|at|by|on|from|as|is|are|be|which|that|than|but|nor|may|can|could|should|would)$/i.test(lastPiece));
+      if (prev == null || (!cont && /^["'(]?[A-Z0-9]/.test(l) && (ends || blank || lastPiece.length < 0.7 * W))) out.push(l);
       else out[out.length - 1] = prev + (/-$/.test(prev) && !/\s-$/.test(prev) ? '' : ' ') + '\u0001' + l;
       blank = false;
     }
