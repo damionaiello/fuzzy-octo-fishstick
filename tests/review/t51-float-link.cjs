@@ -23,7 +23,11 @@ const extra = `
   const GEO = { '1.2.3.2:0': [0, -2.5], '1.2.3.2:1': [0, -5], '1.2.3.2:2': [0, 4, 1], '1.2.3.5:0': [-1300, 3], '1.2.3.5:1': [0, 4, 1], '1.2.3.7:0': [-1300, 3] };
   const C = window.cornerstone, get0 = C.metaData.get;
   const pos = (id) => { const m = /^mock:([\\d.]+):(\\d+):(\\d+)$/.exec(id), g = m && GEO[m[1] + ':' + m[2]]; return g ? { v: g[0] + g[1] * m[3], cor: !!g[2], uid: m[1] } : null; };
-  C.metaData.get = (t, id) => { if (t !== 'imagePlaneModule') return get0(t, id); const p = pos(id); if (!p) return undefined;
+  // Like a series that was never in a pane: the viewer has no positions for it, only the loaded images have.
+  const load0 = C.loadAndCacheImage;
+  C.loadAndCacheImage = (id) => load0(id).then((im) => { const p = pos(id); if (!p || !window.__BARE || (window.__BARE !== '*' && p.uid !== window.__BARE)) return im; const s0 = im.data.string;
+    im.data.string = (t) => t === 'x00200032' ? (p.cor ? [-100, p.v, 0] : [-100, -100, p.v]).join('\\\\') : t === 'x00200037' ? p.cor ? '1\\\\0\\\\0\\\\0\\\\0\\\\-1' : '1\\\\0\\\\0\\\\0\\\\1\\\\0' : t === 'x00280030' ? '0.8\\\\0.8' : t === 'x00200052' ? 'F' + p.uid : s0(t); return im; });
+  C.metaData.get = (t, id) => { if (t !== 'imagePlaneModule') return get0(t, id); const p = pos(id); if (!p || window.__BARE === '*' || p.uid === window.__BARE) return undefined;
     return { imagePositionPatient: p.cor ? { x: -100, y: p.v, z: 0 } : { x: -100, y: -100, z: p.v }, rowCosines: { x: 1, y: 0, z: 0 }, columnCosines: p.cor ? { x: 0, y: 0, z: -1 } : { x: 0, y: 1, z: 0 }, rowPixelSpacing: 0.8, columnPixelSpacing: 0.8, rows: 256, columns: 256, frameOfReferenceUID: 'F' + p.uid }; };
   const show = C.displayImage;
   C.displayImage = (el, img, vp) => { show(el, img, vp); el.dispatchEvent(new CustomEvent('cornerstonenewimage', { detail: { element: el } })); };   // does not bubble
@@ -151,6 +155,69 @@ const extra = `
     R.check('T51.26 ...but its own button still links it', (await t.f()) === i - 10, [i, await t.f()]);
     await sleep(3500);
     R.check('T51.27 comparison ticking off: nothing is ticked', (await t.clicks()).length === 0, await t.clicks());
+    await t.ctx.close();
+  }
+  // v4.30.2: linked right away also when the viewer has no positions for the series; W/L both ways.
+  {
+    const t = await fresh({}); const { vp } = t;
+    await vp.evaluate(() => { window.__BARE = '1.2.3.7'; });
+    await t.go(0, 30); await t.link(true); await t.go(0, 30);
+    const fv = await t.open('AX LOW');
+    const chip = () => fv.evaluate(() => document.getElementById('lk').className);
+    R.check('T51.28 a series that was never in a pane is linked at once, at the same relative height', (await chip()) === 'on' && (await t.f()) === 75, [await chip(), await t.f()]);
+    await t.go(0, 60);      // 75 mm toward the feet; none of those images was loaded here before
+    R.check('T51.29 ...and follows to images that were not loaded yet', (await t.f()) === 50, await t.f());
+    await fv.mouse.move(300, 300); await fv.mouse.wheel(0, 100); await sleep(300);
+    R.check('T51.30 ...and moves the panes', [58, 59].includes((await t.at())[0]), await t.at());
+    // Link switched on by a click in the viewer is seen at once
+    await t.link(false);
+    await vp.evaluate(() => { const b = document.getElementById('linkStackScroll'); b.addEventListener('click', () => window.__link(true)); });
+    await vp.bringToFront(); await vp.click('#linkStackScroll'); await sleep(120);
+    R.check('T51.31 Link clicked in the viewer: the window is linked within a tenth of a second or so', (await chip()) === 'on', await chip());
+    const wl = () => vp.evaluate(() => window.cornerstone.getEnabledElements().map((e) => e.viewport.voi.windowWidth + '/' + e.viewport.voi.windowCenter));
+    const mine = () => vp.evaluate(() => { const w = window.__T.fvWl(window.__T.FV.st); return w.ww + '/' + w.wc; });
+    const w0 = await wl();
+    await vp.evaluate(() => window.__T.fvSetWl(1500, -600, 'Lung')); await sleep(200);
+    let w = await wl();
+    R.check('T51.32 a preset in the window goes to every linked pane, not to an unlinked one', [0, 1, 3].every((i) => w[i] === '1500/-600') && w[2] === w0[2], [w0, w]);
+    // a W/L drag in the window (the right button does what the toolbar says)
+    await fv.bringToFront();
+    await vp.evaluate(() => { const T = window.__T, s = T.FV.st; T.fvDrag(s, {}, 'wl', 20, 10, {}); }); await sleep(200);
+    w = await wl(); const m1 = await mine();
+    R.check('T51.33 a W/L drag in the window too', m1 !== '1500/-600' && w[0] === m1 && w[3] === m1, [m1, w]);
+    // from the panes: only a change by the radiologist's hand counts
+    const byHand = async (i, ww, wc) => { const b = await (await vp.$$('.imageViewerViewport'))[i].boundingBox(); await vp.bringToFront(); await vp.mouse.move(b.x + 80, b.y + 200); await vp.mouse.down(); await vp.mouse.up();
+      await vp.evaluate(([i, ww, wc]) => { const C = window.cornerstone, el = C.getEnabledElements()[i].element, v = C.getViewport(el); v.voi = { windowWidth: ww, windowCenter: wc }; C.setViewport(el, v); }, [i, ww, wc]); await sleep(250); };
+    await byHand(0, 80, 40); w = await wl();
+    R.check('T51.34 W/L set in a linked pane goes to the window and the other panes', (await mine()) === '80/40' && w[3] === '80/40', [await mine(), w]);
+    await byHand(3, 350, 50); w = await wl();
+    R.check('T51.35 ...from any linked pane', (await mine()) === '350/50' && w[0] === '350/50', [await mine(), w]);
+    await vp.evaluate(() => window.__T.fvSetWl(1500, -600, 'Lung')); await sleep(200);
+    await byHand(0, 80, 40); await byHand(3, 1500, -600); w = await wl();
+    R.check('T51.36 going back to an earlier W/L is copied as well', (await mine()) === '1500/-600' && w[0] === '1500/-600', [await mine(), w]);
+    await fv.click('#lk'); await sleep(200); await vp.evaluate(() => window.__T.fvSetWl(400, 40, 'Abdomen')); await sleep(200);
+    R.check('T51.37 the window unlinked: its W/L stays its own', (await wl())[0] === '1500/-600', await wl());
+    await byHand(0, 80, 40);
+    R.check('T51.38 ...and theirs too', (await mine()) === '400/40', await mine());
+    await fv.click('#lk'); await vp.evaluate(() => { window.__T.cfg.wlSync = false; window.__T.fvSetWl(2000, 500, 'Bone'); }); await sleep(200);
+    R.check('T51.39 the setting \u201cCopy W/L\u201d off: not copied', (await wl())[0] === '80/40', await wl());
+    R.check('T51.40 no page errors', !t.errs.length && !(await vp.evaluate(() => window.__errors.length)), t.errs);
+    await t.ctx.close();
+  }
+  // Coronal prior and coronal pane, OnePacs's Link off (it is gray with one coronal on screen), positions
+  // only in the images themselves, for the panes as well.
+  for (const bare of ['1.2.3.5', '*']) {
+    const t = await fresh({}); const { vp } = t, tag = bare === '*' ? ' (no positions for the panes either)' : '';
+    await vp.evaluate((b) => { window.__BARE = b; }, bare);
+    for (const i of [0, 1, 2, 3]) { await t.go(i, 1); await t.go(i, 0); }      // the panes' images come from the loader too
+    await vp.evaluate(() => window.Session.set('activeViewport', 0));
+    const fv = await t.open('COR OLD');
+    await fv.click('#lk'); await sleep(500);
+    const cls = await fv.evaluate(() => document.getElementById('lk').className), i = await t.f();
+    await t.go(2, 7);
+    R.check('T51.41 a coronal links with the coronal pane' + tag, cls === 'on' && (await t.f()) === i + 7, [cls, i, await t.f()]);
+    await fv.mouse.move(300, 300); await fv.mouse.wheel(0, 100); await sleep(300);
+    R.check('T51.42 ...and moves it, and no axial pane' + tag, (await t.at()).join() === '0,0,8,0', await t.at());
     await t.ctx.close();
   }
   await browser.close();
