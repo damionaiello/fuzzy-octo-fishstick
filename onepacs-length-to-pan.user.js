@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.32.0
+// @version      4.33.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.32.0';
+  const SCRIPT_VERSION = '4.33.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -2757,31 +2757,38 @@
   // Anything SETTINGS has that isn't placed here shows up under Advanced > Other,
   // so a new setting is never lost from the panel.
   // ---------------------------------------------------------------------------
+  // v4.33.0: a page is a short list of cards, one per feature. A card shows the feature's
+  // name, one line on what it is, how many of its settings are changed and, where the feature
+  // has one switch for the whole thing (master), that switch. Click a card to open its
+  // settings; the ones rarely changed sit behind "More options" (more). free = rows that still
+  // work while the master is off (they are not dimmed). open = the card starts open.
+  // Only the menu changed: every setting keeps its key, so saved settings and backups fit.
   const NAV = [
-    { id: 'common', icon: '★', name: 'Most used', desc: 'The settings people change most often. Each one also lives on its own page.', sections: [
+    { id: 'common', icon: '★', name: 'Most used', flat: true, desc: 'The settings people change most often. Everything else is on the pages on the left: or type a word in the search box above.', sections: [
       { t: 'Everyday', ids: ['enabled', 'lengthToPan', 'returnTool', 'radialMenu', 'wlSync', 'openCurrentOnly', 'customLayout', 'paneBorders', 'paneDatePill', 'ageHighlight', 'priorImpression', 'lightMode'] },
     ] },
-    { id: 'layout', icon: '▦', name: 'Layout & monitors', desc: 'How the image panes are arranged and which monitor each window opens on.', sections: [
-      { t: 'When a study opens', d: 'What the viewer shows first. Layouts and which series go where are on the Hanging protocols page.', ids: ['openCurrentOnly', 'openExtraPanes', 'L:Last study opened'] },
-      { t: 'Split layout', d: 'A 2×2 with the right half as two tall columns.', ids: ['customLayout', 'splitLeftPct'] },
-      { t: 'Layout keys', d: 'One key to switch layouts.', ids: ['layoutHotkey', 'layout1Key', 'layout4Key', 'keepPanesOnGrow'] },
-      { t: 'Monitors', d: 'Where the viewer and the series window open.', ids: ['monitorMax', 'winPlace', 'viewerSize', 'reportRemember', 'viewerScreen', 'swScreen', 'swHalf', 'L:Put the windows on their monitors now', 'L:Forget the remembered viewer size'] },
+    { id: 'layout', icon: '▦', name: 'Layout & monitors', desc: 'How the image panes are arranged and which monitor each window opens on. What a study opens with is on the Hanging protocols page.', sections: [
+      { t: 'Split layout', d: 'A 2×2 with the left column stacked and the right half as two tall columns.', master: 'customLayout', ids: ['splitLeftPct', 'layoutHotkey'], free: ['layoutHotkey'] },
+      { t: 'Layout keys', d: 'One key to switch between layouts.', ids: ['layoutHotkey', 'layout1Key', 'layout4Key', 'keepPanesOnGrow'] },
+      { t: 'Which monitor each window opens on', d: 'Where the viewer and the series window open, and how big.', master: 'winPlace', ids: ['viewerScreen', 'viewerSize', 'swScreen', 'swHalf', 'L:Put the windows on their monitors now'], more: ['L:Forget the remembered viewer size'] },
+      { t: 'Window behavior', d: 'A double-click when the viewer covers two monitors, and where the reporting window opens.', ids: ['monitorMax', 'reportRemember'] },
     ] },
-    { id: 'hp', icon: '▤', name: 'Hanging protocols', desc: 'How a study opens: which layout, and which series goes in each pane.', sections: [
+    { id: 'hp', icon: '▤', name: 'Hanging protocols', open: true, desc: 'How a study opens: which layout, and which series goes in each pane.', sections: [
       { t: 'Rules', d: 'Checked from the top: the first rule that fits the study wins. Click a rule to change it.', ids: ['hpRules'] },
-      { t: 'When a study opens', ids: ['openCurrentOnly', 'openExtraPanes', 'L:Last study opened'] },
+      { t: 'When a study opens', d: 'What the viewer shows first.', ids: ['openCurrentOnly', 'openExtraPanes', 'L:Last study opened'] },
     ] },
-    { id: 'mouse', icon: '⌖', name: 'Mouse & tools', desc: 'What the mouse buttons do, and the right-click tool menu.', sections: [
-      { t: 'After measuring', d: 'Go back to your usual tool after a measurement.', ids: ['lengthToPan', 'allToolsReturn', 'returnAfterTools', 'returnTool', 'completion', 'ringOneShot'] },
-      { t: 'Right-click tool menu (the ring)', d: 'A right click without dragging opens a ring of tools.', ids: ['radialMenu', 'radialModifier', 'radialIcons', 'radialTools', 'radialMore'] },
-      { t: 'Brightness/contrast presets', d: 'The W/L preset circle under the ring.', ids: ['wlPresetsOn', 'wlPresetModalities', 'wlPresets'] },
-      { t: 'Two-button drags', d: 'Hold two mouse buttons on an image and drag.', ids: ['L:Wheel + right drag', 'L:Left + right drag', 'invertZoom'] },
-      { t: 'Rotate', d: 'Turn an image freely with the mouse.', ids: ['freeRotate', 'rotateSnapDeg', 'rotateMagnet', 'rotateDblReset', 'L:Straighten every pane (0°)'] },
-      { t: 'Cobb angle', d: 'Lines along the endplates of a spine film, and the angle between them. A display aid: nothing is saved to the study.', ids: ['cobbTool', 'cobbAfter', 'cobbLook', 'L:Remove every Cobb line'] },
-      { t: 'Series arrows', d: 'Change series with a click, without the keyboard or extra mouse buttons.', ids: ['seriesArrows', 'seriesArrowsPlace', 'seriesArrowsSize'] },
-      { t: 'Scrolling and annotations', d: 'Backwards scrolling and easier right-clicks on measurements.', ids: ['L:Flip scroll', 'annotationHaloPx'] },
+    { id: 'mouse', icon: '⌖', name: 'Mouse & tools', desc: 'What the mouse buttons do, the right-click tool menu, and the tools this script adds.', sections: [
+      { t: 'After measuring', d: 'Go back to your usual tool after a measurement.', master: 'lengthToPan', ids: ['returnTool', 'allToolsReturn', 'returnAfterTools', 'ringOneShot'], more: ['completion', 'delayMs'] },
+      { t: 'Right-click tool menu (the ring)', d: 'A right click without dragging opens a ring of tools.', master: 'radialMenu', ids: ['radialTools', 'radialMore', 'radialModifier', 'radialIcons'], more: ['radialMaxMovePx', 'radialMaxClickMs', 'ringNativeMenuWaitMs'] },
+      { t: 'Brightness/contrast presets', d: 'The W/L preset circle under the ring.', master: 'wlPresetsOn', ids: ['wlPresetModalities', 'wlPresets'] },
+      { t: 'Two-button drags', d: 'Hold two mouse buttons on an image and drag.', ids: ['L:Wheel + right drag', 'L:Left + right drag', 'invertZoom'], more: ['chordLeftHoldMs'] },
+      { t: 'Mouse wheel and scrolling', d: 'Change series with the wheel, and scroll a series backwards.', ids: ['wheelSeries', 'wheelSeriesMod', 'L:Flip scroll'] },
+      { t: 'Series arrows', d: 'Change series with a click on the pane, without the keyboard.', master: 'seriesArrows', ids: ['seriesArrowsPlace', 'seriesArrowsSize'] },
+      { t: 'Rotate', d: 'Turn an image freely with the mouse.', master: 'freeRotate', ids: ['rotateKey', 'rotateSnapDeg', 'rotateMagnet', 'rotateDblReset', 'L:Straighten every pane (0°)'] },
+      { t: 'Cobb angle', d: 'Lines along the endplates of a spine film, and the angle between them. A display aid: nothing is saved to the study.', master: 'cobbTool', ids: ['cobbKey', 'cobbAfter', 'cobbLook', 'colorCobb', 'L:Remove every Cobb line'] },
+      { t: 'Measurements and messages', d: 'Easier right-clicks on a measurement, and the small messages when a tool changes.', ids: ['annotationHaloPx', 'showToast'] },
     ] },
-    { id: 'keys', icon: '⌨', name: 'Keyboard', desc: 'Keys this script adds, and your own OnePacs shortcuts. The two lists are kept in step.', sections: [
+    { id: 'keys', icon: '⌨', name: 'Keyboard', open: true, desc: 'Keys this script adds, and your own OnePacs shortcuts. The two lists are kept in step.', sections: [
       { t: 'Keys set twice', d: 'The same key is set for a function of this script and for an OnePacs function. Choose who keeps it.', dyn: 'opclash', ids: [] },
       { t: 'Keys this script adds', d: 'Click a box, then press the key you want.', ids: ['panelHotkey', 'layoutHotkey', 'layout1Key', 'layout4Key', 'rotateKey', 'cobbKey', 'autoWlKey', 'impressionKey', 'cadKey'] },
       { t: 'Page Up / Page Down and the wheel', d: 'Step through series, including on priors. The mouse wheel does the same on plain films.', ids: ['priorSeriesKeys', 'currentSeriesKeys', 'priorsFollow', 'wheelSeries', 'wheelSeriesMod'] },
@@ -2789,38 +2796,40 @@
       { t: 'OnePacs tool keys', d: 'Must match OnePacs Preferences: the script presses these to switch tools.', notLive: true, ids: ['L:Pan', 'L:Stack', 'L:Zoom', 'L:Mag', 'L:W/L', 'L:Length', 'L:Angle', 'L:Ellipse', 'L:Rectangle', 'L:Probe', 'L:Arrow', 'L:Keys switched off because they turned or flipped the image'] },
     ] },
     { id: 'display', icon: '◐', name: 'Image display', desc: 'How images and the text on them look. Display only: the images themselves never change.', sections: [
-      { t: 'Brightness/contrast (W/L) across panes', d: 'Copy W/L between panes while OnePacs Link is on.', ids: ['wlSync', 'wlSyncScope', 'wlSyncToast'] },
-      { t: 'X-rays (plain films)', d: 'One-click Auto W/L.', ids: ['plainFilmModalities', 'plainFilmRing', 'autoWlRemember', 'autoWlOnOpen', 'autoWlLowPct', 'autoWlHighPct'] },
-      { t: 'Mammograms: CAD marks', d: 'Show or hide the marks from the study’s CAD report (key K, toolbar chip, ring).', ids: ['cadOnOpen', 'cadChip', 'cadRing', 'cadTomoNear', 'cadMatchView', 'cadModalities', 'cadKey', 'L:Copy the CAD check (mammograms)'] },
-      { t: 'Mammograms: tomo loading and memory', d: 'Make tomosynthesis load faster and use less memory. Off until you switch them on.', ids: ['tomoNearOnly', 'tomoNearSlices', 'tomoAhead', 'tomoFreeHidden', 'tomoCacheMB', 'L:Copy the tomo memory check', 'L:Free images and measure (10 s test)'] },
-      { t: 'Current vs prior frames', d: 'A colored frame round each image. It never covers the image.', ids: ['paneBorders', 'smoothSwitch', 'paneFramePx', 'paneFrameFade', 'paneFrameRadius'] },
-      { t: 'Text on the image', d: 'Patient age and study date in each pane.', ids: ['ageHighlight', 'ageFontPx', 'cueFontPx', 'dateStyle', 'paneDatePill', 'paneDateFallback'] },
+      { t: 'Brightness/contrast (W/L) across panes', d: 'Copy W/L between panes while OnePacs Link is on.', master: 'wlSync', ids: ['wlSyncScope', 'wlSyncToast'] },
+      { t: 'Current vs prior frames', d: 'A colored frame round each image. It never covers the image.', master: 'paneBorders', ids: ['paneFramePx', 'paneFrameFade', 'paneFrameRadius', 'smoothSwitch'], more: ['paneColorCur', 'paneColorPrior', 'paneColorCurSel', 'paneColorPriorSel'], free: ['smoothSwitch'] },
+      { t: 'Patient age', d: 'The age in each pane, easier to see.', master: 'ageHighlight', ids: ['ageFontPx', 'colorAge'] },
+      { t: 'Study date on each pane', d: 'How the date and time in each pane look.', ids: ['paneDatePill', 'dateStyle', 'cueFontPx', 'paneDateFallback'] },
     ] },
-    { id: 'colors', icon: '●', name: 'Colors', desc: 'Every color the script uses. Changes show at once.', fromGroup: 'colors' },
-    { id: 'sw', icon: '⧉', name: 'Series window', desc: 'The pop-out window that lists the studies and their series.', sections: [
-      { t: 'The window', ids: ['L:Series window', 'swButton', 'swHideInViewer', 'swRaise', 'swDragToViewer', 'swFloatDbl', 'swFloatLink'] },
-      { t: 'Which studies are shown', ids: ['swMaxStudies', 'swAutoPrior', 'swPriorRows', 'swSameMod', 'swOpenedLinked'] },
-      { t: 'Order of the series', d: 'Line up the same views across studies.', ids: ['swAlign', 'swGroupOrder', 'L:Learned view order'] },
+    { id: 'exam', icon: '☢', name: 'X-ray, mammo, PET', desc: 'Extras for one kind of exam. Each is a display aid that you check yourself.', sections: [
+      { t: 'X-rays (plain films)', d: 'One-click Auto brightness/contrast (Auto W/L).', ids: ['autoWlOnOpen', 'plainFilmRing', 'autoWlKey', 'autoWlRemember'], more: ['plainFilmModalities', 'autoWlLowPct', 'autoWlHighPct'] },
+      { t: 'Mammograms: CAD marks', d: 'Show or hide the marks from the study’s CAD report (key, toolbar chip or ring).', ids: ['cadOnOpen', 'cadChip', 'cadRing', 'cadKey', 'cadColor'], more: ['cadTomoNear', 'cadMatchView', 'cadModalities', 'L:Copy the CAD check (mammograms)'] },
+      { t: 'Mammograms: tomo loading and memory', d: 'Make tomosynthesis load faster and use less memory. Off until you switch them on.', ids: ['tomoNearOnly', 'tomoNearSlices', 'tomoAhead', 'tomoFreeHidden', 'tomoCacheMB'], more: ['L:Copy the tomo memory check', 'L:Free images and measure (10 s test)'] },
+      { t: 'PET: volume SUVmax', d: 'The highest SUV in a sphere round an ellipse. Test studies only until it is validated.', master: 'suvVolume', ids: ['suvShowSphere', 'suvLabelLine'], more: ['L:Copy the SUV check (send it if the number looks wrong)', 'L:Copy the last SUV details'] },
+    ] },
+    { id: 'colors', icon: '●', name: 'Colors', flat: true, desc: 'Every color the script uses. Changes show at once.', fromGroup: 'colors' },
+    { id: 'sw', icon: '⧉', name: 'Series window', desc: 'The pop-out window that lists the studies and their series. Which monitor it opens on is on the Layout & monitors page.', sections: [
+      { t: 'The window', d: 'Open or close it, and how it behaves beside the viewer.', open: true, ids: ['L:Series window', 'swButton', 'swHideInViewer', 'swRaise'] },
+      { t: 'Dragging series', d: 'Drag a thumbnail onto a viewer pane, or one map pane onto another.', ids: ['swDragToViewer', 'swPaneDrag'] },
+      { t: 'Floating viewer', d: 'Double-click a thumbnail to look at that series in its own small window.', master: 'swFloatDbl', ids: ['swFloatLink'] },
+      { t: 'Which studies are shown', d: 'How many studies, which priors are ticked, and how they are marked.', ids: ['swMaxStudies', 'swAutoPrior', 'swPriorRows', 'swSameMod'], more: ['swOpenedLinked'] },
+      { t: 'Order of the series', d: 'Line up the same views across studies.', master: 'swAlign', ids: ['swGroupOrder', 'L:Learned view order'] },
       { t: 'Thumbnails', d: 'Series shown right away, and the number in each thumbnail\u2019s corner.', ids: ['swEarlyTiles', 'swThumbNum'] },
-      { t: 'Dates', ids: ['swDateFmt', 'swDateStyle', 'swListDate', 'swDayBracket'] },
+      { t: 'Dates', d: 'How dates are written and drawn in the window.', ids: ['swDateFmt', 'swDateStyle', 'swListDate', 'swDayBracket'] },
       { t: 'Layout buttons', d: 'The four spaces left of the pane map, top to bottom.', ids: ['swQBtn1', 'swQBtn2', 'swQBtn3', 'swQBtn4'] },
-      { t: 'Pane map and sizes', ids: ['swPaneDrag', 'swShowSelected', 'swMapH', 'swAsideW'] },
+      { t: 'Pane map and sizes', d: 'The map of the viewer\u2019s panes at the top, the Call Results button beside it, and the list width.', ids: ['swShowSelected', 'callResults', 'swMapH', 'swAsideW'] },
     ] },
-    { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports in the viewer, and the reporting window.', sections: [
-      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', ids: ['priorImpression', 'impressionButton', 'impressionSize', 'impressionSide', 'impressionBtnSize', 'impressionList', 'impressionRing', 'impressionBullets', 'impressionPrefetch', 'impressionSr', 'popFont', 'impressionW', 'impressionKey'] },
-      { t: 'Clinical history', d: 'The current study\u2019s history from the order and the images, in a readable box.', ids: ['clinicalHistory', 'historyPaneBtn', 'historySize', 'historyBtnShape', 'historyChip', 'historyHideBlue', 'historyList', 'popFont', 'historyW', 'L:Copy the history check'] },
-      { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', ids: ['allPriors', 'L:Copy the all-priors check'] },
+    { id: 'reports', icon: '☷', name: 'Reports & priors', desc: 'Prior reports and the clinical history in the viewer, and what the script does in the reporting window.', sections: [
+      { t: 'Prior’s impression', d: 'Read a prior’s IMPRESSION without leaving the viewer.', master: 'priorImpression', ids: ['impressionButton', 'impressionSide', 'impressionBtnSize', 'impressionSize', 'impressionList', 'impressionKey'], more: ['impressionRing', 'impressionCompare', 'impressionBullets', 'impressionPrefetch', 'impressionSr', 'popFont', 'impressionW'], free: ['popFont'] },
+      { t: 'Clinical history', d: 'The study\u2019s history from the order and the images, in a readable box.', master: 'clinicalHistory', ids: ['historyPaneBtn', 'historyBtnShape', 'historySize', 'historyChip', 'historyList'], more: ['historyHideBlue', 'popFont', 'historyW', 'L:Copy the history check'], free: ['popFont'] },
+      { t: 'Every prior in the viewer', d: 'Bring in the Study History priors OnePacs left out.', master: 'allPriors', ids: ['L:Copy the all-priors check'] },
       { t: 'Reporting window', d: 'The only things the script does in the reporting window.', ids: ['reportCompare', 'reportCompareUsed', 'reportLinked', 'reportLink', 'callResults'] },
     ] },
-    { id: 'pet', icon: '☢', name: 'PET', desc: 'Volume SUVmax. Test studies only until it is validated.', sections: [
-      { t: 'Volume SUVmax', ids: ['suvVolume', 'suvShowSphere', 'suvLabelLine', 'L:Copy the SUV check (send it if the number looks wrong)', 'L:Copy the last SUV details'] },
-    ] },
-    { id: 'adv', icon: '⚙', name: 'Advanced & help', desc: 'Timing, troubleshooting, and checks to send if something goes wrong.', sections: [
-      { t: 'Whole script', ids: ['enabled', 'lightMode', 'showToast', 'debug'] },
-      { t: 'Image server safety', d: 'Limits on the image loading the script does by itself (v4.14.0). The slowdown check shows the counts.', ids: ['loadGuard', 'loadGuardLoads', 'loadGuardSwaps', 'loadGuardTrip', 'netWatch'] },
-      { t: 'Timing', d: 'Change these only if clicks or drags are misread.', ids: ['delayMs', 'radialMaxMovePx', 'radialMaxClickMs', 'ringNativeMenuWaitMs', 'chordLeftHoldMs'] },
-      { t: 'OnePacs tool row', ids: ['hideToolRow', 'closeDropdown'] },
+    { id: 'adv', icon: '⚙', name: 'Advanced & help', desc: 'Switch the whole script off, troubleshooting, and checks to send if something goes wrong.', sections: [
+      { t: 'Whole script', d: 'Turn everything off to see plain OnePacs, or lighten the load on a slow computer.', open: true, ids: ['enabled', 'lightMode', 'netWatch', 'debug'] },
       { t: 'Checks to send to Claude', d: 'Each one copies a short report: paste it into the chat.', ids: ['L:Status', 'L:Copy performance check', 'L:Copy slowdown check (after the computer was slow)', 'L:Copy the pane date-pill check', 'L:Copy the reporting window’s comparison check'] },
+      { t: 'Image server safety', d: 'Limits on the image loading the script does by itself. The slowdown check shows the counts.', master: 'loadGuard', ids: ['loadGuardLoads', 'loadGuardSwaps', 'loadGuardTrip'] },
+      { t: 'OnePacs tool row', d: 'How OnePacs\u2019s own tool row behaves while the script switches tools.', ids: ['hideToolRow', 'closeDropdown'] },
       { t: 'Other settings', d: 'Settings not yet sorted into a page.', other: true, ids: [] },
     ] },
   ];
@@ -2838,12 +2847,46 @@
     autoWlOnOpen: 'Auto brightness/contrast on every X-ray when it opens',
     debug: 'Debug messages (for troubleshooting)',
     lightMode: 'Light mode (less background work on slow computers)',
+    // v4.33.0
+    allToolsReturn: 'Every measuring tool and Free rotate go back too',
+    returnAfterTools: 'Other tools that go back after one measurement',
+    ringOneShot: 'Measuring tools picked from the ring go back after one measurement',
+    returnTool: 'Your usual tool for the left button',
+    delayMs: 'Wait before going back',
+    radialTools: 'Tools on the ring',
+    radialMore: 'Tools in the ring’s More ▾ list',
+    radialModifier: 'Hold a key to open the ring',
+    radialMaxMovePx: 'How far the mouse may move and still count as a click',
+    radialMaxClickMs: 'Longest press that still counts as a click',
+    freeRotate: 'Free rotate tool',
+    cobbTool: 'Cobb angle tool',
+    suvVolume: 'Volume SUVmax from an ellipse on a PET image',
+    cadMatchView: 'Show CAD marks on the same side and view when the marked image is not in the viewer',
+    priorImpression: 'Prior’s impression box',
+    clinicalHistory: 'Clinical history box',
+    historyHideBlue: 'Hide OnePacs’s small blue history text at the top left',
+    impressionCompare: '“Add Prior” button in the impression box',
+    impressionBullets: 'Show an impression’s separate lines as bullets',
+    impressionPrefetch: 'Read shown priors’ reports ahead of time',
+    allPriors: 'List every Study History prior in the series window',
+    loadGuardLoads: 'Most image loads a minute',
+    loadGuardSwaps: 'Most pane series swaps a minute',
+    loadGuardTrip: 'Pause for 3 minutes after this many cut-off downloads in a minute',
+    swOpenedLinked: 'Also guess linked studies from what the viewer opened',
+    paneColorCur: 'Frame color: current study',
+    paneColorPrior: 'Frame color: prior',
+    paneColorCurSel: 'Frame color: selected pane, current study',
+    paneColorPriorSel: 'Frame color: selected pane, prior',
+    colorAge: 'Color of the patient age',
+    colorCobb: 'Color of the Cobb lines and number',
+    cadColor: 'Color of the CAD marks',
   };
   // Extra words the search box understands for each page.
-  const NAV_KW = { hp: 'hanging protocol protocols hang layout 2x2 4x2 2x4 1x2 pane panes series open opens ct mr mri axial sagittal coronal rule rules', layout: 'pane panes grid 2x2 1x2 split monitor screen window', mouse: 'click button right-click ring menu tool measure length drag rotate scroll zoom wheel cobb angle spine scoliosis endplate', keys: 'key keys shortcut hotkey keyboard page up down onepacs preferences clash twice', display: 'brightness contrast wl w/l window level xray x-ray plain film frame border age date overlay text tomo tomosynthesis dbt memory slow loading cache', colors: 'color colour', sw: 'priors pop-out popout series thumbnails list map', reports: 'report impression comparison prior', pet: 'pet suv suvmax sphere', adv: 'timing debug help performance slow check status' };
+  const NAV_KW = { hp: 'hanging protocol protocols hang layout 2x2 4x2 2x4 1x2 pane panes series open opens ct mr mri axial sagittal coronal rule rules', layout: 'pane panes grid 2x2 1x2 split monitor screen window', mouse: 'click button right-click ring menu tool measure length drag rotate scroll zoom wheel cobb angle spine scoliosis endplate arrows', keys: 'key keys shortcut hotkey keyboard page up down onepacs preferences clash twice', display: 'brightness contrast wl w/l window level frame border age date overlay text', exam: 'xray x-ray plain film mammo mammogram mammography breast cad tomo tomosynthesis dbt memory slow loading cache pet suv suvmax sphere nuclear', colors: 'color colour', sw: 'priors pop-out popout series thumbnails list map floating', reports: 'report impression comparison prior history clinical call results link', adv: 'timing debug help performance slow check status troubleshoot off disable' };
 
   // Everyday words → the words the settings use.
   const SYN = { brightness: ['w/l', 'auto w/l'], contrast: ['w/l'], xray: ['plain film', 'x-ray'], 'x-ray': ['plain film'], colour: ['color'], screen: ['monitor'], monitors: ['monitor'], shortcut: ['key'], hotkey: ['key'], menu: ['ring'], priors: ['prior'], border: ['frame'], measure: ['length', 'measurement'], popout: ['series window'], 'pop-out': ['series window'], report: ['impression', 'reporting'], scoliosis: ['cobb'], spine: ['cobb'], endplate: ['cobb'], curve: ['cobb'] };
+  const secAll = (s) => (s.master ? [s.master] : []).concat(s.items, s.more || []);   // v4.33.0: every row of a section
   const itemId = (it) => (it.id ? it.id : it.k ? it.k : 'L:' + it.label);   // v3.87.0: rows made at run time (OnePacs shortcuts) carry their own id
   function navResolve() {
     const byId = new Map(); const order = [];
@@ -2862,20 +2905,24 @@
           const dyn = s.dyn ? opDynItems(s.dyn) : [];
           const hide = !!s.notLive && !!opLive();
           if (hide || s.tail) for (const id of (s.ids || []).concat(s.tail || [])) placed.add(id);
-          return { t: s.t, d: s.d, other: s.other, items: hide ? [] : pick(s.ids).concat(dyn, dyn.length ? pick(s.tail) : []) };
+          // v4.33.0: master = the feature's one switch (shown in the card's heading), more = rows behind "More options"
+          return { t: s.t, d: s.d, other: s.other, open: s.open, free: s.free || [], master: hide || !s.master ? null : byId.get(s.master) || null, more: hide ? [] : pick(s.more),
+            items: hide ? [] : pick(s.ids).concat(dyn, dyn.length ? pick(s.tail) : []) };
         });
-        if (p.id !== 'common') for (const s of sections) for (const it of s.items) placed.add(itemId(it));
+        if (p.id !== 'common') for (const s of sections) for (const it of secAll(s)) placed.add(itemId(it));
       }
       return Object.assign({}, p, { sections });
     });
     const other = order.filter((id) => !placed.has(id)).map((id) => byId.get(id));
     const adv = pages.find((p) => p.id === 'adv'); const os = adv && adv.sections.find((s) => s.other);
     if (os) os.items = other;
-    for (const p of pages) p.sections = p.sections.filter((s) => s.items.length);
+    for (const p of pages) p.sections = p.sections.filter((s) => secAll(s).length);
     return pages;
   }
 
   let panelTab = 'common', panelPos = null, resetArm = 0, panelQuery = '', panelChangedOnly = false;
+  const panelSecOpen = new Map();   // v4.33.0: cards (and their "More options") opened or closed by hand, until the page reloads
+  let panelGoSec = '';              // a card to scroll to on the next draw (picked from a search result)
 
   const P_CSS = `
 [data-prv-panel]{all:initial;position:fixed;z-index:2147483647;margin:0;inset:auto;width:440px;min-width:340px;max-width:calc(100vw - 8px);min-height:240px;max-height:calc(100vh - 8px);display:flex;flex-direction:column;resize:both;
@@ -2906,7 +2953,7 @@
 [data-prv-panel] .prv-sw:after{content:"";position:absolute !important;left:2px;top:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
 [data-prv-panel] .prv-sw.prv-on{background:#30d158}
 [data-prv-panel] .prv-sw.prv-on:after{left:18px}
-[data-prv-panel] select,[data-prv-panel] input[type=number]{background:#2c2c2e;border:1px solid #48484a;border-radius:6px;padding:3px 6px;max-width:190px}
+[data-prv-panel] select,[data-prv-panel] input[type=number]{background:#2c2c2e;border:1px solid #48484a;border-radius:6px;padding:3px 6px;max-width:230px}
 [data-prv-panel] input[type=number]{width:62px}
 [data-prv-panel] input[type=range]{width:110px;accent-color:#0a84ff;vertical-align:middle}
 [data-prv-panel] input[type=color]{width:44px;height:24px;border:1px solid #48484a;border-radius:6px;background:#2c2c2e;padding:1px;cursor:pointer}
@@ -2967,7 +3014,7 @@
 [data-prv-panel] .prv-chip{border:1px solid #48484a;background:#2c2c2e;border-radius:15px;padding:4px 10px;cursor:pointer;font-size:12px;white-space:nowrap}
 [data-prv-panel] .prv-chip.prv-on{background:#0a84ff;border-color:#0a84ff;color:#fff}
 [data-prv-panel] .prv-main{display:flex;flex:1;min-height:0}
-[data-prv-panel] .prv-nav{flex:none;width:168px;overflow-y:auto;padding:8px 6px;border-right:1px solid rgba(255,255,255,.08);background:#19191b;display:flex;flex-direction:column;gap:2px}
+[data-prv-panel] .prv-nav{flex:none;width:176px;overflow-y:auto;padding:8px 6px;border-right:1px solid rgba(255,255,255,.08);background:#19191b;display:flex;flex-direction:column;gap:2px}
 [data-prv-panel] .prv-nv{display:flex;align-items:center;gap:8px;border:0;background:none;border-radius:7px;padding:7px 8px;cursor:pointer;color:#d1d1d6;width:100%}
 [data-prv-panel] .prv-nv:hover{background:#2c2c2e}
 [data-prv-panel] .prv-nv.prv-on{background:#0a84ff;color:#fff}
@@ -2982,6 +3029,35 @@
 [data-prv-panel] .prv-where{display:block;color:#64b5ff;font-size:10.5px;margin-bottom:1px}
 [data-prv-panel] .prv-empty{color:#98989d;margin:24px 4px;font-size:13px}
 [data-prv-panel] .prv-empty button{margin:8px 6px 0 0}
+[data-prv-panel] .prv-ph{position:relative;padding-right:84px}
+[data-prv-panel] .prv-oa{position:absolute !important;right:0;top:0;border:1px solid #48484a;background:#2c2c2e;border-radius:15px;padding:3px 10px;cursor:pointer;font-size:11.5px;color:#d1d1d6;white-space:nowrap}
+[data-prv-panel] .prv-oa:hover{background:#3a3a3c}
+[data-prv-panel] .prv-card{margin:8px 0 0;background:#232325;border:1px solid rgba(255,255,255,.09);border-radius:10px;transition:border-color .3s}
+[data-prv-panel] .prv-card.prv-open{background:#202022;border-color:rgba(255,255,255,.16)}
+[data-prv-panel] .prv-card.prv-flash{border-color:#0a84ff}
+[data-prv-panel] .prv-ch{display:flex;align-items:center;gap:9px;padding:9px 11px;cursor:pointer;border-radius:10px;user-select:none}
+[data-prv-panel] .prv-ch:hover{background:rgba(255,255,255,.05)}
+[data-prv-panel] .prv-ch:focus-visible{outline:2px solid #0a84ff;outline-offset:-2px}
+[data-prv-panel] .prv-chev{flex:none;width:14px;color:#aeaeb2;font-size:15px;text-align:center}
+[data-prv-panel] .prv-ct{flex:1}
+[data-prv-panel] .prv-ch .prv-sec{margin:0;color:#f2f2f7;font-size:13.5px;font-weight:600;text-transform:none;letter-spacing:normal}
+[data-prv-panel] .prv-ch .prv-sd{margin:1px 0 0}
+[data-prv-panel] .prv-n{flex:none;font-style:normal;background:rgba(10,132,255,.22);color:#8ec5ff;border-radius:9px;padding:1px 7px;font-size:10.5px;white-space:nowrap}
+[data-prv-panel] .prv-cnt{flex:none;color:#8e8e93;font-size:11px;white-space:nowrap}
+[data-prv-panel] .prv-ch .prv-sw{flex:none}
+[data-prv-panel] .prv-cb{padding:0 12px 8px 32px;border-top:1px solid rgba(255,255,255,.07)}
+[data-prv-panel] .prv-cb .prv-row:last-child{border-bottom:0}
+[data-prv-panel] .prv-mrow .prv-t{color:#c7c7cc}
+[data-prv-panel] .prv-dimrow .prv-lab,[data-prv-panel] .prv-dimrow .prv-ctl,[data-prv-panel] .prv-dimrow .prv-tools,[data-prv-panel] .prv-dimrow .prv-presets{opacity:.45}
+[data-prv-panel] .prv-offn{margin:6px 0 2px;padding:5px 9px;border-radius:7px;background:rgba(255,159,10,.12);color:#ffb340;font-size:11.5px}
+[data-prv-panel] .prv-mo{display:block;width:100%;margin:6px 0 2px;padding:5px 0;border:0;background:none;color:#64b5ff;cursor:pointer;font-size:12px}
+[data-prv-panel] .prv-mo:hover{color:#9cd0ff}
+[data-prv-panel] .prv-hl.prv-cl{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+[data-prv-panel] .prv-rm{border:0;background:none;padding:0;margin:0 6px 0 0;color:#64b5ff;cursor:pointer;font-size:11px}
+[data-prv-panel] .prv-rm:hover{text-decoration:underline}
+[data-prv-panel] .prv-sec.prv-go{cursor:pointer;display:flex;align-items:baseline;gap:8px}
+[data-prv-panel] .prv-sec.prv-go:hover{color:#9cd0ff}
+[data-prv-panel] .prv-goa{margin-left:auto;text-transform:none;letter-spacing:normal;font-weight:400;color:#8e8e93;font-size:11px;white-space:nowrap}
 @container (max-width: 560px){
  [data-prv-panel] .prv-main{flex-direction:column}
  [data-prv-panel] .prv-nav{width:auto;flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid rgba(255,255,255,.08);max-height:96px}
@@ -3059,7 +3135,7 @@
     el.appendChild(bar); el.appendChild(main); el.appendChild(ft);
     setTimeout(() => { try { if (panelEl === el) q.focus({ preventScroll: true }); } catch (e) {} }, 50);
     const uniq = (list) => { const seen = new Set(); return list.filter((it) => { const id = itemId(it); if (seen.has(id)) return false; seen.add(id); return true; }); };
-    const pageItems = (p) => uniq(p.sections.flatMap((s) => s.items));
+    const pageItems = (p) => uniq(p.sections.flatMap(secAll));
     const label = (it) => RELABEL[itemId(it)] || it.label;
     // The list the body shows: a page, search results, or "changed only".
     function currentList() {
@@ -3068,7 +3144,7 @@
       if (!words.length && !panelChangedOnly) {
         const p = pages.find((x) => x.id === panelTab) || pages[0];
         out.push({ page: p });
-        for (const s of p.sections) { out.push({ h: s.t, d: s.d }); out.push(...s.items); }
+        for (const s of p.sections) { out.push({ h: s.t, d: s.d }); out.push(...secAll(s)); }
         return out;
       }
       let wide = false;
@@ -3077,7 +3153,7 @@
       for (const p of pages) {
         if (p.id === 'common') continue;
         for (const s of p.sections) {
-          const hits = s.items.filter((it) => {
+          const hits = secAll(s).filter((it) => {
             if (seen.has(itemId(it))) return false;
             if (panelChangedOnly && !itemChanged(it)) return false;
             const hay = [label(it), it.label, it.help, it.when, s.t, s.d, wide ? p.name + ' ' + NAV_KW[p.id] : ''].join(' ').toLowerCase();
@@ -3085,7 +3161,7 @@
           });
           if (!hits.length) continue;
           hits.forEach((it) => seen.add(itemId(it)));
-          out.push({ h: p.name + ' \u203a ' + (s.t || p.name), d: '' }); out.push(...hits);
+          out.push({ h: p.name + ' \u203a ' + (s.t || p.name), d: '', go: p.flat ? null : { page: p.id, key: p.id + '/' + s.t, more: hits.some((x) => (s.more || []).includes(x)) } }); out.push(...hits);
         }
       }
       };
@@ -3120,10 +3196,28 @@
       };
       ft.appendChild(ex); ft.appendChild(im); ft.appendChild(rs);
     };
-    const refreshMarks = () => { drawTabs(); drawFoot(); };
+    const cardMarks = [];   // v4.33.0: each open card's heading follows a change made inside it
+    const folds = [];       // help texts to fold once the panel is on the page
+    const refreshMarks = () => { drawTabs(); drawFoot(); for (const f of cardMarks) { try { f(); } catch (e) {} } };
+    const redraw = () => { const st = body.scrollTop; drawBody(); body.scrollTop = st; };
+    const isOn = (it) => itemGet(it) !== false && itemGet(it) != null;
+    const secOpenNow = (key, dflt) => (panelSecOpen.has(key) ? panelSecOpen.get(key) : !!dflt);
 
     function drawBody() {
-      body.textContent = '';
+      body.textContent = ''; cardMarks.length = 0; folds.length = 0;
+      const browsing = !panelQuery.trim() && !panelChangedOnly;
+      const pg = pages.find((x) => x.id === panelTab) || pages[0];
+      if (browsing && !pg.flat) drawPage(pg); else drawList();
+      if (panelTab === 'keys' && !panelQuery.trim() && !panelChangedOnly) body.appendChild(mk('p', 'prv-note', 'A key of this script is taken by the script in the viewer only (never in the reporting window). A key changed under \u201cYour OnePacs shortcuts\u201d is saved into OnePacs Preferences. ⚠ marks a key OnePacs, Chrome or another setting already uses.'));
+      for (const f of folds) f();
+      if (panelGoSec) {
+        const key = panelGoSec; panelGoSec = '';
+        const c = [...body.querySelectorAll('.prv-card')].find((x) => x.getAttribute('data-sec') === key);
+        if (c) setTimeout(() => { try { body.scrollTop += c.getBoundingClientRect().top - body.getBoundingClientRect().top - 6; c.classList.add('prv-flash'); setTimeout(() => c.classList.remove('prv-flash'), 1600); } catch (e) {} }, 0);
+      }
+    }
+    // A page, search results or "changed only" as one plain list.
+    function drawList() {
       const list = currentList();
       if (!list.length) {
         const e = mk('div', 'prv-empty', panelChangedOnly && !panelQuery.trim() ? 'Nothing is changed: every setting is at its default.' : 'No setting matches \u201c' + panelQuery.trim() + '\u201d. Try a simpler word, or pick a page on the left.');
@@ -3132,27 +3226,111 @@
       }
       for (const it of list) {
         if (it.page) { const ph = mk('div', 'prv-ph'); ph.appendChild(mk('b', '', it.page.name)); if (it.page.desc) ph.appendChild(mk('span', '', it.page.desc)); body.appendChild(ph); continue; }
-        if (it.h !== undefined && !it.k && !it.type) { if (it.h) body.appendChild(mk('div', 'prv-sec', it.h)); if (it.d) body.appendChild(mk('div', 'prv-sd', it.d)); continue; }
-        const row = mk('div', 'prv-row');
+        if (it.h !== undefined && !it.k && !it.type) {
+          if (it.h) {
+            const h = mk('div', 'prv-sec', it.h);
+            if (it.go) {   // a search result's heading leads to its card on its page
+              h.classList.add('prv-go'); h.title = 'Show this on its page'; h.appendChild(mk('span', 'prv-goa', 'Open \u203a'));
+              h.onclick = () => { panelTab = it.go.page; panelSecOpen.set(it.go.key, true); if (it.go.more) panelSecOpen.set(it.go.key + '/more', true); panelGoSec = it.go.key; panelQuery = ''; q.value = ''; panelChangedOnly = false; chg.classList.remove('prv-on'); drawTabs(); drawBody(); };
+            }
+            body.appendChild(h);
+          }
+          if (it.d) body.appendChild(mk('div', 'prv-sd', it.d));
+          continue;
+        }
+        addRow(it, body);
+      }
+    }
+    // v4.33.0: a page as a short list of cards, one per feature.
+    function drawPage(p) {
+      const ph = mk('div', 'prv-ph'); ph.appendChild(mk('b', '', p.name)); if (p.desc) ph.appendChild(mk('span', '', p.desc)); body.appendChild(ph);
+      const keyOf = (s) => p.id + '/' + s.t;
+      const dfltOpen = (s) => !!(p.open || s.open || p.sections.length === 1);
+      if (p.sections.length > 1) {
+        const allOpen = p.sections.every((s) => secOpenNow(keyOf(s), dfltOpen(s)));
+        const oa = mk('button', 'prv-oa', allOpen ? 'Close all' : 'Open all'); oa.type = 'button';
+        oa.title = allOpen ? 'Fold every card on this page' : 'Show every setting on this page';
+        oa.onclick = () => { for (const s of p.sections) panelSecOpen.set(keyOf(s), !allOpen); drawBody(); body.scrollTop = 0; };
+        ph.appendChild(oa);
+      }
+      for (const s of p.sections) {
+        const key = keyOf(s), m = s.master, open = secOpenNow(key, dfltOpen(s));
+        const card = mk('div', 'prv-card' + (open ? ' prv-open' : '')); card.setAttribute('data-sec', key);
+        const ch = mk('div', 'prv-ch'); ch.tabIndex = 0; ch.setAttribute('role', 'button'); ch.setAttribute('aria-expanded', String(open));
+        ch.title = open ? 'Fold this card' : 'Show these settings';
+        ch.appendChild(mk('span', 'prv-chev', open ? '\u25be' : '\u25b8'));
+        const ct = mk('div', 'prv-ct'); ct.appendChild(mk('div', 'prv-sec', s.t)); if (s.d) ct.appendChild(mk('div', 'prv-sd', s.d)); ch.appendChild(ct);
+        const badge = mk('i', 'prv-n'); ch.appendChild(badge);
+        const all = secAll(s);
+        const drawBadge = () => { const n = all.filter(itemChanged).length; badge.textContent = n ? n + ' changed' : ''; badge.style.display = n ? '' : 'none'; badge.title = n ? (n === 1 ? '1 setting here differs' : n + ' settings here differ') + ' from the default' : ''; };
+        drawBadge(); cardMarks.push(drawBadge);
+        if (!m && !all.some((x) => x.type === 'opclash')) ch.appendChild(mk('span', 'prv-cnt', all.length + (all.length === 1 ? ' setting' : ' settings')));
+        const toggle = () => { panelSecOpen.set(key, !open); redraw(); };
+        ch.onclick = toggle;
+        ch.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+        if (m) {
+          const sw = mk('button', 'prv-sw' + (isOn(m) ? ' prv-on' : '')); sw.type = 'button';
+          sw.title = (RELABEL[itemId(m)] || m.label) + ': ' + (isOn(m) ? 'on' : 'off');
+          sw.onclick = (e) => { e.stopPropagation(); itemSet(m, !isOn(m)); redraw(); refreshMarks(); };
+          sw.onkeydown = (e) => e.stopPropagation();
+          ch.appendChild(sw);
+        }
+        card.appendChild(ch);
+        if (open) {
+          const cb = mk('div', 'prv-cb');
+          const off = !!m && !isOn(m);
+          const dim = (it) => off && it.type !== 'action' && !s.free.includes(itemId(it));
+          if (m) addRow(m, cb, { head: true });
+          if (off && s.items.concat(s.more).some(dim)) cb.appendChild(mk('div', 'prv-offn', 'This is off. The dimmed settings below take effect once you switch it on.'));
+          for (const it of s.items) addRow(it, cb, { dim: dim(it) });
+          if (s.more.length) {
+            const mkey = key + '/more', mopen = secOpenNow(mkey, s.more.some(itemChanged));
+            const mb = mk('button', 'prv-mo', (mopen ? '\u25be ' : '\u25b8 ') + (mopen ? 'Fewer options' : 'More options (' + s.more.length + ')')); mb.type = 'button';
+            mb.title = 'Settings that rarely need changing';
+            mb.onclick = () => { panelSecOpen.set(mkey, !mopen); redraw(); };
+            cb.appendChild(mb);
+            if (mopen) for (const it of s.more) addRow(it, cb, { dim: dim(it) });
+          }
+          card.appendChild(cb);
+        }
+        body.appendChild(card);
+      }
+    }
+    function addRow(it, host, o) {
+        const row = mk('div', 'prv-row' + (o && o.dim ? ' prv-dimrow' : ''));
         const lab = mk('div', 'prv-lab');
         const t = mk('span', 'prv-t', label(it)); lab.appendChild(t);
         const sub = mk('span', 'prv-s'); lab.appendChild(sub);
         const ctl = mk('div', 'prv-ctl');
         const rs = mk('button', 'prv-rs', '↺'); rs.type = 'button';
+        let helpOpen = false;
+        const fold = () => {   // v4.33.0: help longer than three lines folds, with a "more" link
+          const hl = sub.querySelector('.prv-hl'); if (!hl || !hl.isConnected) return;
+          const was = sub.querySelector('.prv-rm'); if (was) was.remove();
+          hl.classList.add('prv-cl');
+          const big = hl.scrollHeight > hl.clientHeight + 2;
+          hl.classList.toggle('prv-cl', big && !helpOpen);
+          if (!big) return;
+          const b = mk('button', 'prv-rm', helpOpen ? 'less' : 'more'); b.type = 'button'; b.title = helpOpen ? 'Show less' : 'Read all of it';
+          b.onclick = (e) => { e.stopPropagation(); helpOpen = !helpOpen; fold(); };
+          hl.after(b);
+        };
+        folds.push(fold);
         const setSub = (warn) => {
           sub.textContent = '';
           const parts = [];
-          if (it.help) parts.push(it.help);
+          if (it.help) sub.appendChild(mk('span', 'prv-hl', it.help));
           if (it.when) parts.push('Applies ' + it.when + '.');
           if (it.type !== 'info' && it.type !== 'action' && itemChanged(it)) parts.push('Default: ' + fmt(it, itemDef(it)) + '.');
           if (it.type === 'key' && it.k && (cfg.opNotes || {})[it.k] && !(itemGet(it) && itemGet(it).key)) parts.push(cfg.opNotes[it.k]);   // v3.87.0: why this key is empty
-          sub.textContent = parts.join(' ');
+          if (parts.length) sub.appendChild(mk('span', 'prv-xt', (it.help ? ' ' : '') + parts.join(' ')));
           if (warn) { const w = mk('span', 'prv-w', ' ⚠ Also used by ' + warn + '.'); sub.appendChild(w); }
           sub.style.display = sub.textContent ? '' : 'none';
+          fold();
         };
         const mark = (warn) => { const ch = itemChanged(it); row.classList.toggle('prv-changed', !!ch); t.classList.toggle('prv-ch', !!ch); setSub(warn); refreshMarks(); };
         rs.title = 'Back to the default';
-        rs.onclick = () => { itemSet(it, clone(itemDef(it))); drawBody(); refreshMarks(); };
+        rs.onclick = () => { itemSet(it, clone(itemDef(it))); redraw(); refreshMarks(); };
         let draw;
         if (it.type === 'bool') {
           const b = mk('button', 'prv-sw'); b.type = 'button';
@@ -3221,16 +3399,16 @@
             if (list.length < 8) { const ad = mk('button', 'prv-btn', '+ Add preset'); ad.type = 'button'; ad.style.gridColumn = '1 / -1'; ad.onclick = () => { list.push({ n: 'New', ww: 400, wc: 40 }); put(); draw(); }; box.appendChild(ad); }
           };
           row.appendChild(lab); row.appendChild(rs); row.appendChild(box);
-          draw(); mark(); body.appendChild(row);
-          continue;
+          draw(); mark(); host.appendChild(row);
+          return;
         } else if (it.type === 'hprules') {   // v3.92 hanging protocol manager
           row.style.gridTemplateColumns = 'minmax(0,1fr) 18px';
           const box = mk('div', 'prv-hp');
           row.appendChild(lab); row.appendChild(rs); row.appendChild(box);
           hpEditor(box, mk, (rules) => { itemSet(it, rules); mark(); });
-          rs.onclick = () => { itemSet(it, null); hpSel = 0; drawBody(); refreshMarks(); };
-          mark(); body.appendChild(row);
-          continue;
+          rs.onclick = () => { itemSet(it, null); hpSel = 0; redraw(); refreshMarks(); };
+          mark(); host.appendChild(row);
+          return;
         } else if (it.type === 'tools') {
           row.style.gridTemplateColumns = '1fr 18px';
           const box = mk('div', 'prv-tools');
@@ -3244,8 +3422,8 @@
             }
           };
           row.appendChild(lab); row.appendChild(rs); row.appendChild(box);
-          draw(); mark(); body.appendChild(row);
-          continue;
+          draw(); mark(); host.appendChild(row);
+          return;
         } else if (it.type === 'opclash') {   // v3.87.0: a key set for a script function and for an OnePacs function
           const c = it.c, op = c.ops[0];
           row.style.gridTemplateColumns = 'minmax(0,1fr)';
@@ -3267,8 +3445,8 @@
             sub.textContent += ' OnePacs does not show its shortcut list on this page, so its key cannot be changed from here: change it in OnePacs Preferences, or give ' + c.nm + ' another key in the list under this one.';
           }
           sub.style.display = '';
-          lab.appendChild(box); row.appendChild(lab); body.appendChild(row);
-          continue;
+          lab.appendChild(box); row.appendChild(lab); host.appendChild(row);
+          return;
         } else if (it.type === 'info') {
           row.style.gridTemplateColumns = '1fr auto';
           draw = () => { sub.textContent = it.text(); sub.style.display = ''; };
@@ -3279,24 +3457,24 @@
             b.onclick = async () => { try { await it.action[1](); } catch (e) {} setTimeout(() => { draw(); b.textContent = lbl(); }, 300); draw(); b.textContent = lbl(); };
             ctl.appendChild(b);
           }
-          row.appendChild(lab); row.appendChild(ctl); draw(); body.appendChild(row);
-          continue;
+          row.appendChild(lab); row.appendChild(ctl); draw(); host.appendChild(row);
+          return;
         } else if (it.type === 'action') {
           const b = mk('button', 'prv-btn prv-act', label(it)); b.type = 'button';
           b.onclick = () => { try { it.run(); } catch (e) { toast('Failed: ' + e.message, 3000); } };
-          body.appendChild(b); b.style.margin = '4px 0';
-          continue;
+          host.appendChild(b); b.style.margin = '4px 0';
+          return;
         }
+        if (o && o.head) { ctl.textContent = ''; row.classList.add('prv-mrow'); }
         row.appendChild(lab); row.appendChild(ctl); row.appendChild(rs);
         draw();
         const ch = itemChanged(it); row.classList.toggle('prv-changed', !!ch); t.classList.toggle('prv-ch', !!ch);
         setSub(it.type === 'key' ? (it.clash ? it.clash() : keyClash(itemGet(it), it.self)) : '');
-        body.appendChild(row);
-      }
-      if (panelTab === 'keys' && !panelQuery.trim() && !panelChangedOnly) body.appendChild(mk('p', 'prv-note', 'A key of this script is taken by the script in the viewer only (never in the reporting window). A key changed under \u201cYour OnePacs shortcuts\u201d is saved into OnePacs Preferences. ⚠ marks a key OnePacs, Chrome or another setting already uses.'));
+        host.appendChild(row);
     }
     drawTabs(); drawBody(); drawFoot();
     mountUi(el);
+    for (const f of folds) f();   // v4.33.0: long help can only be measured once the panel is on the page
     if (panelScrollKeep != null) { const st = panelScrollKeep; panelScrollKeep = null; try { body.scrollTop = st; } catch (e) {} }   // v3.87.0: redrawn in place
   }
   // v3.92: the Hanging protocols editor (rule list, then the picked rule's details).
