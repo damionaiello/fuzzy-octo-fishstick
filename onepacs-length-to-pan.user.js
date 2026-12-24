@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.35.0
+// @version      4.36.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -59,7 +59,8 @@
 //     toolbar controls, window positions, and two small per-study lists built by using
 //     the features: which study planes scroll reversed (by study id) and the series
 //     order dragged in the series window (by the study's date and description). Both
-//     are capped and are left out of settings backups.
+//     are capped and are left out of settings backups. Since v4.35.0 each OnePacs user has
+//     their own copy, kept under a short scrambled code of the user id (never the id itself).
 //   - In the OnePacs site's own browser storage: two short hand-off notes between the
 //     viewer and the reporting window (date, time and description of priors viewed in
 //     the last 2 hours; the exams linked on the open report) and a small log of slow
@@ -69,7 +70,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.35.0';
+  const SCRIPT_VERSION = '4.36.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -318,7 +319,7 @@
     paneColorPriorSel: '#e2b3ff', // frame: selected pane, prior
     panelW: 440,                // settings panel size (drag its corner); panelH 0 = fits its content
     panelH: 0,
-    panelPos: null,             // v4.35.0: where the settings menu was left { l, t }
+    panelPos: null,             // v4.36.0: where the settings menu was left { l, t }
     splitLeftPct: 50,
     suvVolume: false,
     suvShowSphere: true,        // v3.50: dashed sphere cross-section on each slice it reaches (owner, 2026-12-16)
@@ -329,7 +330,52 @@
     panSteps: [],
   };
 
-  const KEY = 'onepacs-pan-revert-config';
+  // v4.35.0 (owner, Dec 24): a PC shared by several radiologists has one Chrome profile, so everybody
+  // used one set of settings. Now each OnePacs user has their own, on that PC. OnePacs keeps the
+  // requests its viewers were opened with in the site's storage, and each says which user opened it
+  // (checked on real OnePacs: the id stays the same over many sign-ins and differs between people).
+  //   Viewer: the user of the request in its own address. Not found = not known; the last request
+  //   may be somebody else's. Reporting window: it has no request, so the user who opened the last viewer.
+  // Not known = the shared settings, as before v4.35.0. A user's first set is a copy of the shared ones.
+  const KEY_ALL = 'onepacs-pan-revert-config', GEOM_ALL = 'viewerGeom';
+  let cfgUser = '', KEY = KEY_ALL, GEOM_KEY = GEOM_ALL;
+  let whoMemo = { raw: null, path: '', u: '' };
+  function whoNow() {
+    try {
+      let path = location.pathname; try { path = window.top.location.pathname; } catch (e) {}
+      const raw = localStorage.getItem('OPWEBV-studyMetadataRequests') || '';
+      if (raw === whoMemo.raw && path === whoMemo.path) return whoMemo.u;
+      const all = safeParse(raw), viewer = /^\/viewer\//i.test(path);
+      const id = (path.match(/\/view\/([^/?#]+)/) || [])[1];
+      const e = viewer ? (id ? (Array.isArray(all) ? all.filter((x) => x && x.requestId === id).pop() : all[id]) : null)
+        : (Array.isArray(all) ? all[all.length - 1] : null);
+      const q = e && (e.studyMetadataRequest || e), v = q && q.userIdentity && q.userIdentity.userId;
+      let u = '';
+      if ((typeof v === 'string' && v) || typeof v === 'number') {
+        const t = location.host + '|' + v;                  // the two sites number their users on their own
+        let a = 0, b = 5381; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = (Math.imul(a, 31) + c) >>> 0; b = (Math.imul(b, 33) ^ c) >>> 0; }
+        u = 'u' + a.toString(36) + b.toString(36);
+      }
+      whoMemo = { raw, path, u };
+      return u;
+    } catch (e) { return ''; }
+  }
+  // Points the storage names at this user; the first time, their set is copied from the shared one.
+  function cfgUse(u) {
+    const key = KEY_ALL + ':' + u, geom = GEOM_ALL + ':' + u;
+    try {
+      if (!GM_getValue(key, '')) {
+        const first = safeParse(GM_getValue(KEY_ALL, '{}'));
+        // What was seen of ONE user's OnePacs shortcuts is not a setting: this user's list is read afresh.
+        for (const k of ['opSeen', 'opFollowed', 'opNotes', 'opYieldHints']) delete first[k];
+        const g = GM_getValue(GEOM_ALL, ''); if (g) GM_setValue(geom, g);
+        GM_setValue(key, JSON.stringify(first));
+      }
+    } catch (e) { return false; }
+    cfgUser = u; KEY = key; GEOM_KEY = geom;
+    return true;
+  }
+  { const u = whoNow(); if (u) cfgUse(u); }
   const cfg = Object.assign({}, DEFAULTS, safeParse(GM_getValue(KEY, '{}')));
   // v4.34.0 (deep dive row 5): a color setting is a plain #hex value and nothing else. Colors are
   // written into the page's markup, so anything else (from a tampered settings file) is refused on
@@ -444,6 +490,17 @@
     cfgAdopt(out);
     cfgWrite(out);
   }
+  // v4.35.0: the user became known only after the script started, or another user's study was opened
+  // in this window: change over to that user's settings. True if it did.
+  function cfgUserCheck() {
+    const u = whoNow();
+    if (!u || u === cfgUser || !cfgUse(u)) return false;
+    for (const k of Object.keys(cfg)) delete cfg[k];
+    Object.assign(cfg, cfgCopy(DEFAULTS), safeParse(GM_getValue(KEY, '{}')));
+    cfgCleanColors(); migrateCfg();
+    cfgBase = cfgCopy(cfg); cfgSeen = GM_getValue(KEY, '{}');
+    return true;
+  }
   function saveAll() { cfgWrite(cfgCopy(cfg)); }            // Reset and Import: this window's settings, whole
   const isTop = window.top === window;
   const frameTag = isTop ? '' : ' (frame)';
@@ -553,6 +610,7 @@
   function reportCfgRefresh() {
     if (Date.now() - reportCfgAt < 1000) return;
     reportCfgAt = Date.now();
+    cfgUserCheck();   // v4.35.0: the switches of the user who opened the last viewer
     try { const s = safeParse(GM_getValue(KEY, '{}')); for (const k of ['reportCompare', 'reportLinked', 'reportLink', 'callResults', 'priorImpression', 'reportRemember', 'clinicalHistory']) cfg[k] = k in s ? s[k] : DEFAULTS[k]; } catch (e) {}
   }
   // Reporting window: only the comparison-toggle helper runs there, nothing else.
@@ -1876,9 +1934,17 @@
     every(400, 'default tool watch', watchLeftLabel);
     every(2000, 'OnePacs keys', opTick);   // v3.87: the user's own OnePacs shortcut list
     every(2000, 'settings from other windows', () => {   // v3.88.0
-      if (capturingKey || !cfgPull()) return;
-      // v4.35.0 (settings review S10): the open menu shows what another window changed (not while a box in it is being typed in)
-      try { const a = document.activeElement; if (panelEl && !panelPd && !(a && panelEl.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && !a.classList.contains('prv-q'))) opPanelRefresh(); } catch (e) {}
+      if (capturingKey) return;
+      const prevLayout = !!cfg.customLayout;
+      if (!cfgUserCheck()) {
+        if (!cfgPull()) return;
+        // v4.36.0 (settings review S10): the open menu shows what another window changed (not while a box in it is being typed in)
+        try { const a = document.activeElement; if (panelEl && !panelPd && !(a && panelEl.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && !a.classList.contains('prv-q'))) opPanelRefresh(); } catch (e) {}
+        return;
+      }
+      OPK.prev = OPK.first = null;                 // v4.35.0: this user's shortcut list is looked at afresh
+      liveApplyAll(prevLayout);
+      if (panelEl) { togglePanel(); togglePanel(); }
     });
     window.addEventListener('keydown', (e) => {
       if (!e.isTrusted || capturingKey || e.repeat) return;
@@ -2275,6 +2341,7 @@
   // belong to the Chrome profile and two radiologists can share one. Only a short hash of the
   // viewer's own user id is stored. '' = the viewer does not say who is signed in (old behavior).
   function opUser() {
+    if (cfgUser) return cfgUser;                  // v4.35.0
     try {
       const M = PAGE.Meteor; let u = M && typeof M.userId === 'function' ? M.userId() : '';
       if (!u) { const O = pkg('OHIF'), us = O && O.user; u = us && typeof us.getUserId === 'function' ? us.getUserId() : ''; }
@@ -2424,6 +2491,7 @@
     if (L) R.push('No key: ' + (Object.keys(L.defs).filter((id) => !L.defs[id] || (Array.isArray(L.defs[id]) && !L.defs[id].length)).join(', ') || 'none'));
     const cl = opClashes();
     R.push('Set twice: ' + (cl.length ? cl.map((c) => keyName(c.h) + ' = ' + c.nm + ' + ' + c.ops.map((o) => o.name).join('/') + (c.yields ? ' (OnePacs keeps it)' : ' (script uses it)')).join('; ') : 'none'));
+    R.push('Settings in use: ' + (cfgUser ? 'this OnePacs user\u2019s own' : 'shared by everyone on this PC (OnePacs user not recognized)'));
     R.push('OnePacs user for the shortcut memory: ' + (opUser() ? 'known' : 'not readable on this page, so one memory is shared by everyone on this Chrome profile'));
     R.push('Script keys: ' + SCRIPT_KEYS.map(([ck, nm]) => nm + ' ' + keyName(cfg[ck])).join('; '));
     R.push('Tool keys followed: ' + (Object.entries(cfg.opFollowed || {}).map(([t, s]) => t + '=' + (s || 'none')).join(', ') || 'none yet'));
@@ -2755,7 +2823,7 @@
       { k: 'colorTicked', label: 'Study-list row of a ticked prior NOT in a pane', type: 'color', apply: recolor, help: 'Faint lavender check and row; it turns purple once the prior is in a pane.' },
       { k: 'colorPriorRow', label: 'Study-list row of a prior shown in a pane', type: 'color', apply: recolor, help: 'Drawn at 20% strength.' },
       { h: 'Measurements and marks' },
-      { k: 'cadColor', label: 'Mammogram CAD marks', type: 'color', apply: () => { try { cadRedraw(); cadChipRender(); } catch (e) {} } },   // v4.35.0 (S11): it sat under "Dates"
+      { k: 'cadColor', label: 'Mammogram CAD marks', type: 'color', apply: () => { try { cadRedraw(); cadChipRender(); } catch (e) {} } },   // v4.36.0 (S11): it sat under "Dates"
       { k: 'colorCobb', label: 'Cobb angle lines and number', type: 'color', apply: () => { try { cobbRedrawAll(); } catch (e) {} } },
       { h: 'Overlay text' },
       { k: 'colorAge', label: 'Patient age', type: 'color', apply: refreshPanes },
@@ -3022,7 +3090,7 @@
   }
 
   let panelTab = 'common', panelPos = null, resetArm = 0, panelQuery = '', panelChangedOnly = false;
-  // v4.35.0 (settings review S1): a typed value is taken when its box loses focus, which is the
+  // v4.36.0 (settings review S1): a typed value is taken when its box loses focus, which is the
   // moment the next click starts. Redrawing part of the menu right then removed the button under
   // the mouse before the click finished, so that click was lost. A redraw asked for while the
   // mouse is down on that part now waits until the click is over.
@@ -3034,7 +3102,7 @@
     if (t && t.isConnected && t !== not && (parts || []).some((x) => x && x.contains(t))) { panelQ.push(fn); setTimeout(() => { const i = panelQ.indexOf(fn); if (i >= 0) { panelQ.splice(i, 1); try { fn(); } catch (e) {} } }, 1500); return; }
     fn();
   }
-  let hpUndo = null;                // v4.35.0: the hanging rule deleted last { rule, at }, for "Undo"
+  let hpUndo = null;                // v4.36.0: the hanging rule deleted last { rule, at }, for "Undo"
   const panelSecOpen = new Map();   // v4.33.0: cards (and their "More options") opened or closed by hand, until the page reloads
   let panelGoSec = '';              // a card to scroll to on the next draw (picked from a search result)
 
@@ -3183,13 +3251,13 @@
   function togglePanel() {
     if (captureCancel) captureCancel(true);
     if (panelEl) {
-      // v4.35.0 (S9): a number or name still being typed is taken before the menu goes
+      // v4.36.0 (S9): a number or name still being typed is taken before the menu goes
       try { const a = document.activeElement; if (a && a !== document.body && panelEl.contains(a) && a.blur) a.blur(); } catch (e) {}
       panelFlush();
       panelEl.remove(); panelEl = null; return;
     }
     capturingKey = false;
-    if (!panelPos && cfg.panelPos && typeof cfg.panelPos.l === 'number' && typeof cfg.panelPos.t === 'number') panelPos = { l: cfg.panelPos.l, t: cfg.panelPos.t };   // v4.35.0: opens where it was left
+    if (!panelPos && cfg.panelPos && typeof cfg.panelPos.l === 'number' && typeof cfg.panelPos.t === 'number') panelPos = { l: cfg.panelPos.l, t: cfg.panelPos.t };   // v4.36.0: opens where it was left
     const el = panelEl = document.createElement('div');
     el.setAttribute('data-pan-revert-ui', '1');
     el.setAttribute('data-prv-panel', '');
@@ -3201,7 +3269,7 @@
     if (+cfg.panelH > 0) el.style.height = Math.max(240, Math.min(innerHeight - 8, +cfg.panelH)) + 'px';
     const place = () => {
       const p = panelPos || { l: innerWidth - W - 16, t: 16 };
-      // v4.35.0 (S2): the menu stops at the screen edge at its own size. It used to be squeezed to fit.
+      // v4.36.0 (S2): the menu stops at the screen edge at its own size. It used to be squeezed to fit.
       const cw = el.offsetWidth || W, chh = el.offsetHeight || parseFloat(el.style.height) || 240;
       const l = Math.max(0, Math.min(innerWidth - cw - 8, p.l)), t = Math.max(0, Math.min(innerHeight - Math.min(chh, innerHeight - 8) - 8, p.t));
       el.style.left = l + 'px'; el.style.top = t + 'px'; el.style.right = 'auto';
@@ -3209,7 +3277,7 @@
     };
     // v4.34.0 (Dec 17 finding 31): compared with the size last saved, not with the size the panel
     // opened at. After one resize, every later click in the panel saved the settings again.
-    // v4.35.0 (S2): and only a drag of the menu's own corner counts as a resize. A menu narrowed by
+    // v4.36.0 (S2): and only a drag of the menu's own corner counts as a resize. A menu narrowed by
     // the screen edge while it was moved used to be saved at that width for good.
     let savedW = W, sizing = false;
     el.addEventListener('pointerdown', (e) => { panelPd = e.target; sizing = e.target === el; }, true);
@@ -3235,7 +3303,7 @@
       if (e.target === x) return;
       const r0 = el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
       const mv = (ev) => { panelPos = { l: Math.round(r0.left + ev.clientX - x0), t: Math.round(r0.top + ev.clientY - y0) }; place(); };
-      const up = () => { removeEventListener('pointermove', mv, true); removeEventListener('pointerup', up, true); if (panelPos && !sameVal(cfg.panelPos, panelPos)) { cfg.panelPos = { l: panelPos.l, t: panelPos.t }; save(); } };   // v4.35.0: the place is remembered
+      const up = () => { removeEventListener('pointermove', mv, true); removeEventListener('pointerup', up, true); if (panelPos && !sameVal(cfg.panelPos, panelPos)) { cfg.panelPos = { l: panelPos.l, t: panelPos.t }; save(); } };   // v4.36.0: the place is remembered
       addEventListener('pointermove', mv, true); addEventListener('pointerup', up, true);
       e.preventDefault();
     });
@@ -3315,7 +3383,8 @@
     const drawFoot = () => {
       ft.textContent = '';
       const total = uniq(pages.flatMap(pageItems)).filter(itemChanged).length;
-      ft.appendChild(mk('span', 'prv-grow', total ? total + ' changed from the default · saved in this browser' : 'All defaults · saved in this browser'));
+      ft.appendChild(mk('span', 'prv-grow', (total ? total + ' changed from the default' : 'All defaults') + (cfgUser ? ' · your own, saved on this PC' : ' · shared by everyone on this PC')));
+      ft.lastChild.title = cfgUser ? 'These settings belong to the person signed in to OnePacs. Others on this PC have their own.' : 'OnePacs did not say who is signed in, so the settings shared by everyone on this PC are in use.';
       const ex = mk('button', 'prv-btn', 'Export…'); ex.type = 'button'; ex.title = 'Save these settings to a file (also copied), to set up another physician or computer'; ex.onclick = exportSettings;
       const im = mk('button', 'prv-btn', 'Import…'); im.type = 'button'; im.title = 'Load settings from an exported file'; im.onclick = importSettings;
       const rs = mk('button', 'prv-btn prv-danger' + (Date.now() < resetArm ? ' prv-arm' : ''), Date.now() < resetArm ? 'Click again to reset' : 'Reset to defaults'); rs.type = 'button';
@@ -3329,8 +3398,8 @@
     const cardMarks = [];   // v4.33.0: each open card's heading follows a change made inside it
     const folds = [];       // help texts to fold once the panel is on the page
     const refreshMarks = () => { panelAfterClick(() => { if (panelEl !== el) return; drawTabs(); drawFoot(); }, [tabs, ft]); for (const f of cardMarks) { try { f(); } catch (e) {} } };
-    const rowSync = new Map();   // v4.35.0 (S7): a setting shown twice on one page: both rows follow a change
-    // v4.35.0 (SU3): in search results and "Changed only", a row whose feature is switched off is dimmed, as on its page
+    const rowSync = new Map();   // v4.36.0 (S7): a setting shown twice on one page: both rows follow a change
+    // v4.36.0 (SU3): in search results and "Changed only", a row whose feature is switched off is dimmed, as on its page
     const offBy = new Map();
     for (const p of pages) { if (p.id === 'common' || p.flat) continue; for (const s of p.sections) if (s.master) for (const it of s.items.concat(s.more)) { const id = itemId(it); if (it.type !== 'action' && !s.free.includes(id) && !offBy.has(id)) offBy.set(id, s.master); } }
     const redraw = () => { const st = body.scrollTop; drawBody(); body.scrollTop = st; };
@@ -3465,7 +3534,7 @@
           sub.style.display = sub.textContent ? '' : 'none';
           fold();
         };
-        // v4.35.0 (S1): the "Default: ..." line this adds moves the rows under it, so while the mouse is down elsewhere in the menu it waits for the click to finish
+        // v4.36.0 (S1): the "Default: ..." line this adds moves the rows under it, so while the mouse is down elsewhere in the menu it waits for the click to finish
         const mark = (warn, later) => { if (!later && (!panelPd || row.contains(panelPd))) doMark(warn); else panelAfterClick(() => { if (row.isConnected) doMark(warn); }, [el]); };
         const doMark = (warn) => { const ch = itemChanged(it); row.classList.toggle('prv-changed', !!ch); t.classList.toggle('prv-ch', !!ch); setSub(warn); refreshMarks(); for (const f of (rowSync.get(itemId(it)) || [])) if (f.row !== row) { try { f.redo(); } catch (e) {} } };
         rs.title = 'Back to the default';
@@ -3482,7 +3551,7 @@
           const n = mk('input'); n.type = 'number'; n.min = it.min; n.max = it.max; n.step = it.step;
           const u = mk('u', '', it.unit || '');
           draw = () => { const v = +itemGet(it) || 0; r.value = v; n.value = v; };
-          const put = (raw) => { if (String(raw).trim() === '') { draw(); return; }   // v4.35.0 (S9): an emptied box shows its value again (it used to jump to the lowest)
+          const put = (raw) => { if (String(raw).trim() === '') { draw(); return; }   // v4.36.0 (S9): an emptied box shows its value again (it used to jump to the lowest)
             let v = Math.round(+raw / it.step) * it.step; if (isNaN(v)) { draw(); return; } v = Math.max(it.min, Math.min(it.max, +v.toFixed(3))); itemSet(it, v); draw(); mark(); };
           r.oninput = () => put(r.value);
           n.onchange = () => put(n.value);
@@ -3492,7 +3561,7 @@
           const s = mk('select');
           const opts = typeof it.opts === 'function' ? it.opts() : it.opts;
           opts.forEach(([v, l], i) => { const o = mk('option', '', l); o.value = String(i); s.appendChild(o); });
-          // v4.35.0 (S8): a saved value that is not in the list is shown as what it is, not as the first choice
+          // v4.36.0 (S8): a saved value that is not in the list is shown as what it is, not as the first choice
           draw = () => { const cur = itemGet(it); const i = opts.findIndex(([v]) => sameVal(v, cur === undefined ? itemDef(it) : cur));
             const odd = s.querySelector('option[value="-1"]'); if (odd) odd.remove();
             if (i < 0) { const o = mk('option', '', 'Not in this list: ' + String(cur).slice(0, 40)); o.value = '-1'; s.appendChild(o); }
@@ -3665,7 +3734,7 @@
           const del = mk('button', 'prv-hpb', '\u2715'); del.type = 'button'; del.title = 'Delete this rule';
           up.onclick = (e) => { e.stopPropagation(); [rules[i - 1], rules[i]] = [rules[i], rules[i - 1]]; hpSel = i - 1; save(); };
           dn.onclick = (e) => { e.stopPropagation(); [rules[i + 1], rules[i]] = [rules[i], rules[i + 1]]; hpSel = i + 1; save(); };
-          del.onclick = (e) => { e.stopPropagation(); hpUndo = { rule: rules[i], at: i }; rules.splice(i, 1); hpSel = Math.max(0, Math.min(hpSel > i ? hpSel - 1 : hpSel, rules.length - 1)); save(); };   // v4.35.0 (SU1): can be undone; the picked rule stays picked
+          del.onclick = (e) => { e.stopPropagation(); hpUndo = { rule: rules[i], at: i }; rules.splice(i, 1); hpSel = Math.max(0, Math.min(hpSel > i ? hpSel - 1 : hpSel, rules.length - 1)); save(); };   // v4.36.0 (SU1): can be undone; the picked rule stays picked
           row.appendChild(up); row.appendChild(dn); row.appendChild(del);
         }
         row.onclick = () => { hpSel = i; draw(); };
@@ -3678,7 +3747,7 @@
       dup.onclick = () => { const r = rules[hpSel]; const c = hpNormRule(Object.assign({}, r, { name: r.name + ' (copy)', mods: r.fb ? [] : r.mods }), false); rules.splice(Math.min(hpSel, rules.length - 1), 0, c); save(); };
       bar.appendChild(add); bar.appendChild(dup);
       box.appendChild(bar);
-      if (hpUndo && hpUndo.rule && !hpUndo.rule.fb) {   // v4.35.0 (SU1): one click on the x deleted a rule for good
+      if (hpUndo && hpUndo.rule && !hpUndo.rule.fb) {   // v4.36.0 (SU1): one click on the x deleted a rule for good
         const u = mk('div', 'prv-hpnow prv-hpundo'); u.appendChild(document.createTextNode('Rule \u201c' + hpUndo.rule.name + '\u201d deleted. '));
         const ub = mk('button', 'prv-btn', 'Undo'); ub.type = 'button'; ub.style.marginLeft = '4px';
         ub.onclick = () => { const at = Math.max(0, Math.min(hpUndo.at, rules.length - 1)); rules.splice(at, 0, hpUndo.rule); hpSel = at; hpUndo = null; save(); };
@@ -3702,7 +3771,7 @@
       const lbl = (t) => ed.appendChild(mk('div', 'prv-hpl', t));
       lbl('RULE NAME');
       const nm = mk('input'); nm.type = 'text'; nm.value = r.name; nm.maxLength = 60;
-      nm.onchange = () => { r.name = nm.value.trim() || (r.fb ? 'Everything else' : 'Rule'); save('later'); };   // v4.35.0 (S1)
+      nm.onchange = () => { r.name = nm.value.trim() || (r.fb ? 'Everything else' : 'Rule'); save('later'); };   // v4.36.0 (S1)
       ed.appendChild(nm);
       if (!r.fb) {
         lbl('FITS STUDIES WITH');
@@ -3802,7 +3871,7 @@
     refreshPanes(); swRefresh(); swAside();
     try { swBadgeUpdate(); } catch (e) {}
     try { flipBadges(); } catch (e) {}
-    // v4.35.0 (settings review S6): every setting's own apply step runs too, as if it had been changed
+    // v4.36.0 (settings review S6): every setting's own apply step runs too, as if it had been changed
     // in the menu (the image memory limit, the CAD chip, the History buttons...). Each function once.
     const ran = new Set();
     for (const g of SETTINGS) for (const it of g.items) {
@@ -3814,7 +3883,7 @@
     try { if (!cfg.cobbTool) { setCobbMode(false); cobbClearAll(); } } catch (e) {}
   }
   // Learned facts about the viewer itself, not choices: kept by Reset.
-  // v4.35.0 (settings review S4): the viewer page address, the learned view order and the list of
+  // v4.36.0 (settings review S4): the viewer page address, the learned view order and the list of
   // keys that turned or flipped the image are learned too. Reset used to drop them: the script went
   // inactive on a page marked by hand, and the keys in that list were sent again.
   const RESET_KEEP = ['viewerPage', 'swViewOrder', 'keyGuardLog', 'panelPos', 'lastLeftTool', 'panelW', 'panelH', 'icons', 'iconsVer', 'iconTint', 'paletteSel', 'swHow', 'swExpandHow', 'swPos', 'swFloatPos', 'swOn', 'wlScope31'];
@@ -3825,7 +3894,7 @@
     const guarded = new Set((cfg.keyGuardLog || []).map((x) => x && x.tool));
     const offTools = Object.keys(cfg.toolHotkeys || {}).filter((t) => cfg.toolHotkeys[t] === false && guarded.has(t));
     const panOff = guarded.has('Pan') && cfg.panKey && cfg.panKey.key === '';
-    let backedUp = false; try { backedUp = exportSettings('before-reset'); } catch (e) {}   // v4.35.0 (SU2): a way back
+    let backedUp = false; try { backedUp = exportSettings('before-reset'); } catch (e) {}   // v4.36.0 (SU2): a way back
     for (const k of Object.keys(cfg)) delete cfg[k];
     Object.assign(cfg, clone(DEFAULTS), keep);
     for (const t of offTools) cfg.toolHotkeys[t] = false;
@@ -3846,7 +3915,7 @@
   //   swOrders: series order by study date and description) were in the file until now, so
   //   the "no study ids" above was not true. They are working notes about single studies,
   //   not settings: they are no longer exported, and are skipped when an older file is imported.
-  // v4.35.0 (settings review S5): where windows and the menu sit and which page is the viewer belong to
+  // v4.36.0 (settings review S5): where windows and the menu sit and which page is the viewer belong to
   // one computer, so they are no longer in the file, and are skipped when an older file is imported.
   const BACKUP_LOCAL = ['swPos', 'swFloatPos', 'panelPos', 'viewerPage', 'keyGuardLog', 'lastLeftTool', 'paletteSel', 'swOn'];
   const BACKUP_SKIP = new Set(['icons', 'iconsVer', 'iconTint', 'swHow', 'swExpandHow', 'flipSeries', 'swOrders', 'opSeen', 'opFollowed', 'opNotes', 'opYieldHints', 'opTake'].concat(BACKUP_LOCAL));   // v3.87.0: what was seen of one user's OnePacs keys is not a setting
@@ -3899,7 +3968,7 @@
       const fits = a === b || ref === null || ref === undefined || (b === 'null' && (a === 'object' || a === 'array'));
       if (!fits) { skipped++; skippedNames.push(k); continue; }
       if (COLOR_KEYS.includes(k) && !COLOR_RE.test(String(st[k]))) { skipped++; skippedNames.push(k); continue; }   // v4.34.0: colors are #hex only
-      // v4.35.0 (settings review S5): the value itself is checked too, not only its kind
+      // v4.36.0 (settings review S5): the value itself is checked too, not only its kind
       const fixed = backupValue(k, st[k]);
       if (fixed === undefined) { skipped++; skippedNames.push(k); continue; }
       cfg[k] = fixed; ok++;
@@ -3943,7 +4012,7 @@
     const h = cfg.panelHotkey;
     if (!h || !h.key || (e.key || '').toLowerCase() !== String(h.key).toLowerCase()) return;
     if (!!e.ctrlKey !== !!h.ctrlKey || !!e.altKey !== !!h.altKey || !!e.shiftKey !== !!h.shiftKey) return;
-    // v4.35.0 (settings review S3): a menu key without Ctrl or Alt is a key people type. In a text box
+    // v4.36.0 (settings review S3): a menu key without Ctrl or Alt is a key people type. In a text box
     // (the menu's own search box, a report being typed) it is left alone.
     if (!h.ctrlKey && !h.altKey && !h.metaKey && isTyping(e.target)) return;
     e.preventDefault(); e.stopImmediatePropagation();
@@ -6347,7 +6416,7 @@
   // v3.68: the viewer no longer always snaps to one monitor. By default it goes back
   // to the size and place the radiologist last left it (which may span several
   // monitors); 'monitor' keeps the old behavior, 'span' covers every monitor.
-  const GEOM_KEY = 'viewerGeom';   // its own key: changes often, kept out of settings backups
+  // Kept under GEOM_KEY (top of the script; one for each user): its own key, because it changes often, and kept out of settings backups.
   let geomQuietUntil = 0, geomSeen = null, geomSeenAt = 0, geomBase = null, geomArmTok = 0;
   // v3.86.0: geomBase is the rectangle the viewer opened at, or the one this script placed it at
   // (read one second after, once the move has landed). Only a rectangle that differs from it was
