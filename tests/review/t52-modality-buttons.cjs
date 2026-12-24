@@ -59,66 +59,66 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   const mod = (pop, m) => press(pop, '.mbtn[data-m="' + m + '"]');
   const ALL = NAMES.join('|');
 
-  console.log('T51a the buttons');
+  console.log('T52a the buttons');
   let { vp, pop } = await open();
   let r = await look(pop);
-  R.check('T51a all off at the start, every study listed', r.list === ALL && r.on === '' && r.hidden === '', r);
+  R.check('T52a all off at the start, every study listed', r.list === ALL && r.on === '' && r.hidden === '', r);
   const row = await pop.evaluate(() => {
     const b = [...document.querySelectorAll('.mbtn')].map((x) => ({ t: x.textContent, r: x.getBoundingClientRect(), cut: x.scrollWidth > x.clientWidth + 1 }));
     const a = document.querySelector('aside').getBoundingClientRect(), rel = document.getElementById('rbtn').getBoundingClientRect();
     return { text: b.map((x) => x.t).join(), oneRow: b.every((x) => x.r.top === b[0].r.top), narrowest: Math.min(...b.map((x) => x.r.width)), cut: b.some((x) => x.cut),
       inside: b.every((x) => x.r.right <= a.right) && rel.right <= a.right, below: rel.top >= b[0].r.bottom, head: document.querySelector('.ah').offsetHeight };
   });
-  R.check('T51a the six modalities share one row, Relevant right below', row.text === 'CT,XR,US,MR,MG,NM' && row.oneRow && row.narrowest >= 30 && !row.cut && row.inside && row.below && row.head < 75, row);
+  R.check('T52a the six modalities share one row, Relevant right below', row.text === 'CT,XR,US,MR,MG,NM' && row.oneRow && row.narrowest >= 30 && !row.cut && row.inside && row.below && row.head < 75, row);
   r = await mod(pop, 'CT');
-  R.check('T51a CT: also "CT, OT"; the current study and the unknown modality stay', r.on === 'CT' && r.list === 'CHEST AP|CTA|OUTSIDE|SKULL|SPINE' && r.hidden === '5 priors hidden \u00b7 Show all', r);
+  R.check('T52a CT: also "CT, OT"; the current study and the unknown modality stay', r.on === 'CT' && r.list === 'CHEST AP|CTA|OUTSIDE|SKULL|SPINE' && r.hidden === '5 priors hidden \u00b7 Show all', r);
   r = await mod(pop, 'US');
-  R.check('T51a CT and US together, "US, SR" counts as US', r.on === 'CT US' && r.list === 'CHEST AP|RENAL|CTA|OUTSIDE|SKULL|SPINE', r);
+  R.check('T52a CT and US together, "US, SR" counts as US', r.on === 'CT US' && r.list === 'CHEST AP|RENAL|CTA|OUTSIDE|SKULL|SPINE', r);
   await mod(pop, 'CT'); await mod(pop, 'US'); r = await mod(pop, 'XR');
-  R.check('T51a XR covers fluoroscopy', r.on === 'XR' && r.list === 'CHEST AP|ESOPHAGRAM|OUTSIDE', r);
+  R.check('T52a XR covers fluoroscopy', r.on === 'XR' && r.list === 'CHEST AP|ESOPHAGRAM|OUTSIDE', r);
   await mod(pop, 'XR'); r = await mod(pop, 'MR');
-  R.check('T51a MR', r.on === 'MR' && r.list === 'CHEST AP|MRA|OUTSIDE', r);
+  R.check('T52a MR', r.on === 'MR' && r.list === 'CHEST AP|MRA|OUTSIDE', r);
   await mod(pop, 'MR'); r = await mod(pop, 'MG');
-  R.check('T51a MG', r.on === 'MG' && r.list === 'CHEST AP|OUTSIDE|MAMMO', r);
+  R.check('T52a MG', r.on === 'MG' && r.list === 'CHEST AP|OUTSIDE|MAMMO', r);
   await mod(pop, 'MG'); r = await mod(pop, 'NM');
-  R.check('T51a NM also lists the PET exam, as CT does', r.on === 'NM' && r.list === 'CHEST AP|OUTSIDE|SKULL|WHOLE', r);
+  R.check('T52a NM also lists the PET exam, as CT does', r.on === 'NM' && r.list === 'CHEST AP|OUTSIDE|SKULL|WHOLE', r);
   r = await press(pop, '#hidn');
-  R.check('T51a "Show all" switches everything off', r.list === ALL && r.on === '' && r.hidden === '', r);
+  R.check('T52a "Show all" switches everything off', r.list === ALL && r.on === '' && r.hidden === '', r);
 
-  console.log('T51b with Relevant, and a ticked prior');
+  console.log('T52b with Relevant, and a ticked prior');
   await press(pop, '#rbtn'); r = await mod(pop, 'CT');
-  R.check('T51b Relevant + CT: only the chest CT', r.rel && r.list === 'CHEST AP|CTA', r);
+  R.check('T52b Relevant + CT: only the chest CT', r.rel && r.list === 'CHEST AP|CTA', r);
   await press(pop, '#hidn');
   await (await pop.$$('#list .study'))[3].click(); await sleep(900);
   r = await mod(pop, 'CT');
-  R.check('T51b a ticked MR stays listed', r.list === 'CHEST AP|CTA|MRA|OUTSIDE|SKULL|SPINE', r);
+  R.check('T52b a ticked MR stays listed', r.list === 'CHEST AP|CTA|MRA|OUTSIDE|SKULL|SPINE', r);
 
-  console.log('T51c one study only');
+  console.log('T52c one study only');
   await vp.evaluate(() => window.__T.save());
   await pop.close(); await vp.close();
   ({ vp, pop } = await open());
   r = await look(pop);
-  R.check('T51c the next viewer page starts with the buttons off', r.list === ALL && r.on === '', r);
+  R.check('T52c the next viewer page starts with the buttons off', r.list === ALL && r.on === '', r);
   await mod(pop, 'CT');
   await vp.evaluate(() => { const it = document.querySelectorAll('.studyBrowserItem'); it[0].parentNode.insertBefore(it[1], it[0]); });
   await sleep(5000); await vp.evaluate(() => window.__T.swRender()); await sleep(400);
   r = await look(pop);
-  R.check('T51c another current study on the same page turns them off', r.on === '' && r.list.split('|').length === NAMES.length, r);
+  R.check('T52c another current study on the same page turns them off', r.on === '' && r.list.split('|').length === NAMES.length, r);
 
-  console.log('T51d which button a study belongs to');
+  console.log('T52d which button a study belongs to');
   const CASES = [['CR', '', 'XR'], ['DX', '', 'XR'], ['DR', '', 'XR'], ['RG', '', 'XR'], ['RF', '', 'XR'], ['XA', '', 'XR'], ['', 'DX, PR XR CHEST AP', 'XR'], ['PT, CT', 'PET', 'CT+NM'], ['PT', 'SKULL TO THIGH', 'CT+NM'], ['CT', 'PET/CT WHOLE BODY', 'CT+NM'], ['', 'PT, CT SKULL TO THIGH', 'CT+NM'], ['', 'PET WHOLE BODY', 'CT+NM'], ['NM, CT', 'SPECT', 'CT+NM'], ['MG, SR', '', 'MG'], ['', 'MAMMO SCREENING', 'MG'], ['', 'NM BONE SCAN', 'NM'], ['BMD', 'DEXA', 'other'], ['', 'CT, SR HEAD^TRAUMA', 'CT'], ['SR', 'CT ABDOMEN', 'CT'], ['', 'CHEST, PA AND LATERAL 2 VIEWS', 'XR'], ['MG', 'MAMMO', 'MG'], ['NM', 'BONE SCAN', 'NM'], ['', 'MR ARTHROGRAM', 'MR'], ['OT', 'SCAN', ''], ['', '', '']];
   const got = await vp.evaluate((cs) => cs.map(([m, desc]) => [...window.__T.swModGroups({ mod: m, desc })].sort().join('+')), CASES);
-  R.check('T51d codes, combined codes and names', got.every((g, i) => g === CASES[i][2]), got);
+  R.check('T52d codes, combined codes and names', got.every((g, i) => g === CASES[i][2]), got);
 
-  console.log('T51e the dates');
+  console.log('T52e the dates');
   const d = await pop.evaluate(() => {
     const n = [...document.querySelectorAll('#list .study')].find((x) => x.querySelector('.tml'));
     const dp = n.querySelector('.dp'), t = n.querySelector('.tml');
     const base = (e) => { const k = document.createElement('span'); k.style.cssText = 'display:inline-block;width:0;height:0'; e.appendChild(k); const y = k.getBoundingClientRect().bottom; e.removeChild(k); return y; };
     return { px: getComputedStyle(dp).fontSize, off: Math.abs(base(dp) - base(t)), apart: dp.getBoundingClientRect().left - t.getBoundingClientRect().right, inside: t.getBoundingClientRect().left >= n.querySelector('.meta').getBoundingClientRect().left };
   });
-  R.check('T51e 13 px, on the time\u2019s baseline, nothing overlapping', d.px === '13px' && d.off < 0.6 && d.apart > 0 && d.inside, d);
-  R.check('T51 no page errors', errs.length === 0, errs);
+  R.check('T52e 13 px, on the time\u2019s baseline, nothing overlapping', d.px === '13px' && d.off < 0.6 && d.apart > 0 && d.inside, d);
+  R.check('T52 no page errors', errs.length === 0, errs);
   await browser.close();
   process.exit(R.failed() ? 1 : 0);
 })().catch((e) => { console.log('FAIL suite crashed: ' + (e && e.stack || e)); process.exit(1); });
