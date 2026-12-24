@@ -104,9 +104,17 @@ const fakeOnePacs = () => {
   R.check('T48g it says 1 of 2, and points to the reporting window', has(b, 'part') && /1 of 2 flagged/.test(t) && /reporting window/.test(t), { b, t });
 
   console.log('T48h the links change between looking and clicking');
-  await setRows([Y, P, Q]); await until((x) => has(x, 'off') && !/linked/.test(x.text)); await sleep(1400);
-  await rp.evaluate(() => { window.__rows[1].link = 'linked'; }); await pop.click('#crb'); await sleep(500); r = await rep();
-  R.check('T48h nothing is flagged unseen', r.calls.length === 0 && /just changed/.test(await toast()), { r, t: await toast() });
+  // The click must land before the series window hears of the new link (the reporting window tells
+  // it within 1.5 s, on its own clock). The look and the click are one step in the series window; a
+  // try in which the button already showed the link is not this case, and is made again.
+  let seenFirst = true;
+  for (let k = 0; k < 6 && seenFirst; k++) {
+    await setRows([Y, P, Q]); await until((x) => has(x, 'off') && !/linked/.test(x.text)); await sleep(1400);
+    await rp.evaluate(() => { window.__rows[1].link = 'linked'; });
+    seenFirst = await pop.evaluate(() => { const b = document.getElementById('crb'); if (/linked/.test(b.innerText)) return true; b.click(); return false; });
+  }
+  await sleep(500); r = await rep();
+  R.check('T48h nothing is flagged unseen', !seenFirst && r.calls.length === 0 && /just changed/.test(await toast()), { seenFirst, r, t: await toast() });
 
   console.log('T48i the next case is opened during a change');
   await fresh([Y, PL, Q], { __delay: 700 }); await until((x) => /2 linked/.test(x.text)); await click(); await sleep(250);
