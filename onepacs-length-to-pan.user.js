@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.29.1
+// @version      4.30.1
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.29.1';
+  const SCRIPT_VERSION = '4.30.1';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -4792,7 +4792,7 @@
     const key = Math.round(vp.voi.windowWidth * 100) / 100 + '/' + Math.round(vp.voi.windowCenter * 100) / 100;
     const prev = lastVoi.get(src);
     lastVoi.set(src, key);
-    if (prev === undefined || prev === key) { if (expected.get(src) === key) expected.delete(src); return; }   // first sight or nothing changed (v4.29.1: an echo is used up here, or a later change back to that W/L was not copied)
+    if (prev === undefined || prev === key) { if (expected.get(src) === key) expected.delete(src); return; }   // first sight or nothing changed (v4.30.1: an echo is used up here, or a later change back to that W/L was not copied)
     if (expected.get(src) === key) { expected.delete(src); return; } // our own change echoing back
     // Only follow changes the radiologist made in this pane in the last 2 s (not OnePacs loading a new series).
     if (!lastInput.els.includes(src) || Date.now() - lastInput.t > 2000) return;
@@ -4801,7 +4801,7 @@
     if (!info || !info.modality || info.color) return;
     const targets = linkedTargets(src, info);
     copyVoi(targets, vp.voi);
-    try { fvWlTake(src, vp.voi, info, targets); } catch (e) { log('floating viewer: W/L: ' + e.message); }   // v4.29.1
+    try { fvWlTake(src, vp.voi, info, targets); } catch (e) { log('floating viewer: W/L: ' + e.message); }   // v4.30.1
     if (targets.length) {
       wlSummary = 'W/L ' + Math.round(vp.voi.windowWidth) + ' / ' + Math.round(vp.voi.windowCenter) + ' → ' + targets.length + ' linked ' + info.modality + ' pane' + (targets.length > 1 ? 's' : '');
       clearTimeout(wlToastTimer);
@@ -6064,12 +6064,7 @@ header{position:relative;display:flex;flex-direction:column;gap:10px;padding:10p
 @keyframes pop{0%{opacity:0;transform:scale(.6)}30%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1)}}
 @keyframes shake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 #lbtn{flex:none;display:inline-flex;align-items:center;gap:6px;border:0;border-radius:7px;padding:4px 10px;background:rgba(118,118,128,.24);color:var(--txt);font:500 12px/1.2 inherit;font-family:inherit;cursor:pointer;transition:background .15s}
-#rbtn{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:7px;padding:3px 8px;background:rgba(118,118,128,.24);color:var(--txt);font:500 11px/1.2 inherit;font-family:inherit;text-transform:none;letter-spacing:0;cursor:pointer}
-#rbtn:hover{background:rgba(118,118,128,.36)}
-#rbtn .sw,#abtn .sw{position:relative;width:22px;height:13px;border-radius:7px;background:#48484a;transition:background .18s var(--ease)}
-#rbtn .sw::after{content:"";position:absolute;left:1.5px;top:1.5px;width:10px;height:10px;border-radius:50%;background:#fff;transition:transform .18s var(--ease)}
-#rbtn.on .sw{background:#30d158}
-#rbtn.on .sw::after{transform:translateX(9px)}
+#abtn .sw{position:relative;width:22px;height:13px;border-radius:7px;background:#48484a;transition:background .18s var(--ease)}
 .study.hide{display:none}
 #abtn{flex:none;display:inline-flex;align-items:center;gap:6px;border:0;border-radius:7px;padding:4px 10px;background:rgba(118,118,128,.24);color:var(--txt);font:500 12px/1.2 inherit;font-family:inherit;cursor:pointer}
 #abtn:hover{background:rgba(118,118,128,.36)}
@@ -6144,7 +6139,13 @@ main{display:grid;grid-template-columns:var(--asideW,260px) minmax(0,1fr);min-he
 #vgrip:hover::after,#vgrip.on::after{background:var(--blue);height:64px}
 body.resizing-x{cursor:ew-resize}body.resizing-x *{user-select:none}
 aside{border-right:.5px solid var(--line);display:flex;flex-direction:column;min-height:0}
-.ah{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 6px 18px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--sub)}
+.ah{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:10px 8px 6px 12px}
+.mbtn,#rbtn{border:0;border-radius:7px;padding:5px 5px;background:rgba(118,118,128,.24);color:var(--txt);font:600 11px/1.2 inherit;font-family:inherit;text-align:center;cursor:pointer}
+.mbtn{flex:1 0 auto;max-width:40px}.mbtn.nil{display:none}
+.mbtn:hover,#rbtn:hover{background:rgba(118,118,128,.4)}.mbtn.on,#rbtn.on{background:var(--blue);color:#fff}
+#rbtn{margin-left:auto}
+#hidn{display:none;flex:none;margin:4px 12px 10px;border:0;border-radius:7px;padding:6px 8px;background:rgba(118,118,128,.24);color:var(--txt);font:600 11.5px/1.2 inherit;font-family:inherit;cursor:pointer}
+#hidn.on{display:block}#hidn:hover{background:rgba(118,118,128,.4)}
 .seg{display:flex;margin:12px;padding:2px;border-radius:8px;background:rgba(118,118,128,.24);position:relative}
 .seg button{flex:1;position:relative;z-index:1;border:0;background:none;color:var(--txt);font:inherit;font-weight:500;padding:5px 0;border-radius:6px;cursor:pointer}
 .seg .pill{position:absolute;top:2px;bottom:2px;left:2px;width:calc(50% - 2px);border-radius:6px;background:#636366;box-shadow:0 2px 6px rgba(0,0,0,.3);transition:transform .22s var(--ease)}
@@ -6184,7 +6185,7 @@ aside{border-right:.5px solid var(--line);display:flex;flex-direction:column;min
 .study .d .dp.prior{background:var(--pillFill,rgba(255,149,0,.48))}
 .study .d .dp.prior.recent{color:var(--pillTxt,#fff)}
 .study .d .dp.prior.recent{background:var(--pillFill,rgba(255,149,0,.48))}
-.study .d .dp{display:inline-block;margin-top:2px;padding:0 6px;border-radius:5px;background:var(--pillFill,rgba(255,149,0,.48));box-shadow:inset 0 0 0 2.5px var(--pillLine,#ff9f0a);color:var(--pillTxt,#fff);font-weight:700;font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
+.study .d .dp{display:inline-block;margin-top:2px;padding:0 6px;border-radius:5px;background:var(--pillFill,rgba(255,149,0,.48));box-shadow:inset 0 0 0 2.5px var(--pillLine,#ff9f0a);color:var(--pillTxt,#fff);font-weight:700;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums}
 .study .d .ctag{color:var(--green,#30d158);font-weight:700;font-size:10px;letter-spacing:.3px}
 .study .meta{min-width:0;flex:1}
 .study .d .tml{color:var(--timeC,#64e0c8);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -6196,7 +6197,7 @@ aside{border-right:.5px solid var(--line);display:flex;flex-direction:column;min
 .study .gb.last{bottom:6px;border-bottom:2.5px solid var(--dayb,#ff9f0a);border-bottom-left-radius:6px}
 .study .gb i{position:absolute;z-index:1;left:-1.25px;top:50%;transform:translate(-50%,-50%);width:16px;height:16px;border-radius:50%;background:var(--dayb,#ff9f0a);color:#1c1c1e;font:800 10px/16px system-ui,sans-serif;font-style:normal;text-align:center}
 .study .gb i.even{top:100%}
-#list[data-ds="soft"] .study .d .dp,#list[data-ds="text"] .study .d .dp{background:none!important;box-shadow:none!important;color:var(--ldate,#e0a050)!important;font-weight:700;padding:0;font-size:12px}
+#list[data-ds="soft"] .study .d .dp,#list[data-ds="text"] .study .d .dp{background:none!important;box-shadow:none!important;color:var(--ldate,#e0a050)!important;font-weight:700;padding:0;font-size:13px}
 #list[data-ds="text"] .study .d .dp{color:#ff9f0a!important;font-weight:800}
 #list[data-ds="rect"] .study .d .dp{background:color-mix(in srgb,var(--ldate,#e0a050) 30%,transparent)!important;box-shadow:none!important;color:#ffd9a6!important;border-radius:4px}
 #list[data-pr="pane"] .study.on.pri{background:color-mix(in srgb,var(--tick,#b9a6e6) 10%,transparent)}
@@ -6210,7 +6211,7 @@ aside{border-right:.5px solid var(--line);display:flex;flex-direction:column;min
 .study .lkb{position:absolute;left:56px;top:0;font-size:13px;line-height:19px;padding:0 4px;border-radius:4px;background:#2c2c2e;opacity:0;cursor:pointer;transition:opacity .15s}
 .study:hover .lkb{opacity:.9}.study .lkb:hover{opacity:1}.study.lnk .lkb{opacity:1;background:var(--cur,#0a84ff)}.study.cur .lkb{display:none}
 body.dtext .strip .h .d.pill,body.dtext .strip .h .d.pill.new,body.dtext .strip .h .d.pill.new.prior,body.dtext .strip .h .d.pill.new.prior.recent{background:none!important;box-shadow:none!important;color:var(--dtxt,#ff9f0a)!important;font-weight:800;padding-left:0;padding-right:0}
-.study .d .tdp{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
+.study .d .tdp{display:inline-flex;align-items:baseline;gap:6px;flex:none;white-space:nowrap}
 .study .d .ctag+.tdp,.study .d .ltag+.tdp{flex-basis:100%;justify-content:flex-end}
 .strip .h .d .tm{color:var(--timeC,#64e0c8)!important;margin-left:0;margin-right:7px}
 body.dtext .strip.bigdate .h .d.pill{text-align:right}
@@ -6279,14 +6280,54 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
 
   // Popup state (per viewer page).
   let swSel = null;              // Set of selected study keys
-  // "Relevant only" lasts for the study it was switched on for and is never saved, so every new
-  // study starts with all its priors listed (a saved switch hid priors on later studies).
-  let swRelOnly = false, swRelUid = '';
-  function swRelSet(on) { swRelOnly = !!on; swRelUid = on ? histCurUid() : ''; }
-  function swRelCheck() {   // the viewer moved on to another study without reloading: show everything again
-    if (!swRelOnly) return;
+  // The study list's filters ("Relevant" and the modality buttons) last for the study they were
+  // switched on for and are never saved, so every new study starts with all its priors listed
+  // (a saved switch hid priors on later studies).
+  let swRelOnly = false, swFiltUid = '';
+  const swModSel = new Set();    // modality buttons switched on: CT, XR, US, MR
+  const swFiltOn = () => swRelOnly || swModSel.size > 0;
+  function swFiltOff() { swRelOnly = false; swModSel.clear(); swFiltUid = ''; }
+  function swFiltCheck() {   // the viewer moved on to another study without reloading: show everything again
+    if (!swFiltOn()) { swFiltUid = ''; return; }
     const u = histCurUid(); if (!u) return;
-    if (!swRelUid) swRelUid = u; else if (u !== swRelUid) swRelSet(false);
+    if (!swFiltUid) swFiltUid = u; else if (u !== swFiltUid) swFiltOff();
+  }
+  const SW_MOD_BTNS = ['CT', 'XR', 'US', 'MR', 'MG', 'NM'];
+  const SW_MOD_TIP = { XR: 'plain film and fluoroscopy', MG: 'mammography', NM: 'nuclear medicine and PET', CT: 'CT and PET' };
+  // XR = every plain-film and fluoroscopy code. A null code says nothing about the modality.
+  const SW_MOD_OF = { CT: 'CT', MR: 'MR', MRA: 'MR', US: 'US', IVUS: 'US', XR: 'XR', CR: 'XR', DX: 'XR', DR: 'XR', RG: 'XR', RF: 'XR', FL: 'XR', DF: 'XR', XA: 'XR', XF: 'XR',
+    MG: 'MG', NM: 'NM', PT: 'PET', PET: 'PET', BMD: 'other' };
+  // The buttons a study belongs to. OnePacs shows a study with several modalities as "CT, SR" in
+  // front of its name, with an empty modality box, so those codes are read from the name; with no
+  // usable code at all the words of the name decide. An empty set = can't tell.
+  // A PET exam belongs to both CT and NM, whether its codes or its name say it is one.
+  function swModGroups(s) {
+    const g = swModCodes(s);
+    if (g.delete('PET') || /\bPET\b/.test(String(s.desc || '').toUpperCase())) { g.add('CT'); g.add('NM'); }
+    return g;
+  }
+  function swModCodes(s) {
+    const of = (t) => new Set(String(t || '').toUpperCase().split(/[^A-Z]+/).map((c) => (Object.prototype.hasOwnProperty.call(SW_MOD_OF, c) ? SW_MOD_OF[c] : '')).filter(Boolean));
+    let g = of(s.mod); if (g.size) return g;
+    const d = String(s.desc || '').toUpperCase();
+    const lead = /^\s*[A-Z]{2,8}(?:\s*[,\\/]\s*[A-Z]{2,8})+(?=\s|$)/.exec(d);
+    if (lead) { g = of(lead[0]); if (g.size) return g; }
+    g = new Set();
+    if (/\bCTA?\b|\bCAT SCAN\b|COMPUTED TOMO/.test(d)) g.add('CT');
+    if (/\bMR[IAV]?\b|MAGNETIC RES/.test(d)) g.add('MR');
+    if (/\bUS\b|ULTRASOUND|SONOGRA|DOPPLER/.test(d)) g.add('US');
+    if (/\bMG\b|MAMMO|TOMOSYNTHESIS/.test(d)) g.add('MG');
+    if (/\bNM\b|NUCLEAR|SCINTIGRA|\bSPECT\b|\bBONE SCAN\b|\bHIDA\b|GASTRIC EMPTYING/.test(d)) g.add('NM');
+    if (!g.size && /\b(XR|X-?RAYS?|CR|DX|RF|FL|FLUORO\w*|RADIOGRAPH\w*|PORTABLE|\d+ VIEWS?|BARIUM|ESOPHAGRAM|UPPER GI|UGI|SWALLOW|CYSTOGRAM|VCUG|HYSTEROSALPINGOGRAM|HSG)\b/.test(d)) g.add('XR');
+    return g;
+  }
+  // The current, linked and ticked studies always stay; so does a prior whose modality can't be told.
+  function swFiltShows(s) {
+    if (s.current || s.linked || swSel.has(s.key)) return true;
+    if (swRelOnly && !s.relevant) return false;
+    if (!swModSel.size) return true;
+    const g = swModGroups(s);
+    return !g.size || [...g].some((m) => swModSel.has(m));
   }
   // A study date the way the series window shows it (cfg.swDateFmt); text that isn't a date stays as it is.
   function swDateShow(text) {
@@ -6320,9 +6361,9 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     } catch (e) {}
     doc.body.innerHTML =
       '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay">' + swQlayHtml() + '</div><div id="map"></div><button id="crb" type="button" hidden></button></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
-      '<main><aside><div class="ah"><span>Studies</span><button id="rbtn" title="Show only priors of the same body region as the current study. Turns itself off for the next study."><span class="sw"></span>Relevant only</button></div><div id="list"></div></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
+      '<main><aside><div class="ah">' + SW_MOD_BTNS.map((m) => '<button class="mbtn" data-m="' + m + '" aria-pressed="false" title="Show only ' + (SW_MOD_TIP[m] || m) + ' priors. Pick more than one if you like. Turns itself off for the next study.">' + m + '</button>').join('') + '<button id="rbtn" title="Show only priors of the same body region as the current study. Turns itself off for the next study.">Relevant</button></div><div id="list"></div><button id="hidn" title="Show every prior again"></button></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
       '<section id="strips"></section></main></div><div id="toast"></div>';
-    swSel = null; swExpandedByUs = new Set(); swRelSet(false);
+    swSel = null; swExpandedByUs = new Set(); swFiltOff();
     // Fill the left or right half of the screen the window is on.
     doc.getElementById('snap').addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
@@ -6331,7 +6372,10 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       try { w.moveTo(b.dataset.h === 'l' ? L : L + W, T); w.resizeTo(W, H); } catch (er) { log('half screen: ' + er.message); }
     });
     const rbtn = doc.getElementById('rbtn');
-    rbtn.addEventListener('click', () => { swRelSet(!swRelOnly); swRender(); swToast(swRelOnly ? 'Showing relevant priors only, for this study' : 'Showing all studies'); });
+    const filtToast = () => { const m = SW_MOD_BTNS.filter((x) => swModSel.has(x)).join(', '); swToast(swFiltOn() ? 'Showing ' + (swRelOnly ? 'relevant ' : '') + (m ? m + ' ' : '') + 'priors only, for this study' : 'Showing all studies'); };
+    rbtn.addEventListener('click', () => { swRelOnly = !swRelOnly; swRender(); filtToast(); });
+    for (const b of doc.querySelectorAll('.mbtn')) b.addEventListener('click', () => { const m = b.dataset.m; if (!swModSel.delete(m)) swModSel.add(m); swRender(); filtToast(); });
+    doc.getElementById('hidn').addEventListener('click', () => { swFiltOff(); swRender(); filtToast(); });
     const abtn = doc.getElementById('abtn');
     abtn.classList.toggle('on', cfg.swAlign !== false);
     abtn.addEventListener('click', () => { cfg.swAlign = cfg.swAlign === false; save(); abtn.classList.toggle('on', cfg.swAlign); swFlip(() => swRender()); swToast(cfg.swAlign ? 'Aligned: ' + swGroups().map((g) => SW_GROUP_NAMES[g]).join(', ') : 'Original order (or your own)'); });
@@ -6551,9 +6595,15 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
       if (prior) swSel.add(prior.key);
       for (const s of studies) if (swSel.has(s.key)) swEnsureOpen(s);
     }
-    swRelCheck();
-    { const rb = doc.getElementById('rbtn'); if (rb) rb.classList.toggle('on', swRelOnly); }
-    const shown = swRelOnly ? studies.filter((s) => s.relevant || swSel.has(s.key)) : studies;
+    swFiltCheck();
+    const shown = swFiltOn() ? studies.filter(swFiltShows) : studies;
+    {
+      const rb = doc.getElementById('rbtn'); if (rb) rb.classList.toggle('on', swRelOnly);
+      const have = new Set(swModSel); for (const s of studies) if (!s.current) for (const m of swModGroups(s)) have.add(m);
+      for (const b of doc.querySelectorAll('.mbtn')) { const on = swModSel.has(b.dataset.m); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.classList.toggle('nil', !have.has(b.dataset.m)); }
+      const h = doc.getElementById('hidn'), n = studies.length - shown.length;
+      if (h) { h.classList.toggle('on', n > 0); h.textContent = n > 0 ? n + (n === 1 ? ' prior' : ' priors') + ' hidden \u00b7 Show all' : ''; }
+    }
     // v3.39: studies from the same day get a bracket in the left margin with their count (cfg.swDayBracket).
     const dayPos = new Map();
     if (cfg.swDayBracket !== false) {
@@ -8456,7 +8506,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     return best;
   }
   // Position of every image of a series, as a function of its index; null if it can't be told.
-  // v4.29.1: the viewer knows no positions for a series that was never in a pane. They then come from
+  // v4.30.1: the viewer knows no positions for a series that was never in a pane. They then come from
   // the loaded images themselves (the first and last are fetched, see fvGeoFetch), and the ones in
   // between are filled in evenly. Before, the link had to wait until enough images had been seen.
   const fvLines = new Map();
@@ -8584,7 +8634,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const k = fvNearest(s.ids.length, fvLine(s.ids, s.insts), L.n, fvDot(g.c, L.n) + L.off);
     if (k >= 0 && k !== s.i) fvShow(k, true);
   }
-  // v4.29.1 (owner): while linked, W/L goes both ways too, by preset, drag or menu, wherever it is
+  // v4.30.1 (owner): while linked, W/L goes both ways too, by preset, drag or menu, wherever it is
   // changed. Same rules as between the panes: the setting is on, same kind of images, no color.
   const fvWlWith = (info) => { const s = FV.st, L = FV.link; return !!(fvDoc() && s && s.img && !s.img.color && L && L.ref && cfg.wlSync && cfg.enabled && info && !info.color && info.modality && String(info.modality).toUpperCase() === s.modality); };
   function fvWlPush() {

@@ -157,7 +157,7 @@ const extra = `
     R.check('T51.27 comparison ticking off: nothing is ticked', (await t.clicks()).length === 0, await t.clicks());
     await t.ctx.close();
   }
-  // v4.29.1: linked right away also when the viewer has no positions for the series; W/L both ways.
+  // v4.30.1: linked right away also when the viewer has no positions for the series; W/L both ways.
   {
     const t = await fresh({}); const { vp } = t;
     await vp.evaluate(() => { window.__BARE = '1.2.3.7'; });
