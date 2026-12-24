@@ -23,6 +23,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
       S(9, 'May 06, 2025 08:00:00 CDT', '20250506', '080000', 'PT, CT', 'SKULL TO THIGH'),
       S(10, 'Apr 02, 2025 08:00:00 CDT', '20250402', '080000', 'MG', 'MAMMO SCREENING'),
       S(11, 'Apr 01, 2025 08:00:00 CDT', '20250401', '080000', 'NM', 'WHOLE BODY'),
+      S(12, 'Mar 01, 2025 08:00:00 CST', '20250301', '080000', 'BMD', 'AXIAL SKELETON'),
       S(8, 'Mar 04, 2024 09:10:00 CST', '20240304', '091000', 'CT', 'CT SPINE LUMBAR'),
     ];
     window.__MOCK_PANES = [[0, 0], [0, 0], [0, 0], [0, 0]];
@@ -40,7 +41,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
     await sleep(2500);
     return { vp, pop };
   };
-  const NAMES = ['CHEST AP', 'RENAL', 'CTA', 'MRA', 'ESOPHAGRAM', 'OUTSIDE', 'SKULL', 'MAMMO', 'WHOLE', 'SPINE'];
+  const NAMES = ['CHEST AP', 'RENAL', 'CTA', 'MRA', 'ESOPHAGRAM', 'OUTSIDE', 'SKULL', 'MAMMO', 'WHOLE', 'AXIAL', 'SPINE'];
   const look = async (pop) => {
     const r = await pop.evaluate(() => {
       const h = document.getElementById('hidn');
@@ -73,15 +74,15 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   let w = await row();
   R.check('T52a a button for each modality among the priors, in one row; Relevant looks the same', w.text === 'CT,XR,US,MR,MG,NM' && w.oneRow && w.alike && w.inside, w);
   r = await mod(pop, 'CT');
-  R.check('T52a CT: also "CT, OT"; the current study and the unknown modality stay', r.on === 'CT' && r.list === 'CHEST AP|CTA|OUTSIDE|SKULL|SPINE' && r.hidden === '5 priors hidden \u00b7 Show all', r);
+  R.check('T52a CT: also "CT, OT"; the current study and the unknown modality stay', r.on === 'CT' && r.list === 'CHEST AP|CTA|OUTSIDE|SKULL|SPINE' && r.hidden === '6 priors hidden \u00b7 Show all', r);
   r = await mod(pop, 'US');
   R.check('T52a CT and US together, "US, SR" counts as US', r.on === 'CT US' && r.list === 'CHEST AP|RENAL|CTA|OUTSIDE|SKULL|SPINE', r);
   await mod(pop, 'CT'); await mod(pop, 'US'); r = await mod(pop, 'XR');
-  R.check('T52a XR covers fluoroscopy', r.on === 'XR' && r.list === 'CHEST AP|ESOPHAGRAM|OUTSIDE', r);
+  R.check('T52a XR covers fluoroscopy', r.on === 'XR' && r.list === 'CHEST AP|ESOPHAGRAM|OUTSIDE|AXIAL', r);
   await mod(pop, 'XR'); r = await mod(pop, 'MR');
   R.check('T52a MR', r.on === 'MR' && r.list === 'CHEST AP|MRA|OUTSIDE', r);
   await mod(pop, 'MR'); r = await mod(pop, 'MG');
-  R.check('T52a MG', r.on === 'MG' && r.list === 'CHEST AP|OUTSIDE|MAMMO', r);
+  R.check('T52a MG', r.on === 'MG' && r.list === 'CHEST AP|OUTSIDE|MAMMO|AXIAL', r);
   await mod(pop, 'MG'); r = await mod(pop, 'NM');
   R.check('T52a NM also lists the PET exam, as CT does', r.on === 'NM' && r.list === 'CHEST AP|OUTSIDE|SKULL|WHOLE', r);
   r = await press(pop, '#hidn');
@@ -112,7 +113,9 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   await only([0, 1, 2, 3, 4]); w = await row();
   R.check('T52c only the modalities among the priors have a button, all in one row with Relevant', w.text === 'CT,XR,MR' && w.relSameRow && w.inside, w);
   console.log('T52d which button a study belongs to');
-  const CASES = [['CR', '', 'XR'], ['DX', '', 'XR'], ['DR', '', 'XR'], ['RG', '', 'XR'], ['RF', '', 'XR'], ['XA', '', 'XR'], ['', 'DX, PR XR CHEST AP', 'XR'], ['PT, CT', 'PET', 'CT+NM'], ['PT', 'SKULL TO THIGH', 'CT+NM'], ['CT', 'PET/CT WHOLE BODY', 'CT+NM'], ['', 'PT, CT SKULL TO THIGH', 'CT+NM'], ['', 'PET WHOLE BODY', 'CT+NM'], ['NM, CT', 'SPECT', 'CT+NM'], ['MG, SR', '', 'MG'], ['', 'MAMMO SCREENING', 'MG'], ['', 'NM BONE SCAN', 'NM'], ['BMD', 'DEXA', 'other'], ['', 'CT, SR HEAD^TRAUMA', 'CT'], ['SR', 'CT ABDOMEN', 'CT'], ['', 'CHEST, PA AND LATERAL 2 VIEWS', 'XR'], ['MG', 'MAMMO', 'MG'], ['NM', 'BONE SCAN', 'NM'], ['', 'MR ARTHROGRAM', 'MR'], ['OT', 'SCAN', ''], ['', '', '']];
+  const CASES = [['CR', '', 'XR'], ['DX', '', 'XR'], ['DR', '', 'XR'], ['RG', '', 'XR'], ['RF', '', 'XR'], ['XA', '', 'XR'], ['', 'DX, PR XR CHEST AP', 'XR'], ['PT, CT', 'PET', 'CT+NM'], ['PT', 'SKULL TO THIGH', 'CT+NM'], ['CT', 'PET/CT WHOLE BODY', 'CT+NM'], ['', 'PT, CT SKULL TO THIGH', 'CT+NM'], ['', 'PET WHOLE BODY', 'CT+NM'], ['NM, CT', 'SPECT', 'CT+NM'], ['MG, SR', '', 'MG'], ['', 'MAMMO SCREENING', 'MG'], ['', 'NM BONE SCAN', 'NM'], ['BMD', '', 'MG+XR'], ['DX', 'DEXA AXIAL SKELETON', 'MG+XR'], ['OT', 'BONE DENSITY STUDY', 'MG+XR'], ['', 'BONE MINERAL DENSITOMETRY', 'MG+XR'], ['ES', 'COLONOSCOPY', ''], ['XC', 'WOUND PHOTO', ''], ['ECG', 'RESTING', ''],
+    ['US', 'BREAST LIMITED LEFT', 'MG+US'], ['', 'US, SR BREAST COMPLETE', 'MG+US'], ['MR', 'BREASTS W/ + W/O', 'MG+MR'], ['', 'MRI BREAST BILATERAL', 'MG+MR'], ['CT', 'BREAST', 'CT'],
+    ['CT', 'CT ANGIOGRAPHY CHEST', 'CT'], ['CT, XA', 'CTA HEAD', 'CT'], ['', 'CT, XA CT ANGIO ABDOMEN', 'CT'], ['XA', 'ANGIOGRAM CT RUNOFF', 'CT'], ['', 'CTA NECK', 'CT'], ['XA', 'RENAL ANGIOGRAM', 'XR'], ['', 'CT, XA RENAL ANGIOGRAM', 'CT+XR'], ['MR', 'MR ANGIOGRAM NECK', 'MR'], ['IVUS', 'CORONARY', 'US'], ['PT, MR', 'PET/MR BRAIN', 'CT+MR+NM'], ['', 'CT, SR HEAD^TRAUMA', 'CT'], ['SR', 'CT ABDOMEN', 'CT'], ['', 'CHEST, PA AND LATERAL 2 VIEWS', 'XR'], ['MG', 'MAMMO', 'MG'], ['NM', 'BONE SCAN', 'NM'], ['', 'MR ARTHROGRAM', 'MR'], ['OT', 'SCAN', ''], ['', '', '']];
   const got = await vp.evaluate((cs) => cs.map(([m, desc]) => [...window.__T.swModGroups({ mod: m, desc })].sort().join('+')), CASES);
   R.check('T52d codes, combined codes and names', got.every((g, i) => g === CASES[i][2]), got);
 

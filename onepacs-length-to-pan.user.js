@@ -6287,24 +6287,30 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     if (!swFiltUid) swFiltUid = u; else if (u !== swFiltUid) swFiltOff();
   }
   const SW_MOD_BTNS = ['CT', 'XR', 'US', 'MR', 'MG', 'NM'];
-  const SW_MOD_TIP = { XR: 'plain film and fluoroscopy', MG: 'mammography', NM: 'nuclear medicine and PET', CT: 'CT and PET' };
+  const SW_MOD_LEAD = /^\s*[A-Z]{2,8}(?:\s*[,\\/]\s*[A-Z]{2,8})+(?=\s|$)/;   // the "CT, SR" in front of a name
+  const SW_MOD_TIP = { XR: 'plain film, fluoroscopy and bone density', MG: 'mammography, breast ultrasound, breast MRI and bone density', NM: 'nuclear medicine and PET', CT: 'CT and PET' };
   // XR = every plain-film and fluoroscopy code. A null code says nothing about the modality.
   const SW_MOD_OF = { CT: 'CT', MR: 'MR', MRA: 'MR', US: 'US', IVUS: 'US', XR: 'XR', CR: 'XR', DX: 'XR', DR: 'XR', RG: 'XR', RF: 'XR', FL: 'XR', DF: 'XR', XA: 'XR', XF: 'XR',
-    MG: 'MG', NM: 'NM', PT: 'PET', PET: 'PET', BMD: 'other' };
+    MG: 'MG', NM: 'NM', PT: 'PET', PET: 'PET', BMD: 'BMD', DXA: 'BMD', DEXA: 'BMD' };
   // The buttons a study belongs to. OnePacs shows a study with several modalities as "CT, SR" in
   // front of its name, with an empty modality box, so those codes are read from the name; with no
   // usable code at all the words of the name decide. An empty set = can't tell.
-  // A PET exam belongs to both CT and NM, whether its codes or its name say it is one.
+  // A PET exam belongs to both CT and NM, and a bone density exam to both MG and XR, whether the
+  // codes or the name say it is one. Breast ultrasound and MRI belong to MG as well. CT angiography is
+  // CT only, even when it carries an angiography code.
   function swModGroups(s) {
-    const g = swModCodes(s);
-    if (g.delete('PET') || /\bPET\b/.test(String(s.desc || '').toUpperCase())) { g.add('CT'); g.add('NM'); }
+    const g = swModCodes(s), d = String(s.desc || '').toUpperCase();
+    if (g.delete('PET') || /\bPET\b/.test(d)) { g.add('CT'); g.add('NM'); }
+    if (g.delete('BMD') || /\b(DEXA|DXA|BMD)\b|BONE (MINERAL )?DENSI/.test(d)) { g.add('MG'); g.add('XR'); }
+    if ((g.has('US') || g.has('MR')) && /\bBREASTS?\b/.test(d)) g.add('MG');
+    if (/\bCTA\b|\bCT\b.*\bANGIO|\bANGIO.*\bCT\b/.test(d.replace(SW_MOD_LEAD, ''))) { g.delete('XR'); g.add('CT'); }
     return g;
   }
   function swModCodes(s) {
     const of = (t) => new Set(String(t || '').toUpperCase().split(/[^A-Z]+/).map((c) => (Object.prototype.hasOwnProperty.call(SW_MOD_OF, c) ? SW_MOD_OF[c] : '')).filter(Boolean));
     let g = of(s.mod); if (g.size) return g;
     const d = String(s.desc || '').toUpperCase();
-    const lead = /^\s*[A-Z]{2,8}(?:\s*[,\\/]\s*[A-Z]{2,8})+(?=\s|$)/.exec(d);
+    const lead = SW_MOD_LEAD.exec(d);
     if (lead) { g = of(lead[0]); if (g.size) return g; }
     g = new Set();
     if (/\bCTA?\b|\bCAT SCAN\b|COMPUTED TOMO/.test(d)) g.add('CT');
