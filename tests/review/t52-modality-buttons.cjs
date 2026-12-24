@@ -63,13 +63,15 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   let { vp, pop } = await open();
   let r = await look(pop);
   R.check('T52a all off at the start, every study listed', r.list === ALL && r.on === '' && r.hidden === '', r);
-  const row = await pop.evaluate(() => {
-    const b = [...document.querySelectorAll('.mbtn')].map((x) => ({ t: x.textContent, r: x.getBoundingClientRect(), cut: x.scrollWidth > x.clientWidth + 1 }));
-    const a = document.querySelector('aside').getBoundingClientRect(), rel = document.getElementById('rbtn').getBoundingClientRect();
-    return { text: b.map((x) => x.t).join(), oneRow: b.every((x) => x.r.top === b[0].r.top), narrowest: Math.min(...b.map((x) => x.r.width)), cut: b.some((x) => x.cut),
-      inside: b.every((x) => x.r.right <= a.right) && rel.right <= a.right, below: rel.top >= b[0].r.bottom, head: document.querySelector('.ah').offsetHeight };
+  const row = () => pop.evaluate(() => {
+    const box = (x) => x.getBoundingClientRect();
+    const b = [...document.querySelectorAll('.mbtn')].filter((x) => x.offsetWidth), rel = document.getElementById('rbtn'), right = box(document.querySelector('aside')).right;
+    const look = (x) => { const c = getComputedStyle(x); return [c.backgroundColor, c.fontSize, c.fontWeight, c.borderRadius, x.offsetHeight].join(); };
+    return { text: b.map((x) => x.textContent).join(), oneRow: b.every((x) => box(x).top === box(b[0]).top), relSameRow: box(rel).top === box(b[0]).top,
+      alike: look(rel) === look(b[0]) && !rel.children.length, inside: [...b, rel].every((x) => box(x).right <= right && x.scrollWidth <= x.clientWidth + 1) };
   });
-  R.check('T52a the six modalities share one row, Relevant right below', row.text === 'CT,XR,US,MR,MG,NM' && row.oneRow && row.narrowest >= 30 && !row.cut && row.inside && row.below && row.head < 75, row);
+  let w = await row();
+  R.check('T52a a button for each modality among the priors, in one row; Relevant looks the same', w.text === 'CT,XR,US,MR,MG,NM' && w.oneRow && w.alike && w.inside, w);
   r = await mod(pop, 'CT');
   R.check('T52a CT: also "CT, OT"; the current study and the unknown modality stay', r.on === 'CT' && r.list === 'CHEST AP|CTA|OUTSIDE|SKULL|SPINE' && r.hidden === '5 priors hidden \u00b7 Show all', r);
   r = await mod(pop, 'US');
@@ -85,6 +87,7 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   r = await press(pop, '#hidn');
   R.check('T52a "Show all" switches everything off', r.list === ALL && r.on === '' && r.hidden === '', r);
 
+  const only = async (n) => { await vp.evaluate((n) => { document.querySelectorAll('.studyBrowserItem').forEach((it, i) => { if (!n.includes(i)) it.remove(); }); }, n); await sleep(5000); await vp.evaluate(() => window.__T.swRender()); await sleep(400); };
   console.log('T52b with Relevant, and a ticked prior');
   await press(pop, '#rbtn'); r = await mod(pop, 'CT');
   R.check('T52b Relevant + CT: only the chest CT', r.rel && r.list === 'CHEST AP|CTA', r);
@@ -105,6 +108,9 @@ const prelude = fs.readFileSync(__dirname + '/viewer-prelude.js', 'utf8');
   r = await look(pop);
   R.check('T52c another current study on the same page turns them off', r.on === '' && r.list.split('|').length === NAMES.length, r);
 
+  // left: US (now the current study, so no button for it), XR, CT, MR, RF
+  await only([0, 1, 2, 3, 4]); w = await row();
+  R.check('T52c only the modalities among the priors have a button, all in one row with Relevant', w.text === 'CT,XR,MR' && w.relSameRow && w.inside, w);
   console.log('T52d which button a study belongs to');
   const CASES = [['CR', '', 'XR'], ['DX', '', 'XR'], ['DR', '', 'XR'], ['RG', '', 'XR'], ['RF', '', 'XR'], ['XA', '', 'XR'], ['', 'DX, PR XR CHEST AP', 'XR'], ['PT, CT', 'PET', 'CT+NM'], ['PT', 'SKULL TO THIGH', 'CT+NM'], ['CT', 'PET/CT WHOLE BODY', 'CT+NM'], ['', 'PT, CT SKULL TO THIGH', 'CT+NM'], ['', 'PET WHOLE BODY', 'CT+NM'], ['NM, CT', 'SPECT', 'CT+NM'], ['MG, SR', '', 'MG'], ['', 'MAMMO SCREENING', 'MG'], ['', 'NM BONE SCAN', 'NM'], ['BMD', 'DEXA', 'other'], ['', 'CT, SR HEAD^TRAUMA', 'CT'], ['SR', 'CT ABDOMEN', 'CT'], ['', 'CHEST, PA AND LATERAL 2 VIEWS', 'XR'], ['MG', 'MAMMO', 'MG'], ['NM', 'BONE SCAN', 'NM'], ['', 'MR ARTHROGRAM', 'MR'], ['OT', 'SCAN', ''], ['', '', '']];
   const got = await vp.evaluate((cs) => cs.map(([m, desc]) => [...window.__T.swModGroups({ mod: m, desc })].sort().join('+')), CASES);

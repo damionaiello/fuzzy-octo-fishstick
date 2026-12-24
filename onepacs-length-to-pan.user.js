@@ -6058,12 +6058,7 @@ header{position:relative;display:flex;flex-direction:column;gap:10px;padding:10p
 @keyframes pop{0%{opacity:0;transform:scale(.6)}30%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1)}}
 @keyframes shake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 #lbtn{flex:none;display:inline-flex;align-items:center;gap:6px;border:0;border-radius:7px;padding:4px 10px;background:rgba(118,118,128,.24);color:var(--txt);font:500 12px/1.2 inherit;font-family:inherit;cursor:pointer;transition:background .15s}
-#rbtn{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:7px;padding:3px 8px;background:rgba(118,118,128,.24);color:var(--txt);font:500 11px/1.2 inherit;font-family:inherit;text-transform:none;letter-spacing:0;cursor:pointer}
-#rbtn:hover{background:rgba(118,118,128,.36)}
-#rbtn .sw,#abtn .sw{position:relative;width:22px;height:13px;border-radius:7px;background:#48484a;transition:background .18s var(--ease)}
-#rbtn .sw::after{content:"";position:absolute;left:1.5px;top:1.5px;width:10px;height:10px;border-radius:50%;background:#fff;transition:transform .18s var(--ease)}
-#rbtn.on .sw{background:#30d158}
-#rbtn.on .sw::after{transform:translateX(9px)}
+#abtn .sw{position:relative;width:22px;height:13px;border-radius:7px;background:#48484a;transition:background .18s var(--ease)}
 .study.hide{display:none}
 #abtn{flex:none;display:inline-flex;align-items:center;gap:6px;border:0;border-radius:7px;padding:4px 10px;background:rgba(118,118,128,.24);color:var(--txt);font:500 12px/1.2 inherit;font-family:inherit;cursor:pointer}
 #abtn:hover{background:rgba(118,118,128,.36)}
@@ -6138,12 +6133,11 @@ main{display:grid;grid-template-columns:var(--asideW,260px) minmax(0,1fr);min-he
 #vgrip:hover::after,#vgrip.on::after{background:var(--blue);height:64px}
 body.resizing-x{cursor:ew-resize}body.resizing-x *{user-select:none}
 aside{border-right:.5px solid var(--line);display:flex;flex-direction:column;min-height:0}
-.ah{display:flex;flex-wrap:wrap;align-items:center;gap:6px 4px;padding:10px 8px 6px 12px}
-.mbtn{flex:1 1 0;min-width:0;border:0;border-radius:7px;padding:5px 0;text-align:center;background:rgba(118,118,128,.24);color:var(--txt);font:600 11px/1.2 inherit;font-family:inherit;cursor:pointer}
-.mbtn:hover{background:rgba(118,118,128,.4)}.mbtn.nil{opacity:.45}.mbtn.on{background:var(--blue);color:#fff;opacity:1}
-.ah .mrow{display:flex;gap:4px;flex:1 0 100%}
-.ah>span{letter-spacing:.06em;text-transform:uppercase;color:var(--sub)}
-.ah #rbtn{margin-left:auto}
+.ah{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:10px 8px 6px 12px}
+.mbtn,#rbtn{border:0;border-radius:7px;padding:5px 5px;background:rgba(118,118,128,.24);color:var(--txt);font:600 11px/1.2 inherit;font-family:inherit;text-align:center;cursor:pointer}
+.mbtn{flex:1 0 auto;max-width:40px}.mbtn.nil{display:none}
+.mbtn:hover,#rbtn:hover{background:rgba(118,118,128,.4)}.mbtn.on,#rbtn.on{background:var(--blue);color:#fff}
+#rbtn{margin-left:auto}
 #hidn{display:none;flex:none;margin:4px 12px 10px;border:0;border-radius:7px;padding:6px 8px;background:rgba(118,118,128,.24);color:var(--txt);font:600 11.5px/1.2 inherit;font-family:inherit;cursor:pointer}
 #hidn.on{display:block}#hidn:hover{background:rgba(118,118,128,.4)}
 .seg{display:flex;margin:12px;padding:2px;border-radius:8px;background:rgba(118,118,128,.24);position:relative}
@@ -6361,7 +6355,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     } catch (e) {}
     doc.body.innerHTML =
       '<div id="app"><header><div id="bar"><span class="t">Series</span><button id="abtn" title="Sort every study\u2019s series the same way (axial, sagittal, coronal, MIPs and other, scouts, paperwork last; change it in \u2699). Drag a thumbnail to change that study\u2019s order; Page Up/Down follows it."><span class="sw"></span>Align views</button><button id="lbtn" title="Change the viewer layout"><span class="gi"><i></i><i></i><i></i><i></i></span>Layout</button><span class="s" id="hs"></span><span id="snap"><button data-h="l" title="Fill the left half of this screen"><i class="hl"></i></button><button data-h="r" title="Fill the right half of this screen"><i class="hr"></i></button></span></div><div id="mapwrap"><div id="qlay">' + swQlayHtml() + '</div><div id="map"></div><button id="crb" type="button" hidden></button></div><div id="grip" title="Drag to resize the pane map"></div></header>' +
-      '<main><aside><div class="ah"><div class="mrow">' + SW_MOD_BTNS.map((m) => '<button class="mbtn" data-m="' + m + '" aria-pressed="false" title="Show only ' + (SW_MOD_TIP[m] || m) + ' priors. Pick more than one if you like. Turns itself off for the next study.">' + m + '</button>').join('') + '</div><span>Studies</span><button id="rbtn" title="Show only priors of the same body region as the current study. Turns itself off for the next study."><span class="sw"></span>Relevant</button></div><div id="list"></div><button id="hidn" title="Show every prior again"></button></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
+      '<main><aside><div class="ah">' + SW_MOD_BTNS.map((m) => '<button class="mbtn" data-m="' + m + '" aria-pressed="false" title="Show only ' + (SW_MOD_TIP[m] || m) + ' priors. Pick more than one if you like. Turns itself off for the next study.">' + m + '</button>').join('') + '<button id="rbtn" title="Show only priors of the same body region as the current study. Turns itself off for the next study.">Relevant</button></div><div id="list"></div><button id="hidn" title="Show every prior again"></button></aside><div id="vgrip" title="Drag to resize the study list (double-click to reset)"></div>' +
       '<section id="strips"></section></main></div><div id="toast"></div>';
     swSel = null; swExpandedByUs = new Set(); swFiltOff();
     // Fill the left or right half of the screen the window is on.
@@ -6599,7 +6593,7 @@ aside{border-right:0;border-bottom:.5px solid var(--line)}
     const shown = swFiltOn() ? studies.filter(swFiltShows) : studies;
     {
       const rb = doc.getElementById('rbtn'); if (rb) rb.classList.toggle('on', swRelOnly);
-      const have = new Set(); for (const s of studies) for (const m of swModGroups(s)) have.add(m);
+      const have = new Set(swModSel); for (const s of studies) if (!s.current) for (const m of swModGroups(s)) have.add(m);
       for (const b of doc.querySelectorAll('.mbtn')) { const on = swModSel.has(b.dataset.m); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.classList.toggle('nil', !have.has(b.dataset.m)); }
       const h = doc.getElementById('hidn'), n = studies.length - shown.length;
       if (h) { h.classList.toggle('on', n > 0); h.textContent = n > 0 ? n + (n === 1 ? ' prior' : ' priors') + ' hidden \u00b7 Show all' : ''; }
