@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.30.3
+// @version      4.31.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.30.3';
+  const SCRIPT_VERSION = '4.31.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -216,6 +216,7 @@
     currentSeriesKeys: true,    // Page Up/Down on the CURRENT study also follows the series window order (Align views); off = OnePacs's own order
     wheelSeries: true,          // v3.69: mouse wheel = Page Up/Down on a pane whose series has ONE image (plain films)
     seriesArrows: true,         // v4.23.0 (the radiologist's sketch): outline up/down arrows at the right side of every pane, one click = previous/next series
+    seriesArrowsPlace: 'side',  // v4.31.0 (owner): 'side' = up/down at the right side; 'top' = left/right at the top, either side of center
     seriesArrowsSize: 100,      // v4.27.0 (owner): size of the series arrows, % (100 = 54 px wide arrows)
     wheelSeriesMod: 'shift',    // v3.69: hold this key + wheel to step series on ANY pane (stacks too): 'shift' | 'alt' | 'off'
     paneDatePill: true,         // orange pill on the study date in each viewer pane's overlay
@@ -2567,7 +2568,8 @@
       { k: 'priorSeriesKeys', label: 'Page Up/Down steps through a prior’s series', type: 'bool' },
       { k: 'currentSeriesKeys', label: 'Page Up/Down on the current study follows the series window order', type: 'bool', help: 'The same order as the series window (Align views or your drags), so paperwork comes last. Off: OnePacs\u2019s own order.' },
       { k: 'priorsFollow', label: 'Priors follow Page Up/Down on the current study', type: 'select', opts: [['link', 'Only while Link is on'], ['always', 'Always'], ['off', 'Off']] },
-      { k: 'seriesArrows', label: 'Up and down series arrows on every pane', type: 'bool', apply: () => { try { navTick(); } catch (e) {} }, help: 'Outline arrows inside the right edge. Up = previous series, down = next series, the same steps as Page Up / Page Down.' },
+      { k: 'seriesArrows', label: 'Series arrows on every pane', type: 'bool', apply: () => { try { navTick(); } catch (e) {} }, help: 'Outline arrows. Up or left = previous series, down or right = next series, the same steps as Page Up / Page Down.' },
+      { k: 'seriesArrowsPlace', label: 'Where the series arrows sit', type: 'select', opts: [['side', 'Right side, up and down'], ['top', 'Top, left and right of center']], apply: () => { try { navTick(); } catch (e) {} }, help: 'At the top they can be clicked with your eyes still on the image. They move down a little to stay off text there.' },
       { k: 'seriesArrowsSize', label: 'Size of the series arrows', type: 'num', min: 50, max: 200, step: 5, unit: '%', apply: () => { try { navTick(); } catch (e) {} }, help: 'Changes on the panes as you slide. Very small panes keep them smaller.' },
       { k: 'wheelSeries', label: 'Mouse wheel steps series on one-image series (plain films)', type: 'bool', help: 'Wheel down = Page Down (next series), wheel up = Page Up, on a pane whose series has only one image. Stacks keep scrolling slices.' },
       { k: 'wheelSeriesMod', label: 'Hold this key + wheel to step series on any pane (CT/MR too)', type: 'select', opts: [['shift', 'Shift'], ['alt', 'Alt'], ['off', 'Off']] },
@@ -2775,7 +2777,7 @@
       { t: 'Two-button drags', d: 'Hold two mouse buttons on an image and drag.', ids: ['L:Wheel + right drag', 'L:Left + right drag', 'invertZoom'] },
       { t: 'Rotate', d: 'Turn an image freely with the mouse.', ids: ['freeRotate', 'rotateSnapDeg', 'rotateMagnet', 'rotateDblReset', 'L:Straighten every pane (0°)'] },
       { t: 'Cobb angle', d: 'Lines along the endplates of a spine film, and the angle between them. A display aid: nothing is saved to the study.', ids: ['cobbTool', 'cobbAfter', 'cobbLook', 'L:Remove every Cobb line'] },
-      { t: 'Series arrows', d: 'Change series with a click, without the keyboard or extra mouse buttons.', ids: ['seriesArrows', 'seriesArrowsSize'] },
+      { t: 'Series arrows', d: 'Change series with a click, without the keyboard or extra mouse buttons.', ids: ['seriesArrows', 'seriesArrowsPlace', 'seriesArrowsSize'] },
       { t: 'Scrolling and annotations', d: 'Backwards scrolling and easier right-clicks on measurements.', ids: ['L:Flip scroll', 'annotationHaloPx'] },
     ] },
     { id: 'keys', icon: '⌨', name: 'Keyboard', desc: 'Keys this script adds, and your own OnePacs shortcuts. The two lists are kept in step.', sections: [
@@ -11135,6 +11137,37 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   // ---------------------------------------------------------------------------
   const SNV = { els: new Map(), css: false };   // pane number -> element (OHIF may swap a pane's element on a load)
   const SNAV = { w: 66, inset: 28, h: 132 };    // v4.27.0 (the radiologist): arrows and their click area 1.5x as wide (54 px, was 36). inset: OnePacs's slice slider sits at the pane's right edge
+  const SNAV_TOP = { w: 62, h: 54, gap: 92, inset: 10 };   // v4.31.0: the pair at the top; the gap leaves room for the image's own top letter
+  // The place at the top for the left/right pair: as high as the text there allows, else a bit smaller.
+  function navTopSpot(pane, r, k) {
+    const busy = [], add = (q) => { if (q.width > 0 && q.height > 0 && q.bottom > r.top && q.top < r.top + r.height / 2 && q.right > r.left && q.left < r.right) busy.push({ l: q.left - 4, t: q.top - 4, r: q.right + 4, b: q.bottom + 4 }); };
+    let root = pane; for (let i = 0; i < 5 && root.parentElement && !root.querySelector('.imageViewerViewportOverlay'); i++) root = root.parentElement;
+    const range = document.createRange();
+    for (const x of root.querySelectorAll('*')) {
+      if (x.children.length || x.closest('[data-pan-revert-ui]') || x.classList.contains('prv-hist-hide') || !(x.textContent || '').trim()) continue;
+      range.selectNodeContents(x); add(range.getBoundingClientRect());   // the words, not the full-width line they sit in
+    }
+    for (const x of [HIST.btns.get(pane), flipTags.get(pane), ownPills.get(pane), dateLines.get(pane)]) if (x && x.isConnected && x.style.display !== 'none') add(x.getBoundingClientRect());
+    const cx = r.left + r.width / 2, at = (f, top) => { const w = SNAV_TOP.w * k * f, g = SNAV_TOP.gap * Math.max(0.7, k * f); return { k: k * f, w: 2 * w + g, h: SNAV_TOP.h * k * f, aw: w, left: cx - g / 2 - w, top }; };
+    for (const f of [1, 0.8, 0.65]) {
+      for (const top of [r.top + SNAV_TOP.inset, ...busy.map((b) => b.b)].sort((a, b) => a - b)) {
+        if (top < r.top + SNAV_TOP.inset || top > r.top + Math.max(SNAV_TOP.inset, r.height * 0.2)) continue;
+        const p = at(f, top), hit = (x) => busy.some((b) => x < b.r && x + p.aw > b.l && top < b.b && top + p.h > b.t);
+        if (!hit(p.left) && !hit(p.left + p.w - p.aw)) return p;
+      }
+    }
+    return at(0.65, r.top + SNAV_TOP.inset);
+  }
+  function navDraw(n, top) {   // the arrows' shapes for this place
+    if (n.dataset.place === (top ? 'top' : 'side')) return;
+    n.dataset.place = top ? 'top' : 'side';
+    for (const b of n.querySelectorAll('button')) {
+      const next = b.dataset.dir === '1';
+      b.innerHTML = top
+        ? '<svg viewBox="0 0 62 54" preserveAspectRatio="xMidYMid meet"><path d="M2 27 L25 2 V16 H60 V38 H25 V52 Z"' + (next ? ' transform="rotate(180 31 27)"' : '') + '/></svg>'
+        : '<svg viewBox="0 0 54 62" preserveAspectRatio="xMidYMid meet"><path d="M27 2 L52 25 H38 V60 H16 V25 H2 Z"' + (next ? ' transform="rotate(180 27 31)"' : '') + '/></svg>';
+    }
+  }
   function navPaneOf(t) {   // the pane an arrow belongs to, by where the arrow is now
     const n = t && t.closest && t.closest('[data-series-nav]'); if (!n) return null;
     const q = n.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2;
@@ -11150,6 +11183,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
       '[data-series-nav] path{fill:transparent;stroke:currentColor;stroke-width:2;stroke-linejoin:round;filter:drop-shadow(0 0 1.5px #000)}' +
       '[data-series-nav] button:active path{fill:currentColor;fill-opacity:.45}' +
       '[data-series-nav] span{position:absolute;right:0;top:0;height:100%;width:calc(12px*var(--k,1));display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;white-space:nowrap;font:600 calc(11px*var(--k,1))/1.1 system-ui,sans-serif;letter-spacing:.03em;opacity:.85;text-shadow:0 0 3px #000,0 0 3px #000}' +
+      '[data-series-nav][data-place="top"] button{width:calc(62px*var(--k,1));height:100%}[data-series-nav][data-place="top"] button[data-dir="1"]{left:auto;right:0}[data-series-nav][data-place="top"] span{display:none}' +
       'html[data-nav-thru] [data-series-nav] button{pointer-events:none}';
     document.head.appendChild(st);
     // A press that starts anywhere else (a W/L or Pan drag, a thumbnail on its way to a pane) passes
@@ -11165,7 +11199,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const pane = navPaneOf(el), i = pane ? swPanes().indexOf(pane) : -1;
     if (i < 0 || !cfg.enabled) return;
     if (swActiveIndex(swPanes()) !== i) swSelectPane(i);
-    console.log('[Pan-revert] series arrow ' + (dir > 0 ? 'down' : 'up') + ' on pane ' + (i + 1));
+    console.log('[Pan-revert] series arrow ' + (dir > 0 ? 'next' : 'previous') + ' on pane ' + (i + 1));
     if (swBusy) return;                      // the last step is still loading (same as the keys)
     try { cmpPick(i); } catch (e) {}         // a prior stepped by hand counts as used, as with Page Up/Down
     swStep(dir, i);
@@ -11190,7 +11224,6 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     for (const dir of [-1, 1]) {
       const b = document.createElement('button'); b.type = 'button'; b.tabIndex = -1; b.dataset.dir = String(dir);
       b.setAttribute('aria-label', dir < 0 ? 'Previous series' : 'Next series');
-      b.innerHTML = '<svg viewBox="0 0 54 62" preserveAspectRatio="xMidYMid meet"><path d="M27 2 L52 25 H38 V60 H16 V25 H2 Z"' + (dir > 0 ? ' transform="rotate(180 27 31)"' : '') + '/></svg>';
       b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });   // the keyboard stays with the viewer
       b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
       for (const t of ['pointerdown', 'dblclick']) b.addEventListener(t, (e) => e.stopPropagation());
@@ -11205,7 +11238,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
   function navTick() {
     const keep = new Set();
     if (cfg.enabled && cfg.seriesArrows !== false) {
-      const cur = histCurUid();
+      const cur = histCurUid(), atTop = cfg.seriesArrowsPlace === 'top';
       swPanes().forEach((pane, i) => {
         if (!pane.isConnected || !paneOf(pane)) return;   // empty slot
         const r = outerRect(pane);
@@ -11217,14 +11250,21 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
         n.style.setProperty('--nav', isCur ? cfg.paneColorCur || '#0a84ff' : cfg.paneColorPrior || '#bf5af2');
         // While the pointer is on an arrow it stays put, so repeated clicks land (the next series may
         // have a side letter in another place), unless the pane itself moved.
-        const box = [r.left, r.top, r.right, r.bottom].map(Math.round).join();
+        const box = [r.left, r.top, r.right, r.bottom].map(Math.round).join() + (atTop ? ' top' : '');
         if (!(n.dataset.box === box && n.isConnected && n.querySelector('button:hover'))) {
           // The size slider, held back on a small pane so the arrows never take over the image.
-          const k = Math.min(sizePct(cfg.seriesArrowsSize, 50, 200), r.width * 0.3 / SNAV.w, r.height * 0.6 / SNAV.h), w = SNAV.w * k;
-          const x1 = r.right - SNAV.inset, sp = sideSpot(pane, r, x1 - w - 2, x1 + 2, [SNAV.h, 104, 80].map((h) => Math.round(h * k)));
+          const size = sizePct(cfg.seriesArrowsSize, 50, 200);
+          let k, w, h, left, top;
+          if (atTop) ({ k, w, h, left, top } = navTopSpot(pane, r, Math.min(size, r.width * 0.55 / (2 * SNAV_TOP.w + SNAV_TOP.gap), r.height * 0.25 / SNAV_TOP.h)));
+          else {
+            k = Math.min(size, r.width * 0.3 / SNAV.w, r.height * 0.6 / SNAV.h); w = SNAV.w * k;
+            const x1 = r.right - SNAV.inset, sp = sideSpot(pane, r, x1 - w - 2, x1 + 2, [SNAV.h, 104, 80].map((x) => Math.round(x * k)));
+            h = sp.h; top = sp.top; left = x1 - w;
+          }
+          navDraw(n, atTop);
           n.style.setProperty('--k', String(+k.toFixed(3)));
           n.dataset.box = box;
-          n.style.height = sp.h + 'px'; n.style.left = Math.round(x1 - w) + 'px'; n.style.top = Math.round(sp.top) + 'px';
+          n.style.width = atTop ? Math.round(w) + 'px' : ''; n.style.height = Math.round(h) + 'px'; n.style.left = Math.round(left) + 'px'; n.style.top = Math.round(top) + 'px';
           n.style.right = 'auto'; n.style.bottom = 'auto';
         }
         mountPane(n);

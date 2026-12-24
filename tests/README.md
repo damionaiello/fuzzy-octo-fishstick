@@ -66,6 +66,7 @@ are run from; it is ignored by git.
 | `t49-fetched-date.cjs` | 18 | A prior fetched from Study History, which OnePacs hands over without a date, shows its date and time under the study description (v4.26.1); no row and no date in the image: nothing shown |
 | `t50-size-bead.cjs` | 23 | The sizing bead at the corner of the History and Impression buttons (v4.28.0): shows only while the pointer is on the button, dragging it resizes that button on every pane between 60% and 180%, saves the same setting as the slider in the settings (each follows the other), and the viewer never sees the drag |
 | `t51-float-link.cjs` | 46 | The floating viewer scrolls together with the panes (v4.29.0) while OnePacs's Link or its own Link button is on, both ways, by position in the patient; same exam = same place, another exam = the images on screen at linking stay matched; other planes and images without positions are left alone. A prior opened there is ticked as a comparison once, the current exam never. Also (v4.30.2): linked at once for a series the viewer has no positions for (axial and coronal), and W/L copied both ways while linked |
+| `t53-arrows-top.cjs` | 15 | The series arrows at the top of every pane, left and right of center (v4.31.0, a setting; the right side is the default): off the text and the image's own top letters, the size slider works there too, the same steps, and switching back restores the side arrows exactly |
 
 `cobb/` (103 checks): a mock viewer with the real cornerstone, a copy of the viewer's hotkey manager and a fake preferences server.
 
