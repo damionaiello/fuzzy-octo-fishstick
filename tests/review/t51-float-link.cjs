@@ -1,4 +1,4 @@
-// T50 (v4.28.0): the floating viewer scrolls together with the panes while OnePacs's Link is on (or
+// T51 (v4.29.0): the floating viewer scrolls together with the panes while OnePacs's Link is on (or
 // while its own Link button is on), and a prior opened in it counts as used, so the report's
 // comparison toggle goes on. Series of one exam meet at the same position; for another exam the
 // images on screen when the link starts stay matched.
@@ -74,83 +74,83 @@ const extra = `
   {
     const t = await fresh({});
     const { vp } = t;
-    R.check('T50.1 nothing is ticked before a prior is opened', (await t.clicks()).length === 0, await t.clicks());
+    R.check('T51.1 nothing is ticked before a prior is opened', (await t.clicks()).length === 0, await t.clicks());
     const fv = await t.open('AX LOW');
     const chip = () => fv.evaluate(() => { const b = document.getElementById('lk'); return b.className + ':' + b.textContent; });
     const i0 = await t.f();
     await t.go(0, 20); await t.go(1, 10); await t.go(3, 50);
-    R.check('T50.2 Link off: the window stays where it is', i0 === 50 && (await t.f()) === 50 && /Link$/.test(await chip()), [i0, await t.f(), await chip()]);
+    R.check('T51.2 Link off: the window stays where it is', i0 === 50 && (await t.f()) === 50 && /Link$/.test(await chip()), [i0, await t.f(), await chip()]);
     await fv.mouse.move(300, 300); await fv.mouse.wheel(0, 100); await sleep(250);
-    R.check('T50.3 Link off: scrolling it leaves the panes alone', (await t.f()) === 51 && (await t.at())[0] === 20 && !(await vp.evaluate(() => window.__scrolls.length > 3)), [await t.f(), await t.at()]);
+    R.check('T51.3 Link off: scrolling it leaves the panes alone', (await t.f()) === 51 && (await t.at())[0] === 20 && !(await vp.evaluate(() => window.__scrolls.length > 3)), [await t.f(), await t.at()]);
     await sleep(4000);
-    R.check('T50.4 the prior opened in the window is ticked as a comparison, once, and no other', JSON.stringify(await t.clicks()) === '["low+"]', await t.clicks());
+    R.check('T51.4 the prior opened in the window is ticked as a comparison, once, and no other', JSON.stringify(await t.clicks()) === '["low+"]', await t.clicks());
     // OnePacs's Link on. Pane 1 at z -50, the window at -1147: these two stay matched.
     await t.link(true);
-    R.check('T50.5 OnePacs\u2019s Link on: the window says Linked', /^on:.*Linked/.test(await chip()), await chip());
-    R.check('T50.6 linking moves nothing by itself for another exam', (await t.f()) === 51 && (await t.at())[0] === 20, [await t.f(), await t.at()]);
+    R.check('T51.5 OnePacs\u2019s Link on: the window says Linked', /^on:.*Linked/.test(await chip()), await chip());
+    R.check('T51.6 linking moves nothing by itself for another exam', (await t.f()) === 51 && (await t.at())[0] === 20, [await t.f(), await t.at()]);
     await t.go(0, 32);      // 30 mm toward the feet = 10 slices of 3 mm, numbered the other way
-    R.check('T50.7 scrolling a pane moves the window by the same distance, whatever the slice order', (await t.f()) === 41, await t.f());
+    R.check('T51.7 scrolling a pane moves the window by the same distance, whatever the slice order', (await t.f()) === 41, await t.f());
     const n0 = await vp.evaluate(() => window.__scrolls.length), a0 = await t.at();
     await fv.mouse.wheel(0, 100); await sleep(150); await fv.mouse.wheel(0, 100); await sleep(400);   // +6 mm
     const a1 = await t.at();
-    R.check('T50.8 scrolling the window moves its pane by the same distance', (await t.f()) === 43 && (a1[0] === 29 || a1[0] === 30), [await t.f(), a0, a1]);
-    R.check('T50.9 ...and OnePacs\u2019s Link brings the other axial panes along, not the coronal', a1[1] !== a0[1] && a1[3] !== a0[3] && a1[2] === a0[2], [a0, a1]);
-    R.check('T50.10 one pane is moved per step, nothing bounces back', (await vp.evaluate(() => window.__scrolls.length)) - n0 === 2, await vp.evaluate(() => window.__scrolls));
+    R.check('T51.8 scrolling the window moves its pane by the same distance', (await t.f()) === 43 && (a1[0] === 29 || a1[0] === 30), [await t.f(), a0, a1]);
+    R.check('T51.9 ...and OnePacs\u2019s Link brings the other axial panes along, not the coronal', a1[1] !== a0[1] && a1[3] !== a0[3] && a1[2] === a0[2], [a0, a1]);
+    R.check('T51.10 one pane is moved per step, nothing bounces back', (await vp.evaluate(() => window.__scrolls.length)) - n0 === 2, await vp.evaluate(() => window.__scrolls));
     await t.go(1, 0);       // another linked pane: OnePacs moves pane 1, the window follows
     const top = await t.f(); await t.go(1, 60); const low = await t.f();
-    R.check('T50.11 scrolling any linked pane moves the window too, and it stops at its ends', top > 60 && low === 0, [top, low]);
+    R.check('T51.11 scrolling any linked pane moves the window too, and it stops at its ends', top > 60 && low === 0, [top, low]);
     await t.go(0, 32);
-    R.check('T50.12 running past an end does not shift the match', (await t.f()) === 41, await t.f());
+    R.check('T51.12 running past an end does not shift the match', (await t.f()) === 41, await t.f());
     // the window's own button
     await fv.click('#lk'); await sleep(200); await t.go(0, 50);
-    R.check('T50.13 its Link button unlinks only this window', (await t.f()) === 41 && /^:/.test(await chip()) && (await vp.evaluate(() => document.getElementById('linkStackScroll').classList.contains('active'))), [await t.f(), await chip()]);
+    R.check('T51.13 its Link button unlinks only this window', (await t.f()) === 41 && /^:/.test(await chip()) && (await vp.evaluate(() => document.getElementById('linkStackScroll').classList.contains('active'))), [await t.f(), await chip()]);
     await fv.keyboard.press('Home'); await sleep(200);
-    R.check('T50.14 ...so it can be brought to another level without the panes', (await t.at())[0] === 50, await t.at());
+    R.check('T51.14 ...so it can be brought to another level without the panes', (await t.at())[0] === 50, await t.at());
     await fv.click('#lk'); await sleep(200); await t.go(0, 38);     // 30 mm toward the head
-    R.check('T50.15 linked again, the new match holds', (await t.f()) === 10, await t.f());
+    R.check('T51.15 linked again, the new match holds', (await t.f()) === 10, await t.f());
     // Link off in OnePacs, own button on: partner = the selected pane
     await t.link(false);
-    R.check('T50.16 OnePacs\u2019s Link off unlinks it', /^:/.test(await chip()), await chip());
+    R.check('T51.16 OnePacs\u2019s Link off unlinks it', /^:/.test(await chip()), await chip());
     await vp.evaluate(() => window.Session.set('activeViewport', 3));
     await fv.click('#lk'); await sleep(200);
     const b0 = await t.at(); await t.go(3, b0[3] > 50 ? b0[3] - 5 : b0[3] + 5);
-    R.check('T50.17 its own button alone links it with the selected pane', (await t.f()) === (b0[3] > 50 ? 5 : 15) && (await t.at())[0] === b0[0], [b0, await t.at(), await t.f()]);
+    R.check('T51.17 its own button alone links it with the selected pane', (await t.f()) === (b0[3] > 50 ? 5 : 15) && (await t.at())[0] === b0[0], [b0, await t.at(), await t.f()]);
     await fv.click('#lk'); await sleep(200);
     // OnePacs's Link key (L), pressed in the window
     await vp.evaluate(() => { const b = document.getElementById('linkStackScroll'); b.addEventListener('click', () => { if (!window.__noLink) window.__link(!b.classList.contains('active')); }); });
     const lit = () => vp.evaluate(() => document.getElementById('linkStackScroll').classList.contains('active'));
     await fv.keyboard.press('l'); await sleep(400); const l1 = [await lit(), await chip()]; await fv.keyboard.press('l'); await sleep(400); const l2 = [await lit(), await chip()];
-    R.check('T50.17b the Link key works from the window: OnePacs\u2019s Link on, then off', l1[0] && /^on:/.test(l1[1]) && !l2[0] && /^:/.test(l2[1]), [l1, l2]);
+    R.check('T51.17b the Link key works from the window: OnePacs\u2019s Link on, then off', l1[0] && /^on:/.test(l1[1]) && !l2[0] && /^:/.test(l2[1]), [l1, l2]);
     await vp.evaluate(() => { window.__noLink = true; }); await fv.keyboard.press('l'); await sleep(400); const l3 = [await lit(), await chip()]; await fv.keyboard.press('l'); await sleep(400);
-    R.check('T50.17c when OnePacs has nothing to link, the key links just the window', !l3[0] && /^on:/.test(l3[1]) && /^:/.test(await chip()), l3);
+    R.check('T51.17c when OnePacs has nothing to link, the key links just the window', !l3[0] && /^on:/.test(l3[1]) && /^:/.test(await chip()), l3);
     // same exam: same position
     await t.link(true); await t.go(0, 40);
     await t.open('AX LUNG');
-    R.check('T50.18 a series of the same exam opens at the position of the pane', (await t.f()) === 20, await t.f());
+    R.check('T51.18 a series of the same exam opens at the position of the pane', (await t.f()) === 20, await t.f());
     await t.go(0, 60);
-    R.check('T50.19 ...and stays there', (await t.f()) === 30, await t.f());
+    R.check('T51.19 ...and stays there', (await t.f()) === 30, await t.f());
     // another exam opened while linked: same relative height, then matched
     await t.go(0, 30); await vp.evaluate(() => window.Session.set('activeViewport', 0)); await t.open('AX LOW');
-    R.check('T50.20 another exam opened while linked begins at the same relative height', (await t.f()) === 75, await t.f());
+    R.check('T51.20 another exam opened while linked begins at the same relative height', (await t.f()) === 75, await t.f());
     // coronal goes with the coronal pane only
     await t.open('COR OLD'); const c0 = await t.f(); await t.go(0, 80); const c1 = await t.f(); await t.go(2, 5);
-    R.check('T50.21 a coronal does not follow axial panes', c0 === c1 && c1 !== (await t.f()), [c0, c1, await t.f()]);
+    R.check('T51.21 a coronal does not follow axial panes', c0 === c1 && c1 !== (await t.f()), [c0, c1, await t.f()]);
     await t.open('NOPOS'); const p0 = await t.f(); await t.go(0, 10);
-    R.check('T50.22 images without positions are not linked, and it says so', p0 === (await t.f()) && /^none:.*No match/.test(await chip()), [p0, await t.f(), await chip()]);
+    R.check('T51.22 images without positions are not linked, and it says so', p0 === (await t.f()) && /^none:.*No match/.test(await chip()), [p0, await t.f(), await chip()]);
     if (process.env.SHOT) { await t.open('AX OLD'); await fv.setViewportSize({ width: 640, height: 720 }); await sleep(300); await fv.screenshot({ path: process.env.SHOT }); }
     await sleep(2500);
-    R.check('T50.23 the second prior opened there is ticked too, the current exam never', JSON.stringify((await t.clicks()).sort()) === '["low+","old+"]', await t.clicks());
-    R.check('T50.24 no page errors', !t.errs.length && !(await vp.evaluate(() => window.__errors.length)), t.errs);
+    R.check('T51.23 the second prior opened there is ticked too, the current exam never', JSON.stringify((await t.clicks()).sort()) === '["low+","old+"]', await t.clicks());
+    R.check('T51.24 no page errors', !t.errs.length && !(await vp.evaluate(() => window.__errors.length)), t.errs);
     await t.ctx.close();
   }
   {
     const t = await fresh({ swFloatLink: false, reportCompare: false });
     await t.link(true); const fv = await t.open('AX LOW'); const i = await t.f(); await t.go(0, 60);
-    R.check('T50.25 setting off: it does not follow OnePacs\u2019s Link', (await t.f()) === i, [i, await t.f()]);
+    R.check('T51.25 setting off: it does not follow OnePacs\u2019s Link', (await t.f()) === i, [i, await t.f()]);
     await fv.click('#lk'); await sleep(200); await t.go(0, 72);
-    R.check('T50.26 ...but its own button still links it', (await t.f()) === i - 10, [i, await t.f()]);
+    R.check('T51.26 ...but its own button still links it', (await t.f()) === i - 10, [i, await t.f()]);
     await sleep(3500);
-    R.check('T50.27 comparison ticking off: nothing is ticked', (await t.clicks()).length === 0, await t.clicks());
+    R.check('T51.27 comparison ticking off: nothing is ticked', (await t.clicks()).length === 0, await t.clicks());
     await t.ctx.close();
   }
   await browser.close();
