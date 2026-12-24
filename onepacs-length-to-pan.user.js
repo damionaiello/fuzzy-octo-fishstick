@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OnePacs: return left click to Pan after a Length measurement + right-click tool menu
 // @namespace    coaxion-radiology
-// @version      4.27.0
+// @version      4.28.0
 // @description  After a Length measurement is drawn in the OnePacs WebViewer, switch the left mouse button back to the radiologist's default tool (Pan, Stack, W/L…).
 // @match        https://coaxion.onepacs.com/viewer/*
 // @match        https://concord.onepacs.com/viewer/*
@@ -69,7 +69,7 @@
   'use strict';
   // v3.88.0: the version, for builds that have no GM_info (the Chrome extension copy). A release
   // changes it together with the @version line above and the extension's manifest.json.
-  const SCRIPT_VERSION = '4.27.0';
+  const SCRIPT_VERSION = '4.28.0';
   function scriptVersion() { return (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || SCRIPT_VERSION; }
 
   // ---------------------------------------------------------------------------
@@ -222,7 +222,7 @@
     paneDateFallback: true,     // v4.3.0: only when the viewer shows no date line of its own, add a small one at the top right
     swDragToViewer: true,       // v3.73: drag a thumbnail out of the series window onto a viewer pane
     swFloatDbl: false,          // v4.6.0: double-click a thumbnail opens it in a floating viewer window (owner, Dec 20)
-    swFloatLink: true,          // v4.27.0: the floating viewer scrolls along with the panes while OnePacs's Link is on
+    swFloatLink: true,          // v4.28.0: the floating viewer scrolls along with the panes while OnePacs's Link is on
     swFloatPos: null,           // v4.6.0: where the floating viewer was left {x,y,w,h}
     swQBtn1: '1', swQBtn2: '2', swQBtn3: '8', swQBtn4: 'c',   // v4.1.0: what each of the four layout-button spaces left of the pop-out map shows ('' = blank space)
     swPaneDrag: 'swap',         // v3.82: drag one map pane onto another: 'swap' (the two trade places), 'copy' (both show it) or 'off'
@@ -8398,7 +8398,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const i = list.findIndex((x) => x.key === s.seriesKey), nx = i < 0 ? null : list[i + dir];
     if (nx) fvOpen(nx, S.key);
   }
-  // --- v4.27.0: the floating viewer scrolls together with the panes (the radiologist's request) ---
+  // --- v4.28.0: the floating viewer scrolls together with the panes (the radiologist's request) ---
   // On while OnePacs's Link is on; 🔗 in the window's header switches just this window, until
   // OnePacs's Link is next switched. One pane is the partner: it shows the same plane, and OnePacs's
   // Link moves the others with it. Matching is by position in the patient, like OnePacs's Link: the
@@ -8570,9 +8570,9 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     Object.assign(st, { ids, insts: fvInstances(set, ids), seriesKey: series.key, modality: String((set && set.modality) || (s && s.mod) || '').toUpperCase().split(/[^A-Z]/)[0], studyUid: String((set && set.studyInstanceUid) || ''), desc: series.desc || 'Series', study: s, i: Math.max(0, Math.floor((ids.length - 1) / 2)), img: null, base: null, baseKey: '', wl: null, invert: false, rot: 0, rotOn: false, zoom: 1, panX: 0, panY: 0, imgs: new Map(), gen: st.gen + 1 });
     if (ids.length > 1 && /^(CR|DX|MG|XA|RF|US|OT)$/i.test(String((set && set.modality) || ''))) st.i = 0;
     FV.opens++;
-    FV.link.ref = null; FV.link.sig = ''; fvLinkTick(true);   // v4.27.0: starts where the linked pane is
+    FV.link.ref = null; FV.link.sig = ''; fvLinkTick(true);   // v4.28.0: starts where the linked pane is
     fvMenuClose(); fvHeader(); fvFooter(); fvShow(st.i, true);
-    try { cmpUseStudy(s, st.studyUid); } catch (e) {}        // v4.27.0: a prior opened here counts as used
+    try { cmpUseStudy(s, st.studyUid); } catch (e) {}        // v4.28.0: a prior opened here counts as used
     try { w.focus(); } catch (e) {}
     log('floating viewer: ' + st.desc + ' (' + ids.length + ' images)');
     return true;
@@ -10180,7 +10180,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     CMPU.used.add(k); capMap(CMPU.used, 500);
     cmpSoon();
   }
-  // v4.27.0: a prior opened in the floating viewer counts as used, though it is in no pane.
+  // v4.28.0: a prior opened in the floating viewer counts as used, though it is in no pane.
   function cmpUseStudy(s, uid) {
     if (!s || cfg.reportCompare === false || !cfg.enabled) return;
     const info = studyInfoOf(s, uid);
@@ -10250,7 +10250,7 @@ footer{padding:4px 12px;background:#1c1c1e;color:#8e8e93;font-size:11px;white-sp
     const panesNow = swPanes();
     try { cmpUseCheck(panesNow); } catch (e) {}   // v4.19.2
     const infos = panesNow.map((p, i) => studyInfoOfPane(p, i, studies));   // v3.86.0: once per pane (was twice)
-    infos.push(...CMPU.floated.values());   // v4.27.0
+    infos.push(...CMPU.floated.values());   // v4.28.0
     let curUid = '';
     for (const x of infos) if (x && x.current === true && x.uid) curUid = x.uid;
     infos.forEach((info) => {

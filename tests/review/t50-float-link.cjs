@@ -1,4 +1,4 @@
-// T50 (v4.27.0): the floating viewer scrolls together with the panes while OnePacs's Link is on (or
+// T50 (v4.28.0): the floating viewer scrolls together with the panes while OnePacs's Link is on (or
 // while its own Link button is on), and a prior opened in it counts as used, so the report's
 // comparison toggle goes on. Series of one exam meet at the same position; for another exam the
 // images on screen when the link starts stay matched.
